@@ -137,6 +137,7 @@
       case ']': daysEl?.scrollBy({ left:  daysEl.clientWidth * 0.8, behavior: 'smooth' }); break;
       case ',': store.showSettings = !store.showSettings; break;
       case 'd': cycleTheme(); break;
+      case 'c': store.setSetting('view.compact', store.settings['view.compact'] === 'true' ? 'false' : 'true'); break;
       case 'w': store.setSetting('wontdo.show', store.settings['wontdo.show'] === 'true' ? 'false' : 'true'); break;
     }
   }
@@ -163,6 +164,9 @@
 
     <div class="right">
       <button class="pill brut-flat" onclick={() => (store.capturing = true)} title="Quick capture (⌘K)">⌘K</button>
+      <button class="pill brut-flat" class:on={store.settings['view.compact'] === 'true'}
+        onclick={() => store.setSetting('view.compact', store.settings['view.compact'] === 'true' ? 'false' : 'true')}
+        title="Compact rows (c)" aria-label="Toggle compact mode">⇕</button>
       <button class="pill brut-flat" onclick={cycleTheme} title={`Theme: ${theme} (d)`} aria-label="Cycle theme">
         {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
       </button>
@@ -267,6 +271,7 @@
     padding: 3px 9px; border-radius: 6px; min-width: 30px;
   }
   .pill:hover { background: var(--accent); color: var(--accent-ink); }
+  .pill.on { background: var(--ink); color: var(--paper); }
 
   .error { margin: 10px 12px; padding: 8px 10px; border-radius: 6px; color: var(--danger); font-size: 12.5px; }
   .loading { margin: 24px; color: var(--ink-faint); }

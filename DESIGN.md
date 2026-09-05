@@ -126,3 +126,34 @@ directions.
   dotted rule down its left edge, and sinks below the done pile. It never disappears —
   a decision you made should remain visible, just quiet.
 - Drag **across kinds** of container copies; **within a kind** it moves.
+
+## Dayparts
+
+A daypart is a coarser statement than a clock time, so it reads as a labelled badge
+rather than as a time. Each carries its own colour and glyph, so a column can be scanned
+for shape rather than read word by word.
+
+| | | |
+|---|---|---|
+| morning | 🌅 | amber |
+| afternoon | ☀️ | orange |
+| evening | 🌆 | violet |
+| night | 🌙 | sky |
+
+## Colour ownership
+
+Three levels, and only two of them touch cards:
+
+- **Item** — its own `bg_color`, and an `outline` ring. Beats everything.
+- **List** — flows down to every item filed in it, so a whole area of work is
+  recognisable without colouring cards one at a time. A tinted list also carries a spine
+  down its column edge, so it stays identifiable when scrolled past its header.
+- **Category** — tints its **tab and badge only**. Deliberately never reaches cards: if
+  both levels tinted them the board would be a wash with no signal left.
+
+## Compact mode
+
+The same information at roughly two-thirds the height — about **29% more items per
+column**. Padding, type size and the checkbox all shrink; the daypart badge drops its
+word and keeps its icon. Nothing is removed, because a density mode that hides
+information is just a different view.

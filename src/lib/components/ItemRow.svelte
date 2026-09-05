@@ -7,6 +7,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import QuickEdit from './QuickEdit.svelte';
   import { formatTime } from '$shared/parse.ts';
+  import { daypart } from '../daypart.ts';
 
   let { row, index, containerType, containerId, depth = 0 }:
     { row: Row; index: number; containerType: ContainerType; containerId: string | null; depth?: number } = $props();
@@ -33,13 +34,19 @@
   let edge = $state<string | null>(null);
   let justDone = $state(false);
 
+  // Precedence: an explicit colour on the item beats the colour it inherits from its
+  // list, which in turn beats the opt-in "important is red" rule.
+  const listColor = $derived(store.state?.listColorByItem[row.itemId] ?? null);
   const cardBg = $derived.by(() => {
     if (s['show.colors'] !== 'true') return 'var(--surface)';
     if (item?.bg_color) return `var(--c-${item.bg_color})`;
-    // opt-in: let important items shout
+    if (listColor) return `var(--c-${listColor})`;
     if (s['important.red'] === 'true' && item?.is_important) return 'var(--c-red)';
     return 'var(--surface)';
   });
+
+  const dp = $derived(daypart(item?.daypart));
+  const compact = $derived(s['view.compact'] === 'true');
 
   function startEdit(e?: Event) {
     e?.stopPropagation();
@@ -115,6 +122,7 @@
     class:sub={depth > 0}
     class:ghost={hidden}
     class:pop={justDone}
+    class:compact
     style:--bg={cardBg}
     style:--outline={item.checkbox_color ? `var(--c-${item.checkbox_color})` : 'transparent'}
     class:outlined={s['show.colors'] === 'true' && !!item.checkbox_color}
@@ -171,8 +179,10 @@
       <div class="meta">
         {#if s['show.dates'] === 'true' && item.due_time}
           <span class="chip time">{formatTime(item.due_time)}</span>
-        {:else if s['show.dayparts'] === 'true' && item.daypart}
-          <span class="chip">{item.daypart}</span>
+        {:else if s['show.dayparts'] === 'true' && dp}
+          <span class="chip daypart" style:--dp={`var(--c-${dp.color})`}>
+            <span class="dp-icon">{dp.icon}</span>{compact ? '' : dp.label}
+          </span>
         {/if}
 
         {#if children.length && s['show.subtask_progress'] === 'true'}
@@ -360,6 +370,31 @@
     color: var(--ink); padding: 1px 5px; border-radius: 4px;
     background: color-mix(in srgb, var(--ink) 10%, transparent);
   }
+  .chip.daypart {
+    display: inline-flex; align-items: center; gap: 3px;
+    background: var(--dp);
+    border: 1.5px solid color-mix(in srgb, var(--ink) 30%, transparent);
+    padding: 0 6px 0 4px;
+  }
+  .dp-icon { font-size: 11px; line-height: 1; }
+
+  /* Compact: the same information on roughly two-thirds the vertical space. Nothing
+     is removed except the daypart's word, which its icon already carries. */
+  .card.compact { padding: 3px 7px; margin-bottom: 8px; --box: 14px; }
+  .card.compact .title { font-size: 13px; line-height: 1.25; }
+  .card.compact .line { gap: 6px; }
+  .card.compact .meta { margin-top: 2px; gap: 5px; padding-left: 21px; }
+  .card.compact .badges { top: -8px; right: 8px; }
+  .card.compact .badge { min-width: 18px; height: 16px; font-size: 11px; }
+  .card.compact .emoji { font-size: 12px; }
+  .card.compact .children { padding-left: 17px; }
+  /* With the word gone, the badge should shrink to fit its icon rather than keep
+     the padding that framed the label. */
+  .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
+  /* A nested subtask is its own component instance, so it picks up .compact itself.
+     Restate its geometry at higher specificity, otherwise the compact padding
+     overrides the sub padding and children get a box they should not have. */
+  .card.sub.compact { padding: 2px 0 2px 2px; margin: 2px 0 0; }
   /* Secondary metadata is plain text, not another bordered pill. The row of pills
      was most of the clutter. */
   .quiet {

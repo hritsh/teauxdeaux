@@ -17,26 +17,26 @@ const iso = (n: number) => {
 let order: string | null = null;
 const nextOrder = () => (order = keyBetween(order, null));
 
-function category(name: string) {
+function category(name: string, color: string | null = null) {
   const id = newId();
-  db.query('INSERT INTO category (id, name, sort_order, created_at) VALUES (?,?,?,?)')
-    .run(id, name, nextOrder(), Date.now());
+  db.query('INSERT INTO category (id, name, color, sort_order, created_at) VALUES (?,?,?,?,?)')
+    .run(id, name, color, nextOrder(), Date.now());
   return id;
 }
-function sublist(categoryId: string, name: string, emoji: string) {
+function sublist(categoryId: string, name: string, emoji: string, color: string | null = null) {
   const id = newId();
-  db.query('INSERT INTO sublist (id, category_id, name, emoji, sort_order, created_at) VALUES (?,?,?,?,?,?)')
-    .run(id, categoryId, name, emoji, nextOrder(), Date.now());
+  db.query('INSERT INTO sublist (id, category_id, name, emoji, color, sort_order, created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(id, categoryId, name, emoji, color, nextOrder(), Date.now());
   return id;
 }
 
-const work = category('Work');
-const personal = category('Personal');
-const music = category('Music');
-const admin = sublist(work, 'Admin', '🧾');
+const work = category('Work', 'sky');
+const personal = category('Personal', 'mint');
+const music = category('Music', 'violet');
+const admin = sublist(work, 'Admin', '🧾', 'amber');
 const shipping = sublist(work, 'Shipping', '🚢');
-const reading = sublist(personal, 'Reading', '📕');
-const studio = sublist(music, 'Studio', '🎧');
+const reading = sublist(personal, 'Reading', '📕', 'mint');
+const studio = sublist(music, 'Studio', '🎧', 'violet');
 
 const T = (title: string, extra: any = {}) => createItem(db, { title, ...extra });
 
@@ -78,9 +78,10 @@ place(db, { itemId: bank.id, containerType: 'sublist', containerId: admin });
 // later in the week
 for (const [n, title, extra] of [
   [2, 'Mix v2 of the demo', { bg_color: 'sky' }],
-  [2, 'Groceries', { bg_color: 'mint' }],
+  [2, 'Groceries', { daypart: 'evening' }],
   [3, 'Ship the timeline view', { is_important: 1 }],
   [4, 'Retro', { daypart: 'morning' }],
+  [3, 'Water the plants', { daypart: 'night' }],
   [5, 'Pay the invoice', { is_urgent: 1, bg_color: 'red' }],
 ] as [number, string, any][]) {
   const it = T(title, extra);

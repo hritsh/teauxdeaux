@@ -6,6 +6,7 @@
   import { formatTime } from '$shared/parse.ts';
   import NotesEditor from './NotesEditor.svelte';
   import Reminders from './Reminders.svelte';
+  import { DAYPARTS, DAYPART_LIST } from '../daypart.ts';
 
   let { id }: { id: string } = $props();
 
@@ -75,9 +76,11 @@
           <input type="time" value={item.due_time ?? ''}
             onchange={(e) => set({ due_time: (e.target as HTMLInputElement).value || null, daypart: null })} />
           <span class="or">or</span>
-          {#each ['morning', 'afternoon', 'evening', 'night'] as dp}
-            <button class="ghost" class:on={item.daypart === dp}
-              onclick={() => set({ daypart: item.daypart === dp ? null : dp, due_time: null })}>{dp}</button>
+          {#each DAYPART_LIST as dp}
+            <button class="ghost dp" class:on={item.daypart === dp}
+              style:--dp={`var(--c-${DAYPARTS[dp].color})`}
+              onclick={() => set({ daypart: item.daypart === dp ? null : dp, due_time: null })}
+            >{DAYPARTS[dp].icon} {DAYPARTS[dp].label}</button>
           {/each}
         </div>
       </div>
@@ -252,6 +255,7 @@
   .ghost:hover, .seg:hover { background: var(--accent); color: var(--accent-ink); }
   .ghost:active, .seg:active { transform: translateY(1px); }
   .ghost.on, .seg.on { background: var(--ink); color: var(--paper); }
+  .ghost.dp.on { background: var(--dp); color: var(--ink); }
   .ghost.small { font-size: 11px; padding: 1px 6px; }
   .ghost.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--rule)); }
   .seg.wont.on { background: var(--wont); color: var(--surface); }

@@ -62,6 +62,9 @@
           <option value="never">leaves subtasks</option>
         </select>
       </div>
+      <label class="opt"><span>Compact rows <kbd>c</kbd>
+        <span class="dim">— denser cards, more on screen</span></span>
+        <input type="checkbox" checked={s['view.compact'] === 'true'} onchange={() => toggle('view.compact')} /></label>
       <label class="opt"><span>Important items are red cards
         <span class="dim">— on top of the ★ badge</span></span>
         <input type="checkbox" checked={s['important.red'] === 'true'} onchange={() => toggle('important.red')} /></label>
@@ -100,7 +103,7 @@
         <li><kbd>⌘K</kbd> quick capture</li>
         <li><kbd>t</kbd> scroll to today</li>
         <li><kbd>[</kbd> <kbd>]</kbd> scroll the timeline</li>
-        <li><kbd>d</kbd> cycle theme</li>
+        <li><kbd>d</kbd> cycle theme · <kbd>c</kbd> compact rows</li>
         <li><kbd>w</kbd> toggle won't-do</li>
         <li><kbd>,</kbd> settings</li>
         <li><kbd>↵</kbd> open an item · <kbd>⇧↵</kbd> add a subtask</li>

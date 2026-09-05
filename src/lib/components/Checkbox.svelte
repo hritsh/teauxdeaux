@@ -32,7 +32,7 @@
 <style>
   .box {
     flex: 0 0 auto;
-    width: 16px; height: 16px;
+    width: var(--box, 16px); height: var(--box, 16px);
     margin-top: 1px;
     border: var(--bw) solid var(--line);
     border-radius: 4px;

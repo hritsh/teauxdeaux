@@ -4,6 +4,7 @@
   import { focusOnMount } from '../actions.ts';
   import Column from './Column.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import ColorPicker from './ColorPicker.svelte';
   import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
   import { attachClosestEdge, extractClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge';
 
@@ -17,8 +18,8 @@
   /** "All" gathers every list across every category, ordered by the chosen mode. */
   const shown = $derived.by(() => {
     const lists = showingAll
-      ? cats.flatMap(c => c.sublists.map(sl => ({ ...sl, category: c.name })))
-      : (active?.sublists ?? []).map(sl => ({ ...sl, category: active!.name }));
+      ? cats.flatMap(c => c.sublists.map(sl => ({ ...sl, category: c.name, categoryColor: c.color })))
+      : (active?.sublists ?? []).map(sl => ({ ...sl, category: active!.name, categoryColor: active!.color }));
     if (sortMode === 'recent')
       return [...lists].sort((a, b) => (b.last_added_at ?? 0) - (a.last_added_at ?? 0));
     if (sortMode === 'open')
@@ -32,6 +33,7 @@
   let renamingCat = $state<string | null>(null);
   let renamingList = $state<string | null>(null);
   let picking = $state<{ id: string; x: number; y: number } | null>(null);
+  let coloring = $state<{ kind: 'list' | 'category'; id: string; value: string | null; x: number; y: number } | null>(null);
   // Svelte only keeps CSS whose selectors it can see in the markup, so the reorder
   // indicator's edge has to live in state rather than being poked onto the DOM.
   let edges = $state<Record<string, string>>({});
@@ -60,6 +62,10 @@
   const setEmoji = async (id: string, emoji: string | null) => {
     await api.patch(`/sublists/${id}`, { emoji }); await store.load({ silent: true });
   };
+  async function setColor(kind: 'list' | 'category', id: string, color: string | null) {
+    await api.patch(kind === 'list' ? `/sublists/${id}` : `/categories/${id}`, { color });
+    await store.load({ silent: true });
+  }
   async function deleteList(id: string, name: string) {
     await api.del(`/sublists/${id}`);
     await store.load({ silent: true });
@@ -140,11 +146,17 @@
             if (e.key === 'Escape') renamingCat = null; }} />
       {:else}
         <button class="tab brut-flat" class:on={!showingAll && cat.id === active?.id}
+          class:tinted={!!cat.color}
+          style:--cat={cat.color ? `var(--c-${cat.color})` : 'transparent'}
           use:catDrop={cat.id}
           onclick={() => (store.activeCategory = cat.id)}
           ondblclick={() => (renamingCat = cat.id)}
-          oncontextmenu={(e) => { e.preventDefault(); deleteCategory(cat.id, cat.name); }}
-          title="Double-click to rename · right-click to delete · drop a list here to move it"
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            coloring = { kind: 'category', id: cat.id, value: cat.color, x: r.left, y: r.bottom + 5 };
+          }}
+          title="Double-click to rename · right-click for colour · drop a list here to move it"
           >{cat.name}</button>
       {/if}
     {/each}
@@ -172,7 +184,8 @@
 
   <div class="lists">
     {#each shown as sl (sl.id)}
-      <section class="list" aria-label={sl.name}>
+      <section class="list" aria-label={sl.name} class:tinted={!!sl.color}
+        style:--list={sl.color ? `var(--c-${sl.color})` : 'transparent'}>
         <div class="head" use:listDrag={sl.id} use:listDrop={sl.id} data-edge={edges[sl.id] ?? ''}>
           <button class="emoji brut-flat" title="Choose an emoji"
             onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -190,7 +203,16 @@
             <button class="name" onclick={() => (renamingList = sl.id)} title="Click to rename">{sl.name}</button>
           {/if}
 
-          {#if showingAll}<span class="from">{sl.category}</span>{/if}
+          {#if showingAll}
+            <span class="from" class:tinted={!!sl.categoryColor}
+              style:--cat={sl.categoryColor ? `var(--c-${sl.categoryColor})` : 'transparent'}>{sl.category}</span>
+          {/if}
+          <button class="swatch" title="List colour — tints every item filed here"
+            aria-label={`Colour for ${sl.name}`}
+            style:background={sl.color ? `var(--c-${sl.color})` : 'transparent'}
+            onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                              coloring = { kind: 'list', id: sl.id, value: sl.color, x: r.left - 60, y: r.bottom + 5 }; }}
+          ></button>
           <span class="n">{sortMode === 'open' ? sl.open_count ?? 0 : sl.rows.length}</span>
           <button class="kill" title="Delete this list" aria-label={`Delete ${sl.name}`}
             onclick={() => deleteList(sl.id, sl.name)}>✕</button>
@@ -217,6 +239,13 @@
   </div>
 </div>
 
+{#if coloring}
+  <ColorPicker x={coloring.x} y={coloring.y} value={coloring.value}
+    title={coloring.kind === 'list' ? 'List colour' : 'Category badge'}
+    onpick={(c) => setColor(coloring!.kind, coloring!.id, c)}
+    onclose={() => (coloring = null)} />
+{/if}
+
 {#if picking}
   <EmojiPicker x={picking.x} y={picking.y}
     onpick={(e) => setEmoji(picking!.id, e)}
@@ -238,6 +267,10 @@
   }
   .tab:hover { background: var(--accent); color: var(--accent-ink); }
   .tab.on { background: var(--ink); color: var(--paper); box-shadow: var(--lift) var(--lift) 0 var(--accent); }
+  /* A category's colour marks the tab only. It deliberately does not reach the cards:
+     lists already tint those, and two levels of tint would leave no signal. */
+  .tab.tinted { background: var(--cat); color: var(--ink); }
+  .tab.tinted.on { background: var(--ink); color: var(--paper); box-shadow: var(--lift) var(--lift) 0 var(--cat); }
   .tab.ghost { border: var(--bw) dashed var(--ink-faint); color: var(--ink-faint); font-weight: 500; background: none; }
   :global(.tab-over) { background: var(--accent) !important; color: var(--accent-ink) !important; }
   :global(.list-dragging) { opacity: .45; }
@@ -287,6 +320,18 @@
     letter-spacing: .04em; text-transform: uppercase; color: var(--ink-faint);
     border: 1.5px solid var(--ink-faint); border-radius: 999px; padding: 0 5px;
   }
+  .from.tinted { background: var(--cat); color: var(--ink); border-color: var(--line); }
+
+  .swatch {
+    width: 15px; height: 15px; flex: 0 0 auto;
+    border: 1.5px solid var(--line); border-radius: 4px;
+    transition: transform var(--t-fast) var(--spring);
+  }
+  .swatch:hover { transform: scale(1.2) rotate(-6deg); }
+
+  /* A tinted list carries a spine down its edge, so the column is identifiable
+     even when scrolled past its header. */
+  .list.tinted { box-shadow: inset 4px 0 0 var(--list); }
   .n { font-family: var(--display); font-size: 11px; font-weight: 700; color: var(--ink-faint); }
   .kill {
     width: 18px; height: 18px; flex: 0 0 auto; display: grid; place-items: center;

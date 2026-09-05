@@ -19,6 +19,8 @@ export interface Sublist extends Column {
   id: string;
   name: string;
   emoji: string | null;
+  /** Flows down to every item filed in this list. */
+  color: string | null;
   /** When something was last filed here — drives the "recently added to" sort. */
   last_added_at: number | null;
   /** How many open items it holds — drives the "most unfinished" sort. */
@@ -31,12 +33,13 @@ export interface State {
   items: Record<string, Item>;
   childrenByParent: Record<string, string[]>;
   emojiByItem: Record<string, string[]>;
+  listColorByItem: Record<string, string>;
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;
   hiddenPlacements: number[];
   important: Column;
   inbox: Column;
   days: Column[];
-  categories: { id: string; name: string; sublists: Sublist[] }[];
+  categories: { id: string; name: string; color: string | null; sublists: Sublist[] }[];
 }
 
 class Store {

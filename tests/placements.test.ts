@@ -358,3 +358,61 @@ describe('Important placement and is_important stay in step', () => {
     expect(placementsOf(db, 'a').map(p => p.container_type)).toEqual(['day']);
   });
 });
+
+// ── the Inbox is a staging area ────────────────────────────────────────────
+describe('dragging out of the Inbox empties the slot', () => {
+  const types = (id: string) => placementsOf(db, id).map(p => p.container_type).sort();
+
+  test('inbox → day moves, so the Inbox drains as you triage', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick(),
+      from: { containerType: 'inbox', containerId: null },
+    });
+    expect(types('a')).toEqual(['day']);
+  });
+
+  test('inbox → sublist also moves', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'sublist', containerId: 'sl1', at: tick(),
+      from: { containerType: 'inbox', containerId: null },
+    });
+    expect(types('a')).toEqual(['sublist']);
+  });
+
+  test('inbox → Important moves too, and still flags the item', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'important', containerId: null, at: tick(),
+      from: { containerType: 'inbox', containerId: null },
+    });
+    expect(types('a')).toEqual(['important']);
+    expect((db.query('SELECT is_important FROM item WHERE id=?').get('a') as any).is_important).toBe(1);
+  });
+
+  test('a drag that did not start in the Inbox leaves the Inbox alone', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, { itemId: 'a', containerType: 'sublist', containerId: 'sl1', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick(),
+      from: { containerType: 'sublist', containerId: 'sl1' },
+    });
+    expect(types('a')).toEqual(['day', 'inbox', 'sublist']);
+  });
+
+  test('reordering inside the Inbox does not empty it', () => {
+    mkItem('a'); mkItem('b');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, { itemId: 'b', containerType: 'inbox', containerId: null, at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'inbox', containerId: null, at: tick(),
+      from: { containerType: 'inbox', containerId: null },
+    });
+    expect(visiblePlacements(db, { containerType: 'inbox' })).toHaveLength(2);
+  });
+});

@@ -33,6 +33,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   'important.red': 'false',
   // How the "All" view orders lists: custom (their own order), recent, or open count.
   'lists.sort': 'custom',
+  // Denser cards, for when the board is full.
+  'view.compact': 'false',
 };
 
 export function openDb(path?: string): Database {

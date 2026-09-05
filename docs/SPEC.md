@@ -1,0 +1,365 @@
+# teauxdeaux — functional specification
+
+Everything the app does, precisely enough to rebuild from. For *why* things are the way
+they are see [`../DECISIONS.md`](../DECISIONS.md); for the schema and API see
+[`DATA-MODEL.md`](DATA-MODEL.md) and [`API.md`](API.md); for the visual system see
+[`../DESIGN.md`](../DESIGN.md).
+
+**Scope**: one user, one machine, one pinned browser tab. No auth, no multi-tenancy, no
+deployment. Phase 2 views (Eisenhower, Kanban, Stats) are **not built**, though the
+schema already carries the fields they need.
+
+---
+
+## 1. Core model
+
+The whole app rests on one idea: **identity is separate from placement**.
+
+- An **item** is what a thing *is* — its title, notes, status, dates, flags.
+- A **placement** is where it *appears* — a day column, a list, Important, the Inbox.
+
+One item, many placements. Every surface in the app is the same placement query with a
+different `container_type`, which is why they all behave consistently for free.
+
+### Container kinds
+
+| Kind | Container id | What it means |
+|---|---|---|
+| `inbox` | `NULL` | Landing pad. Undated, unfiled, unflagged captures arrive here. |
+| `day` | `YYYY-MM-DD` | Scheduled for that day. |
+| `sublist` | sublist id | Filed under a list (a "tag"). |
+| `important` | `NULL` | Starred. Pinned, always visible. |
+| `kanban` | column name | Reserved for Phase 2. |
+
+### The three rules
+
+1. **Copy across kinds, move within a kind.**
+   - `day → day`, `sublist → sublist`: **moves**. Nobody means "due on two days" or
+     "lives in two categories".
+   - `sublist → day`, `day → important`, etc.: **copies**. Filing something and
+     scheduling it are different statements, and both remain true.
+   - Same container: **reorder** (the unique index re-stamps rather than duplicating).
+   - **Exception**: dragging *out of the Inbox* always moves, whatever the destination.
+     The Inbox is a staging area; if it did not drain, triage would never finish.
+
+2. **The redundancy toggle is a view filter, never a mutation.** Set per surface
+   (`redundancy.day`, `redundancy.important`) to `all` or `latest`. Under `latest` only
+   the most recent placement per `(item, container_type)` renders; the rest are hidden,
+   never deleted. Flipping back restores them exactly.
+
+3. **Ranking happens before container filtering.** If an item's newest placement falls
+   outside the visible date window, `latest` hides its older in-window appearance rather
+   than promoting it.
+
+### Derived facts kept in step
+
+- **A day placement is the due date.** `item.due_date` resolves from the most recent
+  `day` placement, or clears when the last one is removed. Without this nothing dragged
+  onto a column would ever sync to the phone.
+- **`is_important` and the Important placement are one fact.** Dragging in sets the
+  flag; taking out clears it; toggling the flag adds or removes the appearance.
+
+---
+
+## 2. Items
+
+### States
+
+| State | Meaning | Appearance |
+|---|---|---|
+| `open` | default | normal |
+| `done` | completed | greyed, struck through, sinks below open work |
+| `wont_do` | decided against | greyed, **no** strikethrough, dotted ochre left rule, sinks below `done` |
+| deleted | `deleted_at` set | hidden everywhere; the row survives so undo always works |
+
+- The **checkbox means `done`, and only `done`.** Won't-do is set from the card's hover
+  controls, the context menu, or the detail popup.
+- Won't-do **stays on the board** by default (`wontdo.show`), because a decision you
+  made should remain visible, just quiet. It can still be filtered out entirely.
+- Deletion is heavier than won't-do: it always leaves an undo toast.
+
+### Ordering within a column
+
+`status → clock → manual`:
+
+1. Open (0), done (1), won't-do (2). Won't-do always sinks; done sinks when
+   `completed.sink` is on.
+2. Timed items by clock; daypart items by the middle of their part of day
+   (morning 09:00, afternoon 14:00, evening 18:00, night 21:00); unscheduled last.
+3. Then the hand-set fractional `sort_order`.
+
+Sublists opt out of step 2 — a list is ordered by hand.
+
+### Fields
+
+`title`, `notes_doc` (ProseMirror JSON), `due_date`, `due_time`, `daypart`,
+`remind_at`, `is_urgent`, `is_important`, `bg_color`, `checkbox_color` (renders as an
+*outline*), `collapsed`, `parent_id`.
+
+### Subtasks
+
+- A subtask is an item with `parent_id`. No separate table, no separate type.
+- **Two levels maximum** (parent → child), enforced by database triggers *and* the API.
+  A subtask cannot have subtasks; a task with subtasks cannot become one. This matches
+  what TickTick can represent.
+- A parent shows `done/total` and can be collapsed; the collapsed state is per-item and
+  persisted.
+- Completing a parent does **not** auto-complete children — it asks, and the answer can
+  be remembered (`parent.completes_children`: `ask` | `always` | `never`).
+- A subtask can carry **its own placement** and appear on its own day, while remaining
+  nested under its parent. If a child and its parent are both visible in the *same*
+  container, the child's standalone row is suppressed so it is not drawn twice.
+- Subtasks inherit nothing automatically.
+
+### Priority
+
+Two booleans drive everything, and map explicitly to TickTick:
+
+| urgent | important | badge | TickTick priority |
+|---|---|---|---|
+| ✓ | ✓ | `‼` (red) — "very urgent" | 5 |
+| ✗ | ✓ | `★` (accent) | 3 |
+| ✓ | ✗ | `!` (red) | 1 |
+| ✗ | ✗ | — | 0 |
+
+Badges are **stapled over the card's top-right edge**, outside the content box, so
+priority reads from across the board without competing with the title.
+
+### Colour
+
+Colours are stored as **token names** (`red`, `orange`, `amber`, `lime`, `mint`, `sky`,
+`violet`, `pink`), never hex — each resolves to a different value per theme.
+
+Card background precedence:
+
+1. The item's own `bg_color`.
+2. The colour of the list it is filed in (most recently filed list wins).
+3. Red, if `important.red` is on and the item is important.
+4. Plain surface.
+
+`checkbox_color` draws a **second ring outside the card's border** — a user highlight.
+A **category's** colour tints its tab and its badge in the All view **only**; it never
+reaches cards, because lists already tint those and two levels of tint leaves no signal.
+
+---
+
+## 3. Layout
+
+Two halves split by a **draggable divider** whose position is remembered.
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ teauxdeaux   ‹ today ›                       ⌘K  ⇕  ◐  ⚙        │
+├────────────┬─────────────────────────────────────────────────────┤
+│  INBOX     │  Fri 4 │ SAT 5 │ Sun 6 │ Mon 7 │ Tue 8 │ …          │
+│            │        │ ▲44px │       │       │       │            │
+│  (cards)   │  (cards, scrolling indefinitely both ways)          │
+├════════════╪═════════════════════════════════════════════════════┤ ← drag
+│ IMPORTANT  │  All · Work · Personal · Music      + cat    sort ▾ │
+│            │  📕 Reading │ 🎧 Studio │ 🧾 Admin │                │
+│  (cards)   │  (cards)    │ (cards)   │ (cards)  │                │
+└────────────┴─────────────────────────────────────────────────────┘
+```
+
+- **Inbox** is pinned top-left, beside the days, because triaging out of it means
+  dragging onto a column.
+- **Important** is pinned bottom-left, beside the categories, because it is a standing
+  list rather than a moment in the week.
+- The timeline **scrolls indefinitely** in both directions: it loads today−7 to
+  today+27 and extends 14 days at whichever end you approach, compensating scroll
+  position on prepend so the view never jumps. Bounded at 400 columns.
+- **Compact mode** (`view.compact`, `c`) tightens padding, type and the daypart badge —
+  about **29% more items** visible per column.
+
+---
+
+## 4. Categories and lists
+
+- A **category** holds many **sublists**. A sublist is the app's only tag concept: an
+  item filed in a sublist carries that sublist's emoji everywhere it appears.
+- Categories: create, rename (double-click), colour (right-click), delete.
+- Lists: create, rename (click the name), pick an emoji (Notion-style picker), pick a
+  colour, reorder among each other (drag by the header), move between categories (drop
+  on a tab), delete (× on hover, or the bin).
+- **All** is a pseudo-category showing every list across every category, each badged
+  with where it came from. Orderable by:
+  - `custom` (default) — the lists' own order
+  - `recent` — most recently filed into
+  - `open` — most unfinished items
+
+  Both sort keys are computed in the same SQL that loads the lists.
+
+---
+
+## 5. Capture
+
+### Local parse (stage 1)
+
+Pure, dependency-free, shared verbatim by the browser and the server, sub-millisecond so
+it can run on every keystroke. Used by ⌘K, inline add, the inline tag field, and
+`/api/ingest` — **parsing is available everywhere text is typed.**
+
+| Input | Result |
+|---|---|
+| `today` `td`, `tomorrow` `tm` `tmr`, `tonight` `tn`, `yesterday` `yd` | relative dates |
+| `day after tomorrow`, `dat` | +2 days |
+| `in 3 days`, `in 2 weeks`, `in 1 month` | offsets |
+| `fri`, `friday`, `next friday`, `this fri` | weekdays (`next` = the following week's) |
+| `dec 25`, `25 december`, `sept 9`, `12/25`, `12/25/2027` | calendar dates (locale decides `12/25`; a first number > 12 is unambiguously a day) |
+| `4pm`, `4:30 pm`, `16:00`, `09:30` | times |
+| `at 6`, `at 4:30` | **the next time the clock reads that** — 6pm if it's 3pm, 6am tomorrow if it's 8pm. With a later date pinned there is no "next", so 1–7 → pm, 8–12 → am |
+| `this evening`, `tomorrow morning`, `night` | dayparts (an explicit time overrides one) |
+| `#tag` | files under that list, creating it if needed |
+| `@list` | assigns a list |
+| `!urgent` `!u`, `!important` `!i`, `!both` `!*` | priority flags |
+
+Everything matched is stripped from the title. Word boundaries are respected, so
+`tmux config` and `tdd the parser` are not dated.
+
+Dates resolve **before** times, because `friday at 6` must behave differently from a
+bare `at 6`.
+
+### AI pass (stage 2) — optional, off by default
+
+- One module speaking the OpenAI-compatible `/chat/completions` shape, so OpenRouter,
+  Gemini's compat endpoint, Groq or a local server are all a config change.
+- **Additive only**: fills what stage 1 left blank, never overrides it.
+- Structured output against a JSON schema, with a `json_object` fallback for providers
+  that lack `json_schema`. The user's real category, sublist and tag names go into the
+  prompt so it maps onto what exists.
+- Chips it adds are visually distinct (dashed) and one click to dismiss; new lists/tags
+  are marked `new`.
+- **Enter always commits immediately** — the request is aborted, never awaited. There is
+  no spinner that gates submit.
+- A `null` provider is fully supported. Keys never reach the browser.
+- Every request and response is logged to a rotating debug file.
+
+### Where a capture lands
+
+1. An explicit target container (the column you typed in).
+2. Else its parsed date → that day.
+3. Else important → Important.
+4. Else filed by a tag → that list only.
+5. Else → **Inbox**.
+
+**No capture can ever end up with zero placements.** That was the original failure this
+app exists to fix.
+
+### Ingest endpoint
+
+`POST /api/ingest` with a shared secret runs the identical two-stage parse. One endpoint
+serves ⌘K, Raycast, Shortcuts and the shell — there is no client-specific route.
+
+---
+
+## 6. Notes
+
+Full TipTap editor, **lazy-loaded with the detail popup** so it never enters the initial
+bundle. Markdown input rules (`#`, `-`, `1.`, `>`, ``` ``` ```, `---`), auto-continuing
+lists, autolink, link-cards that unfurl a URL pasted on its own line (fetched
+server-side, degrading to just the domain), image paste/drop with drag-to-resize.
+
+Images live in `~/.config/teauxdeaux/images/` and **never leave the machine**. When a
+note syncs, the Markdown body carries a visible placeholder plus a footer saying how
+many images were left behind — content is never silently dropped.
+
+---
+
+## 7. Reminders
+
+`remind_at` is **distinct from the due date**: "poke me at 6" is rarely when a thing is
+actually due.
+
+- Quick presets (in 1h, this evening, tomorrow 9am, next week) plus a custom picker.
+- Reminders are **listed, editable and deletable** on the card.
+- **Snoozing chains** — a new row with `snooze_of` pointing at the original — so
+  repeated snoozing shows up in history rather than silently overwriting.
+- The server polls the `reminder` table every 30s. There is **never a `setTimeout` per
+  reminder**, so reminders survive restarts and machine sleep. Anything overdue on wake
+  fires once, collapsed into a single "3 reminders while you were away".
+
+Delivery, in order of preference:
+
+1. **Push to TickTick** so their mobile app fires it — reaches you away from the laptop.
+   *(Depends on Phase 0 Q8; not yet verified.)*
+2. **macOS notification** from the server via `osascript` — works with the tab closed.
+   *(Verified working.)*
+3. **Browser Notification API** — only useful when the tab is already focused.
+
+---
+
+## 8. TickTick sync — **not yet verified**
+
+Phase 0 never ran: there were no credentials. `spikes/ticktick-spike.mjs` answers the
+eight open questions; every wire-level guess in `server/ticktick/adapter.ts` is marked
+`ASSUMPTION` with the question that settles it.
+
+Design, once it runs:
+
+- **SQLite is the source of truth. TickTick is a mirror, not a peer.**
+- All access behind one module, so a breaking upstream change is a one-file fix.
+- Outbound: writes go to `sync_queue`, drained with exponential backoff. The UI never
+  waits on a network call. **Nothing is queued while sync is disabled** — an inert app
+  must not accumulate work it can never do.
+- Inbound: polling only (there are no webhooks), on the server, paused when no tab is
+  connected.
+- Conflicts: last-write-wins on `updated_at`, with a non-blocking notice.
+- Won't-do (`-1`) and subtask parenting round-trip in both directions.
+
+Known constraints: **V1 cannot see the Inbox** and its tag support is inconsistent,
+which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
+
+---
+
+## 9. Settings
+
+| Key | Values | Effect |
+|---|---|---|
+| `redundancy.day` / `redundancy.important` | `all` \| `latest` | display filter, per surface |
+| `completed.sink` | bool | completed items sink |
+| `wontdo.show` | bool (default **true**) | won't-do visible |
+| `parent.completes_children` | `ask` \| `always` \| `never` | |
+| `important.red` | bool | important items auto-paint red |
+| `view.compact` | bool | denser cards |
+| `lists.sort` | `custom` \| `recent` \| `open` | the All view's order |
+| `show.dates` / `show.dayparts` / `show.priority` / `show.emoji` / `show.colors` / `show.subtask_progress` | bool | per-attribute visibility |
+
+Theme (`system`/`light`/`dark`) and the divider position live in `localStorage` — they
+are per-browser rather than per-user.
+
+---
+
+## 10. Keyboard
+
+| Key | Action |
+|---|---|
+| `⌘K` | quick capture |
+| `t` | scroll to today |
+| `[` `]` | scroll the timeline |
+| `d` | cycle theme · `c` compact rows |
+| `w` | toggle won't-do visibility |
+| `,` | settings |
+| `↵` | open the focused card · `⇧↵` add a subtask |
+| `⌘⌫` | delete the focused card |
+| `Esc` | close any overlay |
+
+Mouse: **click a card's title to rename it in place; click anywhere else to open it.**
+The checkbox completes without opening. Double-click empty column space to add. Hover a
+card for its inline tag / won't-do / more controls. Drag anything while the bin is
+showing to delete it.
+
+---
+
+## 11. Performance budget (acceptance criteria)
+
+| Budget | Measured |
+|---|---|
+| Idle CPU ~0% | **0.07%** over 30s, **zero** app-scheduled animation frames |
+| 60fps drag with 500+ items | p95 **16.7ms** at 1062 cards |
+| Cold load < 500ms | **7ms** (FCP 104ms) |
+| JS < 200KB gz excluding the editor | **79KB** gz; the editor is a separate 95KB lazy chunk |
+| Sync polling server-side, paused with no client | yes (`clientCount() === 0`) |
+
+Enforced by construction: no `setInterval` in the browser (server-sent events push, plus
+refresh on window focus); no accumulating timers for elapsed time (`time_entry` rows are
+timestamped and elapsed is computed at render); no `setTimeout` per reminder.

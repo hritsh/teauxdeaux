@@ -218,3 +218,39 @@ and inline add.
 an accidental drop onto it is worse. It appears on drag start, accepts both items and
 whole lists, and always leaves an undo toast — deletion stays the heavier action the
 brief asked for.
+
+---
+
+## Fourth pass
+
+**The Inbox drains on drag-out.** Every other cross-kind drag copies, but leaving a
+ghost behind in the Inbox means it never empties and stops being a triage queue. It is
+the one container whose whole purpose is to be emptied, so it gets the exception, and
+five tests pin exactly which drags it applies to.
+
+**Colour has three levels and only two touch cards.** An item's own colour beats the
+colour it inherits from its list, which beats the opt-in important-is-red rule. A
+*category's* colour tints its tab and its All-view badge and deliberately stops there:
+lists already tint cards, and if categories did too the board would be a wash of colour
+with no signal left in it. A tinted list also draws a spine down its column edge so it
+stays identifiable once its header scrolls away.
+
+**A list's colour resolves through the most recently filed placement.** An item can sit
+in several lists, so "which colour" needs a rule rather than an arbitrary pick. Ordering
+is `(created_at, id)` — `created_at` alone ties at millisecond resolution, and that tie
+made a test flake before it made the UI flicker.
+
+**Dayparts became coloured badges with glyphs.** A daypart is a coarser claim than a
+clock time, and rendering it as grey text made it read like one. Icon plus colour lets a
+column be scanned for shape rather than read word by word, and in compact mode the icon
+carries the meaning alone so the word can go.
+
+**Compact mode shrinks, it does not hide.** ~29% more items per column, measured. The
+only thing removed is the daypart's word, which its icon already carries — a density
+mode that hides information is just a different view wearing a toggle.
+
+**Documentation split four ways.** `docs/SPEC.md` is the rebuildable "what",
+`docs/DATA-MODEL.md` the schema and its invariants, `docs/API.md` the wire format, and
+this file stays the "why". `CLAUDE.md` keeps only the rules that must not be broken.
+Splitting them means the spec can be read start to finish without rationale
+interrupting it, and the rationale can grow without bloating the spec.

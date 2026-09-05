@@ -1,0 +1,136 @@
+import { describe, expect, test, beforeEach } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+process.env.TEAUXDEAUX_DIR = mkdtempSync(join(tmpdir(), 'tdx-col-'));
+const { openDb } = await import('../server/db/index.ts');
+const { handleApi } = await import('../server/api/router.ts');
+
+let db: any;
+beforeEach(() => { db = openDb(':memory:'); });
+
+async function call(method: string, path: string, body?: unknown) {
+  const url = new URL(`http://localhost:4321${path}`);
+  const res = await handleApi(db, new Request(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  }), url);
+  const text = await res!.text();
+  return { status: res!.status, body: text ? JSON.parse(text) : null };
+}
+
+async function scaffold() {
+  await call('POST', '/api/categories', { name: 'Work' });
+  const cat = (await call('GET', '/api/categories')).body[0];
+  await call('PATCH', `/api/categories/${cat.id}`, { color: 'sky' });
+  await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Admin', color: 'amber' });
+  const sl = (await call('GET', '/api/categories')).body[0].sublists[0];
+  return { cat, sl };
+}
+
+describe('a list colours its items', () => {
+  test('items filed in a coloured list inherit that colour', async () => {
+    const { sl } = await scaffold();
+    const { body: item } = await call('POST', '/api/items', { title: 'file taxes', sublistId: sl.id });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listColorByItem[item.id]).toBe('amber');
+  });
+
+  test('the colour follows the item onto the timeline too', async () => {
+    const { sl } = await scaffold();
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'day', containerId: '2026-09-07' });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.days[0].rows.map((r: any) => r.itemId)).toContain(item.id);
+    expect(state.body.listColorByItem[item.id]).toBe('amber');
+  });
+
+  test('an uncoloured list contributes nothing', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Plain' });
+    const plain = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Plain');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: plain.id });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listColorByItem[item.id]).toBeUndefined();
+  });
+
+  test('filed in two coloured lists, the most recently filed one wins', async () => {
+    const { cat, sl } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Studio', color: 'violet' });
+    const studio = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Studio');
+
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'sublist', containerId: studio.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listColorByItem[item.id]).toBe('violet');
+  });
+
+  test('a category colour is carried, but never applied to items', async () => {
+    const { sl } = await scaffold();
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.categories[0].color).toBe('sky');
+    // the item takes the LIST's colour, not the category's
+    expect(state.body.listColorByItem[item.id]).toBe('amber');
+  });
+});
+
+describe('lists carry their own metadata', () => {
+  test('open_count and last_added_at drive the All view sorts', async () => {
+    const { sl } = await scaffold();
+    const { body: a } = await call('POST', '/api/items', { title: 'a', sublistId: sl.id });
+    await call('POST', '/api/items', { title: 'b', sublistId: sl.id });
+    await call('POST', `/api/items/${a.id}/status`, { status: 'done' });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    const list = state.body.categories[0].sublists[0];
+    expect(list.open_count).toBe(1);          // the done one does not count
+    expect(list.last_added_at).toBeGreaterThan(0);
+  });
+});
+
+describe('list ordering and lifecycle', () => {
+  test('lists reorder among each other', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Second' });
+    let subs = (await call('GET', '/api/categories')).body[0].sublists;
+    expect(subs.map((s: any) => s.name)).toEqual(['Admin', 'Second']);
+
+    await call('PATCH', `/api/sublists/${subs[1].id}`, { beforeId: null, afterId: subs[0].id });
+    subs = (await call('GET', '/api/categories')).body[0].sublists;
+    expect(subs.map((s: any) => s.name)).toEqual(['Second', 'Admin']);
+  });
+
+  test('lists move between categories', async () => {
+    const { cat, sl } = await scaffold();
+    await call('POST', '/api/categories', { name: 'Personal' });
+    const other = (await call('GET', '/api/categories')).body.find((c: any) => c.name === 'Personal');
+
+    await call('PATCH', `/api/sublists/${sl.id}`, { categoryId: other.id });
+    const tree = (await call('GET', '/api/categories')).body;
+    expect(tree.find((c: any) => c.id === cat.id).sublists).toHaveLength(0);
+    expect(tree.find((c: any) => c.id === other.id).sublists.map((s: any) => s.name)).toEqual(['Admin']);
+  });
+
+  test('deleting a list is soft and reversible', async () => {
+    const { sl } = await scaffold();
+    await call('DELETE', `/api/sublists/${sl.id}`);
+    expect((await call('GET', '/api/categories')).body[0].sublists).toHaveLength(0);
+
+    await call('PATCH', `/api/sublists/${sl.id}`, { restore: true });
+    expect((await call('GET', '/api/categories')).body[0].sublists).toHaveLength(1);
+  });
+
+  test('deleting a list does not delete the items filed in it', async () => {
+    const { sl } = await scaffold();
+    const { body: item } = await call('POST', '/api/items', { title: 'survivor', sublistId: sl.id });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'day', containerId: '2026-09-07' });
+    await call('DELETE', `/api/sublists/${sl.id}`);
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.days[0].rows.map((r: any) => r.itemId)).toContain(item.id);
+  });
+});

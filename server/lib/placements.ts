@@ -89,7 +89,12 @@ export function place(
 
   // A move within one kind of container: drop the old appearance first, so the
   // item does not end up smeared across two days it was never meant to be on.
+  // The Inbox is a staging area, not a home: dragging anything out of it should
+  // empty the slot. Triage means the item leaves, otherwise the Inbox never drains.
   const from = opts.from;
+  if (from && from.containerType === 'inbox' && opts.containerType !== 'inbox') {
+    db.query("DELETE FROM placement WHERE item_id = ? AND container_type = 'inbox'").run(opts.itemId);
+  }
   if (from && from.containerType === opts.containerType && (from.containerId ?? null) !== cid) {
     db.query(
       `DELETE FROM placement

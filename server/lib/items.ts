@@ -221,14 +221,24 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     if (pid && !items[pid]) collect(pid);
   }
 
-  // sublist emoji tags follow the item everywhere it appears
+  // A list's emoji and colour follow its items everywhere they appear. When an item
+  // is filed in several lists the most recently filed one wins the colour, so the
+  // answer is always a single colour rather than an arbitrary pick.
   const emojiByItem: Record<string, string[]> = {};
+  const listColorByItem: Record<string, string> = {};
   const emojiOf = Object.fromEntries(sublists.map(s => [s.id, s.emoji]));
+  const colorOf = Object.fromEntries(sublists.map(s => [s.id, s.color]));
   for (const r of db.query(
-    `SELECT p.item_id, p.container_id FROM placement p WHERE p.container_type = 'sublist'`,
+    // created_at alone is not a total order — two placements written in the same
+    // millisecond would tie, and "most recently filed wins" would flake. The
+    // autoincrement id breaks it deterministically.
+    `SELECT p.item_id, p.container_id FROM placement p
+      WHERE p.container_type = 'sublist' ORDER BY p.created_at, p.id`,
   ).all() as any[]) {
     const e = emojiOf[r.container_id];
     if (e) (emojiByItem[r.item_id] ||= []).push(e);
+    const c = colorOf[r.container_id];
+    if (c) listColorByItem[r.item_id] = c;
   }
 
   const hidden = hiddenPlacementIds(db, {
@@ -257,6 +267,7 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     items,
     childrenByParent,
     emojiByItem,
+    listColorByItem,
     appearances,
     hiddenPlacements: [...hidden],
     important: column('important', null, impRows),

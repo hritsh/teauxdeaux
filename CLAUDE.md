@@ -1,5 +1,9 @@
 # teauxdeaux — conventions and hard-won facts
 
+> Full feature spec: [`docs/SPEC.md`](docs/SPEC.md) ·
+> schema: [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) ·
+> API: [`docs/API.md`](docs/API.md) · rationale: [`DECISIONS.md`](DECISIONS.md)
+
 Single user, single machine, pinned tab. No auth, no multi-tenancy, no deploy story.
 Never add a feature "for generality."
 
@@ -30,7 +34,9 @@ Three rules that everything else depends on:
    two days" or "lives in two categories". If it crosses kinds — a sublist onto a
    day, anything into Important — both are kept, because filing something and
    scheduling it are different statements. Dropping into the same container is a
-   plain reorder (the unique index re-stamps rather than duplicating).
+   plain reorder (the unique index re-stamps rather than duplicating). **Dragging out
+   of the Inbox always moves**, whatever the destination — it is a staging area, and if
+   it did not drain triage would never finish.
 2. **The redundancy toggle is a view filter, never a mutation.** `visiblePlacements()`
    applies it at query time. If you ever find yourself deleting a placement to satisfy
    a setting, you have implemented it wrong. Flipping the setting back restores every
@@ -140,6 +146,11 @@ add a client-specific route.
 
 ## Colours
 
+Card background precedence: the item's own `bg_color` → the colour of the list it is
+filed in (newest filed list wins) → red if `important.red` is on and it is important →
+plain surface. A **category's** colour tints its tab and its All-view badge only, never
+cards: lists already tint those, and two levels of tint leaves no signal.
+
 `bg_color` and `checkbox_color` store **token names** (`amber`, `sky`, …), never hex.
 Each name resolves to a light value and a dark value in `app.css`, so a card is legible
 in both themes. Storing hex was the worst bug of the first pass: a pastel plus dark-mode
@@ -160,7 +171,7 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 116 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 122 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
 browser and asserts 21 interaction behaviours, and `verify3.mjs` a further 23
 (Important round-tripping, the All view and its sorts, list reordering and deletion,
