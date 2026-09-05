@@ -5,9 +5,26 @@
   import Column from './Column.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+  import { attachClosestEdge, extractClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge';
 
+  const ALL = '__all__';
   const cats = $derived(store.state?.categories ?? []);
-  const active = $derived(cats.find(c => c.id === store.activeCategory) ?? cats[0]);
+  const active = $derived(
+    store.activeCategory === ALL ? null : (cats.find(c => c.id === store.activeCategory) ?? cats[0]));
+  const showingAll = $derived(store.activeCategory === ALL);
+  const sortMode = $derived(store.settings['lists.sort'] ?? 'custom');
+
+  /** "All" gathers every list across every category, ordered by the chosen mode. */
+  const shown = $derived.by(() => {
+    const lists = showingAll
+      ? cats.flatMap(c => c.sublists.map(sl => ({ ...sl, category: c.name })))
+      : (active?.sublists ?? []).map(sl => ({ ...sl, category: active!.name }));
+    if (sortMode === 'recent')
+      return [...lists].sort((a, b) => (b.last_added_at ?? 0) - (a.last_added_at ?? 0));
+    if (sortMode === 'open')
+      return [...lists].sort((a, b) => (b.open_count ?? 0) - (a.open_count ?? 0));
+    return lists;                       // custom: their own order
+  });
 
   let addingCat = $state(false);
   let addingList = $state(false);
@@ -15,6 +32,9 @@
   let renamingCat = $state<string | null>(null);
   let renamingList = $state<string | null>(null);
   let picking = $state<{ id: string; x: number; y: number } | null>(null);
+  // Svelte only keeps CSS whose selectors it can see in the markup, so the reorder
+  // indicator's edge has to live in state rather than being poked onto the DOM.
+  let edges = $state<Record<string, string>>({});
 
   async function addCategory() {
     const name = draft.trim(); draft = ''; addingCat = false;
@@ -24,55 +44,93 @@
   }
   async function addSublist() {
     const name = draft.trim(); draft = ''; addingList = false;
-    if (!name || !active) return;
-    await api.post('/sublists', { categoryId: active.id, name });
+    const cat = active ?? cats[0];
+    if (!name || !cat) return;
+    await api.post('/sublists', { categoryId: cat.id, name });
     await store.load({ silent: true });
   }
-  async function renameCategory(id: string, name: string) {
+  const renameCategory = async (id: string, name: string) => {
     renamingCat = null;
     if (name.trim()) { await api.patch(`/categories/${id}`, { name: name.trim() }); await store.load({ silent: true }); }
-  }
-  async function renameList(id: string, name: string) {
+  };
+  const renameList = async (id: string, name: string) => {
     renamingList = null;
     if (name.trim()) { await api.patch(`/sublists/${id}`, { name: name.trim() }); await store.load({ silent: true }); }
-  }
-  async function setEmoji(id: string, emoji: string | null) {
-    await api.patch(`/sublists/${id}`, { emoji });
+  };
+  const setEmoji = async (id: string, emoji: string | null) => {
+    await api.patch(`/sublists/${id}`, { emoji }); await store.load({ silent: true });
+  };
+  async function deleteList(id: string, name: string) {
+    await api.del(`/sublists/${id}`);
     await store.load({ silent: true });
+    store.showToast(`Deleted list “${name}”`, async () => {
+      await api.patch(`/sublists/${id}`, { restore: true });
+      await store.load({ silent: true });
+    });
   }
-  async function moveList(sublistId: string, categoryId: string) {
-    await api.patch(`/sublists/${sublistId}`, { categoryId });
+  async function deleteCategory(id: string, name: string) {
+    await api.del(`/categories/${id}`);
+    store.activeCategory = null;
     await store.load({ silent: true });
+    store.showToast(`Deleted category “${name}”`);
   }
 
-  /** A whole list can be dragged onto another category's tab to move it there. */
+  /** Lists drag onto a category tab to move, or onto each other to reorder. */
   function listDrag(node: HTMLElement, id: string) {
-    const clean = draggable({
+    return { destroy: draggable({
       element: node,
       getInitialData: () => ({ kind: 'sublist', sublistId: id }) as any,
-      onDragStart: () => node.classList.add('list-dragging'),
-      onDrop: () => node.classList.remove('list-dragging'),
+      onDragStart: () => node.closest('.list')?.classList.add('list-dragging'),
+      onDrop: () => node.closest('.list')?.classList.remove('list-dragging'),
+    }) };
+  }
+  function listDrop(node: HTMLElement, id: string) {
+    let current = id;
+    const clean = dropTargetForElements({
+      element: node,
+      canDrop: ({ source }) => (source.data as any).kind === 'sublist'
+        && (source.data as any).sublistId !== current,
+      getData: ({ input, element }) =>
+        attachClosestEdge({ kind: 'sublist-slot', sublistId: current } as any,
+          { input, element, allowedEdges: ['left', 'right'] }),
+      onDrag: ({ self }) => { edges = { ...edges, [current]: extractClosestEdge(self.data) ?? '' }; },
+      onDragLeave: () => { edges = { ...edges, [current]: '' }; },
+      onDrop: async ({ self, source }) => {
+        const edge = extractClosestEdge(self.data);
+        edges = { ...edges, [current]: '' };
+        const order = shown.map(s => s.id).filter(x => x !== (source.data as any).sublistId);
+        const at = order.indexOf(current) + (edge === 'right' ? 1 : 0);
+        await api.patch(`/sublists/${(source.data as any).sublistId}`, {
+          beforeId: order[at - 1] ?? null,
+          afterId: order[at] ?? null,
+          ...(showingAll ? {} : { categoryId: (active ?? cats[0])?.id }),
+        });
+        await store.load({ silent: true });
+      },
     });
-    return { destroy: clean };
+    return { update(next: string) { current = next; }, destroy: clean };
   }
   function catDrop(node: HTMLElement, categoryId: string) {
-    const clean = dropTargetForElements({
+    return { destroy: dropTargetForElements({
       element: node,
       canDrop: ({ source }) => (source.data as any).kind === 'sublist',
       getData: () => ({ categoryId }) as any,
       onDragEnter: () => node.classList.add('tab-over'),
       onDragLeave: () => node.classList.remove('tab-over'),
-      onDrop: ({ source }) => {
+      onDrop: async ({ source }) => {
         node.classList.remove('tab-over');
-        moveList((source.data as any).sublistId, categoryId);
+        await api.patch(`/sublists/${(source.data as any).sublistId}`, { categoryId });
+        await store.load({ silent: true });
       },
-    });
-    return { destroy: clean };
+    }) };
   }
 </script>
 
 <div class="cats">
   <div class="tabs">
+    <button class="tab brut-flat" class:on={showingAll}
+      onclick={() => (store.activeCategory = ALL)} title="Every list, across all categories">All</button>
+
     {#each cats as cat (cat.id)}
       {#if renamingCat === cat.id}
         <input class="mini" value={cat.name} use:focusOnMount
@@ -81,11 +139,13 @@
             if (e.key === 'Enter') renameCategory(cat.id, (e.currentTarget as HTMLInputElement).value);
             if (e.key === 'Escape') renamingCat = null; }} />
       {:else}
-        <button class="tab brut-flat" class:on={cat.id === active?.id}
+        <button class="tab brut-flat" class:on={!showingAll && cat.id === active?.id}
           use:catDrop={cat.id}
           onclick={() => (store.activeCategory = cat.id)}
           ondblclick={() => (renamingCat = cat.id)}
-          title="Double-click to rename · drop a list here to move it">{cat.name}</button>
+          oncontextmenu={(e) => { e.preventDefault(); deleteCategory(cat.id, cat.name); }}
+          title="Double-click to rename · right-click to delete · drop a list here to move it"
+          >{cat.name}</button>
       {/if}
     {/each}
 
@@ -98,12 +158,22 @@
     {:else}
       <button class="tab ghost" onclick={() => (addingCat = true)}>+ category</button>
     {/if}
+
+    <div class="sort">
+      <label for="lists-sort">sort</label>
+      <select id="lists-sort" value={sortMode}
+        onchange={(e) => store.setSetting('lists.sort', (e.target as HTMLSelectElement).value)}>
+        <option value="custom">custom order</option>
+        <option value="recent">recently added to</option>
+        <option value="open">most unfinished</option>
+      </select>
+    </div>
   </div>
 
   <div class="lists">
-    {#each active?.sublists ?? [] as sl (sl.id)}
+    {#each shown as sl (sl.id)}
       <section class="list" aria-label={sl.name}>
-        <div class="head" use:listDrag={sl.id}>
+        <div class="head" use:listDrag={sl.id} use:listDrop={sl.id} data-edge={edges[sl.id] ?? ''}>
           <button class="emoji brut-flat" title="Choose an emoji"
             onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
                               picking = { id: sl.id, x: r.left, y: r.bottom + 5 }; }}>
@@ -120,17 +190,18 @@
             <button class="name" onclick={() => (renamingList = sl.id)} title="Click to rename">{sl.name}</button>
           {/if}
 
-          <span class="n">{sl.rows.length}</span>
+          {#if showingAll}<span class="from">{sl.category}</span>{/if}
+          <span class="n">{sortMode === 'open' ? sl.open_count ?? 0 : sl.rows.length}</span>
+          <button class="kill" title="Delete this list" aria-label={`Delete ${sl.name}`}
+            onclick={() => deleteList(sl.id, sl.name)}>✕</button>
         </div>
         <div class="body">
-          <!-- Dragging out of here onto a day COPIES: filing and scheduling are
-               different statements. Dragging to another list MOVES. -->
           <Column column={sl} defaults={{ sublistId: sl.id }} />
         </div>
       </section>
     {/each}
 
-    {#if active}
+    {#if cats.length}
       {#if addingList}
         <input class="mini list-add" placeholder="List name…" bind:value={draft} use:focusOnMount
           onblur={addSublist}
@@ -163,20 +234,23 @@
   }
   .tab {
     font-family: var(--display); font-weight: 700; font-size: 12.5px;
-    padding: 4px 11px; border-radius: 6px; white-space: nowrap;
-    color: var(--ink-soft);
+    padding: 5px 12px; border-radius: 6px; white-space: nowrap; color: var(--ink-soft);
   }
   .tab:hover { background: var(--accent); color: var(--accent-ink); }
-  .tab.on {
-    background: var(--ink); color: var(--paper);
-    box-shadow: var(--lift) var(--lift) 0 var(--accent);
-  }
-  .tab.ghost {
-    border: var(--bw) dashed var(--ink-faint); color: var(--ink-faint);
-    font-weight: 500; background: none;
-  }
+  .tab.on { background: var(--ink); color: var(--paper); box-shadow: var(--lift) var(--lift) 0 var(--accent); }
+  .tab.ghost { border: var(--bw) dashed var(--ink-faint); color: var(--ink-faint); font-weight: 500; background: none; }
   :global(.tab-over) { background: var(--accent) !important; color: var(--accent-ink) !important; }
-  :global(.list-dragging) { opacity: .5; }
+  :global(.list-dragging) { opacity: .45; }
+
+  .sort { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+  .sort label {
+    font-family: var(--display); font-weight: 700; font-size: 10px;
+    letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint);
+  }
+  .sort select {
+    padding: 3px 6px; border: var(--bw) solid var(--line); border-radius: 6px;
+    background: var(--surface); font-size: 11.5px; outline: none;
+  }
 
   .lists { flex: 1 1 auto; display: flex; overflow-x: auto; min-height: 0; }
   .list {
@@ -184,25 +258,44 @@
     border-right: var(--bw) solid var(--line);
   }
   .head {
+    position: relative;
     display: flex; align-items: center; gap: 6px;
     padding: 7px var(--gutter);
     border-bottom: var(--bw) solid var(--line);
+    background: var(--surface);      /* the grid must not run behind a heading */
     cursor: grab;
   }
   .head:active { cursor: grabbing; }
-  .emoji {
-    width: 24px; height: 24px; flex: 0 0 auto;
-    display: grid; place-items: center; font-size: 13px; border-radius: 6px;
+  .head[data-edge='left']::before,
+  .head[data-edge='right']::after {
+    content: ''; position: absolute; top: 0; bottom: 0; width: 4px; background: var(--accent);
   }
+  .head[data-edge='left']::before { left: -2px; }
+  .head[data-edge='right']::after { right: -2px; }
+
+  .emoji { width: 25px; height: 25px; flex: 0 0 auto; display: grid; place-items: center; font-size: 14px; border-radius: 6px; }
   .emoji:hover { background: var(--accent); }
   .name {
     flex: 1 1 auto; text-align: left; min-width: 0;
-    font-family: var(--display); font-weight: 700; font-size: 12.5px;
+    font-family: var(--display); font-weight: 700; font-size: 13px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     padding: 1px 3px; margin: 0 -3px; border-radius: 4px; cursor: text;
   }
   .name:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .from {
+    font-family: var(--display); font-size: 9.5px; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase; color: var(--ink-faint);
+    border: 1.5px solid var(--ink-faint); border-radius: 999px; padding: 0 5px;
+  }
   .n { font-family: var(--display); font-size: 11px; font-weight: 700; color: var(--ink-faint); }
+  .kill {
+    width: 18px; height: 18px; flex: 0 0 auto; display: grid; place-items: center;
+    font-size: 11px; color: var(--ink-faint); border-radius: 4px;
+    opacity: 0; transition: opacity var(--t-fast) var(--ease);
+    pointer-events: none;
+  }
+  .head:hover .kill { opacity: 1; pointer-events: auto; }
+  .kill:hover { background: var(--danger); color: #fff; }
 
   .body { flex: 1 1 auto; overflow-y: auto; padding-top: 8px; }
 
@@ -216,8 +309,7 @@
   .add-list {
     align-self: flex-start; margin: 10px;
     font-family: var(--display); font-weight: 500; font-size: 12px;
-    padding: 4px 10px; border-radius: 6px; color: var(--ink-soft);
-    border-style: dashed;
+    padding: 5px 11px; border-radius: 6px; color: var(--ink-soft); border-style: dashed;
   }
   .add-list:hover { background: var(--accent); color: var(--accent-ink); border-style: solid; }
   .empty { margin: 12px; font-size: 12px; color: var(--ink-faint); }

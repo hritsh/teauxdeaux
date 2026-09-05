@@ -129,10 +129,21 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
       }
       if (m === 'PATCH' && seg[1]) {
         const b = await body();
+        if (b.restore) {
+          db.query('UPDATE sublist SET deleted_at = NULL WHERE id = ?').run(seg[1]);
+          return json(categoryTree(db));
+        }
         for (const k of ['name', 'emoji'] as const)
           if (b[k] !== undefined) db.query(`UPDATE sublist SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
-        // lists move between categories
+        // lists move between categories...
         if (b.categoryId) db.query('UPDATE sublist SET category_id = ? WHERE id = ?').run(b.categoryId, seg[1]);
+        // ...and reorder among each other, by the same fractional indexing as items
+        if (b.beforeId !== undefined || b.afterId !== undefined) {
+          const key = (id: string | null) =>
+            id ? ((db.query('SELECT sort_order FROM sublist WHERE id = ?').get(id) as any)?.sort_order ?? null) : null;
+          db.query('UPDATE sublist SET sort_order = ? WHERE id = ?')
+            .run(keyBetween(key(b.beforeId ?? null), key(b.afterId ?? null)), seg[1]);
+        }
         return json(categoryTree(db));
       }
       if (m === 'DELETE' && seg[1]) {

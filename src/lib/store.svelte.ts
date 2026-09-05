@@ -15,6 +15,16 @@ export interface Item {
 export interface Row { placementId: number; itemId: string; sortOrder: string }
 export interface Column { key: string; containerType: ContainerType; containerId: string | null; rows: Row[] }
 
+export interface Sublist extends Column {
+  id: string;
+  name: string;
+  emoji: string | null;
+  /** When something was last filed here — drives the "recently added to" sort. */
+  last_added_at: number | null;
+  /** How many open items it holds — drives the "most unfinished" sort. */
+  open_count: number;
+}
+
 export interface State {
   settings: Record<string, string>;
   range: { start: string; days: number; dates: string[] };
@@ -26,7 +36,7 @@ export interface State {
   important: Column;
   inbox: Column;
   days: Column[];
-  categories: { id: string; name: string; sublists: (Column & { id: string; name: string; emoji: string | null })[] }[];
+  categories: { id: string; name: string; sublists: Sublist[] }[];
 }
 
 class Store {

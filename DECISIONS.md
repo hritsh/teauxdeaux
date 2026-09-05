@@ -169,3 +169,52 @@ of ~800ms. Set `provider = "openai-compatible"` to turn it on.
 **Two type families now.** Space Grotesk for structure (numerals, headers, buttons,
 tabs) and Inter Tight for dense item text. The first pass used one family and read as
 underbuilt; the display face is what gives the chrome its weight.
+
+---
+
+## Third pass
+
+**Important is one fact, not two.** `is_important` and the Important placement were
+independent, so dragging into the column left the flag unset and the badge missing, and
+clearing the flag left a ghost in the column. `setImportant()` now keeps them in step
+in both directions and is idempotent; six tests pin it. This is the sort of thing that
+argues for deriving one from the other, but the flag has to be a column for the
+Eisenhower view and for TickTick priority, and the placement has to exist for ordering
+within the column — so they stay separate and are reconciled at one choke point.
+
+**"Very urgent" is urgent + important.** Rather than adding a third flag, the ‼ badge
+renders when both are set. That pair is already exactly TickTick priority 5, so the
+Eisenhower mapping needs no change and nothing new has to round-trip.
+
+**Priority moved outside the card.** Bangs and stars used to sit inline next to the
+title, competing with the words you are actually reading. They are now badges stapled
+over the card's top-right edge — rotated, bordered, hard-shadowed. Priority reads from
+across the board; the title reads up close. This is also why the card's bottom margin
+grew to 13px.
+
+**Metadata stopped being pills.** A row of bordered chips under every title was most of
+the reported clutter. Only the time keeps a solid chip; subtask progress and the
+"appears elsewhere" marker are now plain muted text. Titles went to 14px/500.
+
+**Headings paint a solid background.** The ruled grid ran behind the column headers,
+which made the busiest part of the screen the part that should have been calmest.
+
+**`checkbox_color` became an outline colour.** Tinting a 16px checkbox was invisible
+and pointless. The same stored value now draws a second ring outside the card's border,
+which is a real highlight. The column keeps its old name — renaming it would need a
+migration for something the UI can simply relabel.
+
+**"All" is a pseudo-category, not a real row.** It gathers every list across every
+category and can order them by their own custom order (default), by most recently
+filed into, or by most unfinished. The two numbers it sorts on are computed in the same
+SQL that loads the lists, not by counting rows in the browser.
+
+**Parsing belongs everywhere text is typed.** The inline tag field now runs the full
+parser: typing "tomorrow 5pm" schedules the item rather than creating a tag called
+"5pm", and whatever the parser does not consume becomes the tag. Same code path as ⌘K
+and inline add.
+
+**The bin only exists while you are dragging.** A permanent delete target is clutter and
+an accidental drop onto it is worse. It appears on drag start, accepts both items and
+whole lists, and always leaves an undo toast — deletion stays the heavier action the
+brief asked for.

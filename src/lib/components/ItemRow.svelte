@@ -5,7 +5,7 @@
   import { dragItem, dropRow } from '../dnd.ts';
   import Checkbox from './Checkbox.svelte';
   import ContextMenu from './ContextMenu.svelte';
-  import TagPicker from './TagPicker.svelte';
+  import QuickEdit from './QuickEdit.svelte';
   import { formatTime } from '$shared/parse.ts';
 
   let { row, index, containerType, containerId, depth = 0 }:
@@ -32,6 +32,14 @@
   let askCascade = $state(false);
   let edge = $state<string | null>(null);
   let justDone = $state(false);
+
+  const cardBg = $derived.by(() => {
+    if (s['show.colors'] !== 'true') return 'var(--surface)';
+    if (item?.bg_color) return `var(--c-${item.bg_color})`;
+    // opt-in: let important items shout
+    if (s['important.red'] === 'true' && item?.is_important) return 'var(--c-red)';
+    return 'var(--surface)';
+  });
 
   function startEdit(e?: Event) {
     e?.stopPropagation();
@@ -77,7 +85,7 @@
       { label: 'Open', action: () => (store.openItemId = item.id), hint: '↵' },
       { label: 'Rename', action: () => startEdit() },
       ...(item.parent_id ? [] : [{ label: 'Add subtask', action: () => { addingSub = true; }, hint: '⇧↵' }]),
-      { label: 'Add tag', action: () => { tagging = { x: 0, y: 0 }; } },
+      { label: 'Tag or schedule…', action: () => { tagging = { x: 0, y: 0 }; } },
       'sep' as const,
       item.status === 'wont_do'
         ? { label: 'Reopen', action: () => store.setStatus(item.id, 'open') }
@@ -107,7 +115,9 @@
     class:sub={depth > 0}
     class:ghost={hidden}
     class:pop={justDone}
-    style:--bg={s['show.colors'] === 'true' && item.bg_color ? `var(--c-${item.bg_color})` : 'var(--surface)'}
+    style:--bg={cardBg}
+    style:--outline={item.checkbox_color ? `var(--c-${item.checkbox_color})` : 'transparent'}
+    class:outlined={s['show.colors'] === 'true' && !!item.checkbox_color}
     use:dragItem={{ kind: 'item', itemId: item.id, placementId: row.placementId,
                     from: { containerType, containerId } }}
     use:dropRow={{ kind: 'row', placementId: row.placementId, itemId: item.id, index,
@@ -150,15 +160,11 @@
         <button class="title" onclick={startEdit} title="Click to rename">{item.title || 'Untitled'}</button>
       {/if}
 
-      <span class="marks">
-        {#if s['show.emoji'] === 'true'}
+      {#if s['show.emoji'] === 'true' && emoji.length}
+        <span class="marks">
           {#each emoji as e}<span class="emoji">{e}</span>{/each}
-        {/if}
-        {#if s['show.priority'] === 'true'}
-          {#if item.is_urgent}<span class="flag urgent" title="Urgent">!</span>{/if}
-          {#if item.is_important}<span class="flag important" title="Important">★</span>{/if}
-        {/if}
-      </span>
+        </span>
+      {/if}
     </div>
 
     {#if s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || elsewhere.length}
@@ -170,7 +176,7 @@
         {/if}
 
         {#if children.length && s['show.subtask_progress'] === 'true'}
-          <button class="chip progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
+          <button class="quiet progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
             aria-expanded={!item.collapsed}
             aria-label={`${doneCount} of ${children.length} subtasks done`}>
             <svg class="caret" class:collapsed={!!item.collapsed} viewBox="0 0 8 8" aria-hidden="true">
@@ -180,9 +186,23 @@
         {/if}
 
         {#if elsewhere.length}
-          <span class="chip faint" title={`Also appears in ${elsewhere.length} other place(s)`}>↗{elsewhere.length}</span>
+          <span class="quiet" title={`Also appears in ${elsewhere.length} other place(s)`}>↗{elsewhere.length}</span>
         {/if}
       </div>
+    {/if}
+
+    <!-- Priority reads from the edge of the card, like a staple through the corner,
+         so it is legible without competing with the title. Urgent AND important is
+         "very urgent" — the same pair that maps to TickTick priority 5. -->
+    {#if s['show.priority'] === 'true' && (item.is_urgent || item.is_important) && depth === 0}
+      <span class="badges">
+        {#if item.is_urgent && item.is_important}
+          <span class="badge vurgent" title="Very urgent">‼</span>
+        {:else if item.is_urgent}
+          <span class="badge urgent" title="Urgent">!</span>
+        {/if}
+        {#if item.is_important}<span class="badge important" title="Important">★</span>{/if}
+      </span>
     {/if}
 
     <!-- Reserved space, so revealing the tools never reflows the card. -->
@@ -222,7 +242,7 @@
     <ContextMenu x={menu.x} y={menu.y} entries={menuEntries} onclose={() => (menu = null)} />
   {/if}
   {#if tagging}
-    <TagPicker x={tagging.x} y={tagging.y} itemId={item.id} onclose={() => (tagging = null)} />
+    <QuickEdit x={tagging.x} y={tagging.y} itemId={item.id} onclose={() => (tagging = null)} />
   {/if}
 
   {#if askCascade}
@@ -246,14 +266,14 @@
   .card {
     position: relative;
     list-style: none;
-    padding: 5px 7px 5px 7px;
-    margin: 0 var(--gutter) 7px;
+    padding: 6px 8px;
+    margin: 0 var(--gutter) 13px;   /* room for the badge that staples over the top edge */
     border-radius: 5px;
     background: var(--bg);
     cursor: pointer;
   }
   .card.sub {
-    margin: 3px 0 0; padding: 2px 0 2px 2px;
+    margin: 4px 0 0; padding: 2px 0 2px 2px;
     border: 0; box-shadow: none; background: none; border-radius: 0;
   }
 
@@ -263,16 +283,18 @@
     content: ''; position: absolute; left: -2px; right: -2px; height: 4px;
     background: var(--accent); border-radius: 2px; z-index: 2;
   }
-  .card[data-edge='top']::before { top: -6px; }
-  .card[data-edge='bottom']::after { bottom: -6px; }
+  .card[data-edge='top']::before { top: -8px; }
+  .card[data-edge='bottom']::after { bottom: -9px; }
 
   :global(.card.is-dragging) { opacity: .5; transform: rotate(-1.2deg); }
 
   .line { display: flex; align-items: flex-start; gap: 7px; }
 
+  /* The task itself is the thing you are here to read. Everything else steps back. */
   .title {
     flex: 1 1 auto; min-width: 0;
-    text-align: left; font-size: 13.5px; line-height: 1.35;
+    text-align: left; font-size: 14px; font-weight: 500; line-height: 1.33;
+    letter-spacing: -.005em;
     word-break: break-word; hyphens: auto;
     padding: 0 2px; margin: 0 -2px; border-radius: 3px;
     cursor: text;
@@ -306,22 +328,45 @@
   }
   .subdraft { margin-left: 20px; margin-top: 4px; width: calc(100% - 20px); }
 
-  .marks { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; padding-top: 1px; }
-  .emoji { font-size: 13px; line-height: 1; }
-  .flag { font-family: var(--display); font-size: 12px; font-weight: 700; line-height: 1; }
-  .urgent { color: var(--danger); }
-  .important { color: var(--accent); }
+  .marks { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; padding-top: 2px; }
+  .emoji { font-size: 14px; line-height: 1; }
 
-  .meta { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 21px; margin-top: 3px; }
-
-  .chip {
-    font-size: 11px; color: var(--ink-soft);
-    padding: 0 5px; border-radius: 999px;
-    border: 1.5px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  /* Staples: they sit over the card's top edge, rotated, so priority reads from the
+     board rather than from inside the text block. */
+  .badges {
+    position: absolute; top: -9px; right: 10px; z-index: 2;
+    display: flex; gap: 4px;
   }
-  .chip.time { font-weight: 600; color: var(--ink); }
-  .chip.faint { border-style: dashed; color: var(--ink-faint); }
-  .progress { display: inline-flex; align-items: center; gap: 3px; }
+  .badge {
+    display: grid; place-items: center;
+    min-width: 21px; height: 19px; padding: 0 4px;
+    font-family: var(--display); font-size: 13px; font-weight: 700; line-height: 1;
+    border: var(--bw) solid var(--line); border-radius: 5px;
+    box-shadow: 2px 2px 0 var(--shadow);
+  }
+  .badge.urgent   { background: var(--danger); color: #fff; transform: rotate(-4deg); }
+  .badge.vurgent  { background: var(--danger); color: #fff; transform: rotate(-5deg); letter-spacing: -.04em; }
+  .badge.important{ background: var(--accent); color: var(--accent-ink); transform: rotate(3deg); }
+
+  /* A second ring, offset outside the border — the user's own highlight. */
+  .card.outlined { outline: 3px solid var(--outline); outline-offset: 2px; }
+
+  .meta {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+    padding-left: 23px; margin-top: 4px;
+  }
+  .chip {
+    font-family: var(--display); font-size: 11px; font-weight: 700;
+    color: var(--ink); padding: 1px 5px; border-radius: 4px;
+    background: color-mix(in srgb, var(--ink) 10%, transparent);
+  }
+  /* Secondary metadata is plain text, not another bordered pill. The row of pills
+     was most of the clutter. */
+  .quiet {
+    font-size: 11px; color: var(--ink-faint);
+    display: inline-flex; align-items: center; gap: 3px;
+  }
+  .progress:hover { color: var(--ink); }
   .caret {
     width: 8px; height: 8px; fill: none; stroke: currentColor;
     stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;

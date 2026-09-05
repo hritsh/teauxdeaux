@@ -14,7 +14,7 @@
   const ATTRS: [string, string][] = [
     ['show.dates', 'Times'],
     ['show.dayparts', 'Dayparts'],
-    ['show.priority', 'Urgent / important marks'],
+    ['show.priority', 'Urgent / important badges'],
     ['show.emoji', 'Emoji tags'],
     ['show.colors', 'Item colours'],
     ['show.subtask_progress', 'Subtask progress'],
@@ -62,11 +62,10 @@
           <option value="never">leaves subtasks</option>
         </select>
       </div>
-      <div class="opt">
-        <span>Days shown</span>
-        <input type="number" min="3" max="21" value={store.days}
-          onchange={(e) => { store.days = +(e.target as HTMLInputElement).value; store.load({ silent: true }); }} />
-      </div>
+      <label class="opt"><span>Important items are red cards
+        <span class="dim">— on top of the ★ badge</span></span>
+        <input type="checkbox" checked={s['important.red'] === 'true'} onchange={() => toggle('important.red')} /></label>
+
     </section>
 
     <section>
@@ -154,11 +153,10 @@
   }
   .seg:hover { background: var(--accent); color: var(--accent-ink); }
   .seg.on { background: var(--ink); color: var(--paper); }
-  select, input[type='number'] {
+  select {
     padding: 3px 7px; border: var(--bw) solid var(--line); border-radius: 6px;
     background: var(--surface); font-size: 12px; outline: none;
   }
-  input[type='number'] { width: 60px; }
   input[type='checkbox'] { accent-color: var(--accent); }
   .btn {
     padding: 4px 11px; border: var(--bw) solid var(--line); border-radius: 6px;

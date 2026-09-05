@@ -54,6 +54,17 @@ The **Inbox** is where anything undated, unfiled and unflagged lands, so no capt
 ever end up with zero placements and become invisible. It is also where inbound
 TickTick items with no local home will go.
 
+**`is_important` and the Important placement are one fact.** `setImportant()` in
+`placements.ts` is the only thing allowed to change either; it is called on place,
+unplace, and any `is_important` update. They must never be able to disagree.
+
+**Priority rendering**: urgent + important → one `‼` badge (this pair is TickTick
+priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
+Badges are positioned over the card's top edge, outside the content box.
+
+**`checkbox_color` is the card's outline colour**, despite the name — it draws a second
+ring outside the border. The column name is legacy; the UI calls it "Outline".
+
 **Ordering inside a column** is `status → clock → manual`. Won't-do always sinks;
 completed sinks when `completed.sink` is on. Timed items sort by the clock, daypart
 items by the middle of their part of the day, and unscheduled items fall in after them
@@ -149,9 +160,11 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 110 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 116 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
-browser and asserts all 21 interaction behaviours (inline rename vs open, copy/move
+browser and asserts 21 interaction behaviours, and `verify3.mjs` a further 23
+(Important round-tripping, the All view and its sorts, list reordering and deletion,
+the drag bin, parsing inside the tag field) (inline rename vs open, copy/move
 drag semantics, won't-do, tag picker, emoji picker, list moves, the divider, infinite
 scroll, theme). `node scripts/perf.mjs` checks the budget; `scripts/shots.mjs` takes
 screenshots.

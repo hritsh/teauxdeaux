@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { newId } from './ids.ts';
-import { place, visiblePlacements, hiddenPlacementIds, type ContainerType, type RedundancyMode } from './placements.ts';
+import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode } from './placements.ts';
 import { getSettings } from '../db/index.ts';
 import { enqueue } from '../sync/queue.ts';
 
@@ -71,6 +71,8 @@ export function updateItem(db: Database, id: string, patch: Record<string, any>)
     return typeof v === 'boolean' ? (v ? 1 : 0) : v;
   });
   db.query(`UPDATE item SET ${sets}, updated_at = ? WHERE id = ?`).run(...vals, Date.now(), id);
+  // Flipping the flag in the popup must add or remove the Important appearance too.
+  if ('is_important' in patch) setImportant(db, id, !!patch.is_important);
   const item = getItem(db, id);
   if (item) enqueue(db, id, 'update');
   return item;
@@ -177,7 +179,18 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   });
 
   const categories = db.query('SELECT * FROM category WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
-  const sublists = db.query('SELECT * FROM sublist WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
+  // Each sublist carries the two numbers the "All" view can sort by, computed in SQL
+  // rather than by counting rows in the browser.
+  const sublists = db.query(`
+    SELECT s.*,
+           (SELECT MAX(p.created_at) FROM placement p
+             WHERE p.container_type = 'sublist' AND p.container_id = s.id) AS last_added_at,
+           (SELECT COUNT(*) FROM placement p JOIN item i ON i.id = p.item_id
+             WHERE p.container_type = 'sublist' AND p.container_id = s.id
+               AND i.deleted_at IS NULL AND i.status = 'open') AS open_count
+      FROM sublist s
+     WHERE s.deleted_at IS NULL
+     ORDER BY s.sort_order`).all() as any[];
   const subRows = visiblePlacements(db, {
     containerType: 'sublist', mode: 'all',
     containerIds: sublists.map(s => s.id), includeWontDo: showWontDo, sinkCompleted: sink,

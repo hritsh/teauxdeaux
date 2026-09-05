@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { openDb } from '../server/db/index.ts';
-import { place, unplace, visiblePlacements, placementsOf, keyBetween, endOf } from '../server/lib/placements.ts';
+import { place, unplace, visiblePlacements, placementsOf, keyBetween, endOf, setImportant } from '../server/lib/placements.ts';
 
 let db: Database;
 let clock = 1_700_000_000_000;
@@ -303,5 +303,58 @@ describe('due date follows the timeline', () => {
     place(db, { itemId: 'a', containerType: 'sublist', containerId: 'sl1', at: tick() });
     place(db, { itemId: 'a', containerType: 'important', containerId: null, at: tick() });
     expect(dueOf('a')).toBeNull();
+  });
+});
+
+// ── Important and the flag are one fact ────────────────────────────────────
+describe('Important placement and is_important stay in step', () => {
+  const flag = (id: string) => (db.query('SELECT is_important FROM item WHERE id=?').get(id) as any).is_important;
+  const hasPlacement = (id: string) =>
+    !!db.query("SELECT 1 FROM placement WHERE item_id=? AND container_type='important'").get(id);
+
+  test('dragging into Important marks the item important', () => {
+    mkItem('a');
+    expect(flag('a')).toBe(0);
+    place(db, { itemId: 'a', containerType: 'important', containerId: null, at: tick() });
+    expect(flag('a')).toBe(1);
+  });
+
+  test('removing it from Important clears the flag', () => {
+    mkItem('a');
+    const p = place(db, { itemId: 'a', containerType: 'important', containerId: null, at: tick() });
+    unplace(db, p.id);
+    expect(flag('a')).toBe(0);
+    expect(hasPlacement('a')).toBe(false);
+  });
+
+  test('setting the flag adds the appearance', () => {
+    mkItem('a');
+    setImportant(db, 'a', true);
+    expect(hasPlacement('a')).toBe(true);
+    expect(flag('a')).toBe(1);
+  });
+
+  test('clearing the flag removes the appearance', () => {
+    mkItem('a');
+    setImportant(db, 'a', true);
+    setImportant(db, 'a', false);
+    expect(hasPlacement('a')).toBe(false);
+    expect(flag('a')).toBe(0);
+  });
+
+  test('it is idempotent and never duplicates the appearance', () => {
+    mkItem('a');
+    setImportant(db, 'a', true);
+    setImportant(db, 'a', true);
+    place(db, { itemId: 'a', containerType: 'important', containerId: null, at: tick() });
+    expect(db.query("SELECT COUNT(*) n FROM placement WHERE container_type='important'").get()).toEqual({ n: 1 } as any);
+  });
+
+  test('day placements are untouched by the important flag', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick() });
+    setImportant(db, 'a', true);
+    setImportant(db, 'a', false);
+    expect(placementsOf(db, 'a').map(p => p.container_type)).toEqual(['day']);
   });
 });

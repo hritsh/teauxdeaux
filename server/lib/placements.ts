@@ -115,6 +115,8 @@ export function place(
   // several day placements the newest one wins — the same "latest" rule the
   // redundancy filter uses.
   if (opts.containerType === 'day' && cid) syncDueDate(db, opts.itemId);
+  // The Important column and the important flag are the same fact stated two ways.
+  if (opts.containerType === 'important') setImportant(db, opts.itemId, true);
 
   return db
     .query(
@@ -155,6 +157,34 @@ export function unplace(db: Database, placementId: number): void {
   const row = db.query('SELECT item_id, container_type FROM placement WHERE id = ?').get(placementId) as any;
   db.query('DELETE FROM placement WHERE id = ?').run(placementId);
   if (row?.container_type === 'day') syncDueDate(db, row.item_id);
+  if (row?.container_type === 'important') setImportant(db, row.item_id, false);
+}
+
+/**
+ * Keep `is_important` and the Important placement in step, in both directions.
+ * Dragging something into Important marks it important; taking it out unmarks it;
+ * and flipping the flag in the detail popup adds or removes the appearance. They are
+ * one fact, so they must never be able to disagree.
+ */
+export function setImportant(db: Database, itemId: string, important: boolean): void {
+  const cur = (db.query('SELECT is_important FROM item WHERE id = ?').get(itemId) as any)?.is_important;
+  if (cur === undefined) return;
+  if (!!cur !== important)
+    db.query('UPDATE item SET is_important = ?, updated_at = ? WHERE id = ?')
+      .run(important ? 1 : 0, Date.now(), itemId);
+
+  const has = db
+    .query("SELECT id FROM placement WHERE item_id = ? AND container_type = 'important'")
+    .get(itemId) as any;
+
+  if (important && !has) {
+    db.query(
+      `INSERT INTO placement (item_id, container_type, container_id, sort_order, created_at)
+       VALUES (?, 'important', NULL, ?, ?)`,
+    ).run(itemId, endOf(db, 'important', null), Date.now());
+  } else if (!important && has) {
+    db.query('DELETE FROM placement WHERE id = ?').run(has.id);
+  }
 }
 
 // ── the display predicate ───────────────────────────────────────────────────

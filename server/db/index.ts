@@ -28,6 +28,11 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   'show.emoji': 'true',
   'show.colors': 'true',
   'show.subtask_progress': 'true',
+
+  // Important items can paint themselves red, for people who want urgency to shout.
+  'important.red': 'false',
+  // How the "All" view orders lists: custom (their own order), recent, or open count.
+  'lists.sort': 'custom',
 };
 
 export function openDb(path?: string): Database {

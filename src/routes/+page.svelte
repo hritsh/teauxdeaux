@@ -9,6 +9,7 @@
   import DetailPopup from '$lib/components/DetailPopup.svelte';
   import SettingsPanel from '$lib/components/SettingsPanel.svelte';
   import Toast from '$lib/components/Toast.svelte';
+  import Trash from '$lib/components/Trash.svelte';
 
   let daysEl = $state<HTMLDivElement>();
   let splitPct = $state(58);
@@ -233,6 +234,7 @@
 {#if store.capturing}<QuickCapture />{/if}
 {#if store.openItemId}<DetailPopup id={store.openItemId} />{/if}
 {#if store.showSettings}<SettingsPanel />{/if}
+<Trash />
 <Toast />
 
 <style>
@@ -280,6 +282,7 @@
     border-right: var(--bw) solid var(--line);
     background: color-mix(in srgb, var(--paper) 82%, var(--ink) 4%);
   }
+  .pinned .head { background: var(--surface); }
 
   .days {
     flex: 1 1 auto; display: flex; min-width: 0;
@@ -293,8 +296,10 @@
     scroll-snap-align: start;
   }
   .day.weekend { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+  .day.weekend .head { background: color-mix(in srgb, var(--ink) 4%, var(--surface)); }
   .day.past { opacity: .72; }
   .day.today { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .day.today .head { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 
   .head {
     position: relative; flex: 0 0 auto; height: 60px;

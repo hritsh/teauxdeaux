@@ -104,12 +104,12 @@
               onclick={() => set({ bg_color: c })}>{c ? '' : '∅'}</button>
           {/each}
         </div>
-        <span class="k" style="margin-top:8px">Checkbox</span>
+        <span class="k" style="margin-top:8px">Outline <span class="dim">— a second ring around the card</span></span>
         <div class="row swatches">
           {#each COLORS as c}
             <button class="sw ring" class:on={(item.checkbox_color ?? null) === c}
               style:--c={c ? `var(--c-${c})` : 'var(--ink)'}
-              aria-label={c ? `Checkbox ${c}` : 'Default checkbox'}
+              aria-label={c ? `Outline ${c}` : 'No outline'}
               onclick={() => set({ checkbox_color: c })}></button>
           {/each}
         </div>

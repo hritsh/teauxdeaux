@@ -183,7 +183,8 @@ async function otherDay(notThis) {
 {
   const before = await page.locator('.list').count();
   const list = page.locator('.list .head').first();
-  const tab = page.locator('.tab').nth(1);
+  // target a category that is NOT the active one — "All" now occupies index 0
+  const tab = page.locator('.tab', { hasText: 'Personal' }).first();
   const lb = await list.boundingBox(), tb = await tab.boundingBox();
   await page.mouse.move(lb.x + 40, lb.y + lb.height / 2);
   await page.mouse.down();
