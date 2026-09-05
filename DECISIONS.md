@@ -95,3 +95,77 @@ turns out to matter.
 
 **`svelte-check` is not wired into CI.** There is no CI. `bun test` and the two browser
 scripts are the gate.
+
+---
+
+## Second pass
+
+**Copy-on-every-drag was wrong.** The brief specifies copy semantics for two named
+cases — a sublist dragged onto a day, and anything dragged into Important — and I
+generalised that to all drags. The result was that moving a task from Monday to
+Wednesday left a duplicate on Monday. The rule is now: crossing a *kind* of container
+copies, staying inside one moves. That reads the brief correctly and matches what
+anyone actually means by dragging a card to a different day.
+
+**The Inbox is a container type, not a view.** Undated, unfiled, unflagged captures used
+to land on today, which quietly turned "I had a thought" into "I committed to doing this
+today". They now land in a real `inbox` placement, pinned top-left beside the days so
+triaging out of it is a drag onto a column. Inbound TickTick items with no local home
+will land in the same place. `002_inbox_and_colors.sql` rebuilds the placement table,
+since SQLite cannot alter a CHECK constraint.
+
+**Colours are names, not hex.** A stored hex can only be correct in one theme. `amber`
+resolves to pale butter on the light board and deep ochre on the dark one, with the
+theme's own ink on top either way. This is what actually fixed dark mode; the earlier
+"re-scope the ink tokens inside tinted rows" patch was treating the symptom.
+
+**Dark mode needs a lightened border and a lifted paper.** Neobrutalism leans on a black
+outline and a black offset shadow, and in dark mode those collapse: a black border
+disappears against dark paper, and a black shadow disappears against black. So dark
+paper sits at `#13131A` rather than near-black (giving the shadow something to fall on)
+and the border lightens to `#45455C` (keeping the edge crisp). The shadow stays pure
+black in both themes.
+
+**A day column now writes `item.due_date`, and columns are ordered by the clock.**
+Sorting is `status → time → manual`. Unscheduled items fall *after* timed ones rather
+than keeping an interleaved manual position — a day plan reads chronologically, and
+there is no single ORDER BY that both sorts by time and preserves hand position for
+untimed items. Sublists opt out entirely.
+
+**Won't-do stays on the board.** It was hidden behind a filter, which meant marking
+something won't-do made it vanish and felt like deletion. It now greys, keeps its dotted
+ochre rule, drops below the completed pile, and never gets a strikethrough — a decision
+you made should remain visible, just quiet.
+
+**The timeline is a growing window, not a fixed one.** It loads today−7 through today+27
+and extends 14 days at whichever end you scroll toward, compensating scroll position on
+prepend so the view does not jump. Bounded at 400 columns so a long session cannot grow
+without limit. Effectively infinite in both directions without virtualising.
+
+**Invisible hover controls must not capture clicks.** The card's tool strip is
+`opacity: 0` until hover, and it was swallowing clicks aimed at the card underneath.
+It now also toggles `pointer-events`, and sits on `z-index: 3` with a solid backdrop
+because the title button flows the full width beneath it.
+
+**Clicking the title edits; clicking anywhere else opens.** Two targets on one card,
+which only works because the title is a real `<button>` that stops propagation. The
+checkbox likewise completes without opening. There is a browser test for each, because
+this is exactly the kind of thing that silently regresses.
+
+**Bare hours resolve against the clock.** "at 6" means the next time the clock reads 6 —
+6pm if it is currently 3pm, 6am tomorrow if it is currently 8pm. When the date is
+already pinned to a later day there is no "next", so the ordinary convention applies
+(1–7 pm, 8–12 am). This forced the parser to apply date matches before time matches,
+since a time matcher now needs to know whether a date was established.
+
+**`td` / `tm` / `tn` are shorthands, and word boundaries keep them safe.** "tmux config"
+and "tdd the parser" do not become dated tasks; there is a test.
+
+**The AI pass ships off.** The key is in `~/.config/teauxdeaux/config.toml` and the
+adapter is tested and working, but `provider = ""` so nothing is called. The local parse
+covers the forms you actually type, costs nothing, and returns in microseconds instead
+of ~800ms. Set `provider = "openai-compatible"` to turn it on.
+
+**Two type families now.** Space Grotesk for structure (numerals, headers, buttons,
+tabs) and Inter Tight for dense item text. The first pass used one family and read as
+underbuilt; the display face is what gives the chrome its weight.

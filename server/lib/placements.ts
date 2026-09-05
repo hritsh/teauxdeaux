@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import { enqueue } from '../sync/queue.ts';
 
-export type ContainerType = 'day' | 'sublist' | 'important' | 'kanban';
+export type ContainerType = 'day' | 'sublist' | 'important' | 'kanban' | 'inbox';
 export type RedundancyMode = 'all' | 'latest';
 
 export interface Placement {
@@ -56,13 +56,20 @@ export function orderBetween(
 /**
  * Place an item into a container.
  *
- * This is the ONLY way placements are created. It never deletes another placement:
- * dragging from a sublist to a day, or into Important, leaves the original in place
- * and the item then exists in both. The redundancy setting decides what is *rendered*
- * (see visiblePlacements) and is never allowed to influence what is stored.
+ * Copy vs move is decided by whether the drag crosses *kinds* of container:
  *
- * Re-dropping into a container the item already occupies re-stamps sort_order and
- * created_at rather than duplicating, so "latest wins" follows the most recent drag.
+ *   - Across kinds (a sublist onto a day, anything into Important) it COPIES. The
+ *     item now exists in both, which is what the brief asks for: filing something
+ *     under Reading and also scheduling it for Tuesday are two different statements.
+ *   - Within one kind (Monday to Wednesday, Admin to Shipping) it MOVES. Nobody
+ *     means "this is due on two days" or "this lives in two categories"; they mean
+ *     they changed their mind. Pass `from` to get this.
+ *
+ * Re-dropping into the same container re-stamps sort_order and created_at rather
+ * than duplicating, so it is a plain reorder.
+ *
+ * The redundancy setting still only decides what is *rendered* (see
+ * visiblePlacements) and never influences what is stored.
  */
 export function place(
   db: Database,
@@ -74,9 +81,21 @@ export function place(
     beforeId?: number | null;
     afterId?: number | null;
     at?: number;
+    /** Where the drag started. Same kind of container => this is a move, not a copy. */
+    from?: { containerType: ContainerType; containerId: string | null } | null;
   },
 ): Placement {
   const cid = opts.containerId ?? null;
+
+  // A move within one kind of container: drop the old appearance first, so the
+  // item does not end up smeared across two days it was never meant to be on.
+  const from = opts.from;
+  if (from && from.containerType === opts.containerType && (from.containerId ?? null) !== cid) {
+    db.query(
+      `DELETE FROM placement
+        WHERE item_id = ? AND container_type = ? AND IFNULL(container_id,'') = IFNULL(?,'')`,
+    ).run(opts.itemId, from.containerType, from.containerId ?? null);
+  }
   const now = opts.at ?? Date.now();
   const sort =
     opts.sortOrder ??
@@ -161,6 +180,8 @@ export function visiblePlacements(
     includeWontDo?: boolean;
     includeDone?: boolean;
     sinkCompleted?: boolean;
+    /** Set false to order purely by hand (used where the clock is irrelevant). */
+    chronological?: boolean;
   },
 ): (Placement & { item_id: string })[] {
   const mode = opts.mode ?? 'all';
@@ -177,9 +198,25 @@ export function visiblePlacements(
   if (!opts.includeWontDo) statusClause += " AND i.status <> 'wont_do'";
   if (opts.includeDone === false) statusClause += " AND i.status <> 'done'";
 
-  const sink = opts.sinkCompleted
-    ? "CASE WHEN i.status = 'open' THEN 0 ELSE 1 END, "
-    : '';
+  // Won't-do always sinks: it is a decision that has been made, and it should stop
+  // consuming attention without being erased. Completed sinking is a setting.
+  const statusRank = opts.sinkCompleted
+    ? "CASE i.status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END, "
+    : "CASE WHEN i.status = 'wont_do' THEN 1 ELSE 0 END, ";
+
+  // A day reads chronologically. Timed items sort by the clock, daypart items by
+  // the middle of their part of the day, and anything unscheduled falls in after
+  // them keeping its manual order.
+  const timeRank = `
+    CASE
+      WHEN i.due_time IS NOT NULL
+        THEN CAST(substr(i.due_time, 1, 2) AS INTEGER) * 60 + CAST(substr(i.due_time, 4, 2) AS INTEGER)
+      WHEN i.daypart = 'morning'   THEN 540
+      WHEN i.daypart = 'afternoon' THEN 840
+      WHEN i.daypart = 'evening'   THEN 1080
+      WHEN i.daypart = 'night'     THEN 1260
+      ELSE 1440
+    END, `;
 
   return db
     .query(
@@ -199,7 +236,7 @@ export function visiblePlacements(
           ${containerClause}
           ${statusClause}
           AND (${mode === 'latest' ? 'r.rn = 1' : '1'})
-        ORDER BY r.container_id, ${sink}r.sort_order`,
+        ORDER BY r.container_id, ${statusRank}${opts.chronological === false ? '' : timeRank}r.sort_order`,
     )
     .all(...params) as any;
 }

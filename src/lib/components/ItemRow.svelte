@@ -5,6 +5,7 @@
   import { dragItem, dropRow } from '../dnd.ts';
   import Checkbox from './Checkbox.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import TagPicker from './TagPicker.svelte';
   import { formatTime } from '$shared/parse.ts';
 
   let { row, index, containerType, containerId, depth = 0 }:
@@ -19,18 +20,21 @@
   const hidden = $derived(store.state?.hiddenPlacements.includes(row.placementId) ?? false);
   const elsewhere = $derived(
     store.otherAppearances(row.itemId, { type: containerType, id: containerId })
-      .filter(a => a.type === 'day' || a.type === 'important'),
+      .filter(a => a.type === 'day' || a.type === 'important' || a.type === 'inbox'),
   );
 
   let editing = $state(false);
   let draft = $state('');
   let menu = $state<{ x: number; y: number } | null>(null);
+  let tagging = $state<{ x: number; y: number } | null>(null);
   let addingSub = $state(false);
   let subDraft = $state('');
   let askCascade = $state(false);
   let edge = $state<string | null>(null);
+  let justDone = $state(false);
 
-  function startEdit() {
+  function startEdit(e?: Event) {
+    e?.stopPropagation();
     if (!item) return;
     draft = item.title;
     editing = true;
@@ -50,20 +54,30 @@
     if (item.status !== 'done' && children.length && children.some(c => c.status === 'open')) {
       const pref = s['parent.completes_children'];
       if (pref === 'always') return store.setStatus(item.id, 'done', true);
-      if (pref === 'never') return store.setStatus(item.id, 'done', false);
-      // 'ask' — resolved by the parent view via this event
+      if (pref === 'never')  return store.setStatus(item.id, 'done', false);
       askCascade = true;
       return;
+    }
+    // the one completion moment
+    if (item.status !== 'done') {
+      justDone = true;
+      setTimeout(() => (justDone = false), 420);
     }
     await store.toggleDone(item.id);
   }
 
+  const toggleWontDo = (e: Event) => {
+    e.stopPropagation();
+    if (item) store.setStatus(item.id, item.status === 'wont_do' ? 'open' : 'wont_do');
+  };
+
   const menuEntries = $derived.by(() => {
     if (!item) return [];
     return [
-      { label: 'Open details', action: () => (store.openItemId = item.id), hint: '↵' },
-      { label: 'Rename', action: startEdit },
-      { label: 'Add subtask', action: () => { addingSub = true; }, hint: item.parent_id ? '' : '⇧↵' },
+      { label: 'Open', action: () => (store.openItemId = item.id), hint: '↵' },
+      { label: 'Rename', action: () => startEdit() },
+      ...(item.parent_id ? [] : [{ label: 'Add subtask', action: () => { addingSub = true; }, hint: '⇧↵' }]),
+      { label: 'Add tag', action: () => { tagging = { x: 0, y: 0 }; } },
       'sep' as const,
       item.status === 'wont_do'
         ? { label: 'Reopen', action: () => store.setStatus(item.id, 'open') }
@@ -73,26 +87,41 @@
              action: () => store.unplace(row.placementId) }]
         : []),
       'sep' as const,
-      { label: 'Delete', action: () => store.remove(item.id), danger: true, hint: '⌫' },
+      { label: 'Delete', action: () => store.remove(item.id), danger: true, hint: '⌘⌫' },
     ];
   });
 </script>
 
 {#if item}
+  <!-- The whole card is a click target that opens the item, and it is reachable and
+       operable from the keyboard (tabindex + Enter below). It stays an <li> because
+       it is a real list item that also drags; wrapping it in a <button> would break
+       both the drag source and the nested controls. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <li
-    class="row"
+    class="card"
+    class:brut={depth === 0}
     class:done={item.status === 'done'}
     class:wont={item.status === 'wont_do'}
     class:sub={depth > 0}
     class:ghost={hidden}
-    class:tinted={s['show.colors'] === 'true' && !!item.bg_color}
-    style:--bg={s['show.colors'] === 'true' ? (item.bg_color ?? 'transparent') : 'transparent'}
+    class:pop={justDone}
+    style:--bg={s['show.colors'] === 'true' && item.bg_color ? `var(--c-${item.bg_color})` : 'var(--surface)'}
     use:dragItem={{ kind: 'item', itemId: item.id, placementId: row.placementId,
                     from: { containerType, containerId } }}
     use:dropRow={{ kind: 'row', placementId: row.placementId, itemId: item.id, index,
                    containerType, containerId, onEdge: (e) => (edge = e === 'top' || e === 'bottom' ? e : null) }}
     data-edge={edge}
     oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY }; }}
+    role="listitem"
+    onclick={() => { if (!editing) store.openItemId = item.id; }}
+    onkeydown={(e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); store.openItemId = item.id; }
+      if (e.key === 'Enter' && e.shiftKey && !item.parent_id) { e.preventDefault(); addingSub = true; }
+      if (e.key === 'Backspace' && (e.metaKey || e.altKey)) { e.preventDefault(); store.remove(item.id); }
+    }}
+    tabindex="0"
   >
     <div class="line">
       <Checkbox
@@ -106,28 +135,24 @@
         <input
           class="edit"
           bind:value={draft}
+          use:focusOnMount
+          onclick={(e) => e.stopPropagation()}
           onblur={commitEdit}
           onkeydown={(e) => {
+            e.stopPropagation();
             if (e.key === 'Enter') { e.preventDefault(); commitEdit(); }
             if (e.key === 'Escape') editing = false;
           }}
-          use:focusOnMount
         />
       {:else}
-        <button
-          class="title"
-          ondblclick={startEdit}
-          onclick={() => (store.openItemId = item.id)}
-          onkeydown={(e) => {
-            if (e.key === 'Backspace' && (e.metaKey || e.altKey)) { e.preventDefault(); store.remove(item.id); }
-            if (e.key === 'Enter' && e.shiftKey && !item.parent_id) { e.preventDefault(); addingSub = true; }
-          }}
-        >{item.title || 'Untitled'}</button>
+        <!-- Clicking the title edits it. Clicking anywhere else opens the card.
+             Two targets, never confused. -->
+        <button class="title" onclick={startEdit} title="Click to rename">{item.title || 'Untitled'}</button>
       {/if}
 
       <span class="marks">
         {#if s['show.emoji'] === 'true'}
-          {#each emoji as e}<span class="emoji" aria-hidden="true">{e}</span>{/each}
+          {#each emoji as e}<span class="emoji">{e}</span>{/each}
         {/if}
         {#if s['show.priority'] === 'true'}
           {#if item.is_urgent}<span class="flag urgent" title="Urgent">!</span>{/if}
@@ -136,76 +161,81 @@
       </span>
     </div>
 
-    <div class="meta">
-      {#if s['show.dates'] === 'true' && item.due_time}
-        <span class="chip">{formatTime(item.due_time)}</span>
-      {:else if s['show.dayparts'] === 'true' && item.daypart}
-        <span class="chip soft">{item.daypart}</span>
-      {/if}
+    {#if s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || elsewhere.length}
+      <div class="meta">
+        {#if s['show.dates'] === 'true' && item.due_time}
+          <span class="chip time">{formatTime(item.due_time)}</span>
+        {:else if s['show.dayparts'] === 'true' && item.daypart}
+          <span class="chip">{item.daypart}</span>
+        {/if}
 
-      {#if children.length && s['show.subtask_progress'] === 'true'}
-        <button class="chip progress" onclick={() => store.toggleCollapse(item.id)}
-          aria-expanded={!item.collapsed}
-          aria-label={`${doneCount} of ${children.length} subtasks done`}>
-          <svg class="caret" class:collapsed={!!item.collapsed} viewBox="0 0 8 8" aria-hidden="true">
-            <path d="M1.5 3 4 5.5 6.5 3" />
-          </svg>{doneCount}/{children.length}
-        </button>
-      {/if}
+        {#if children.length && s['show.subtask_progress'] === 'true'}
+          <button class="chip progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
+            aria-expanded={!item.collapsed}
+            aria-label={`${doneCount} of ${children.length} subtasks done`}>
+            <svg class="caret" class:collapsed={!!item.collapsed} viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M1.5 3 4 5.5 6.5 3" />
+            </svg>{doneCount}/{children.length}
+          </button>
+        {/if}
 
-      {#if elsewhere.length}
-        <span class="chip soft" title={`Also appears in ${elsewhere.length} other place${elsewhere.length > 1 ? 's' : ''}`}>
-          ↗{elsewhere.length}
-        </span>
-      {/if}
+        {#if elsewhere.length}
+          <span class="chip faint" title={`Also appears in ${elsewhere.length} other place(s)`}>↗{elsewhere.length}</span>
+        {/if}
+      </div>
+    {/if}
+
+    <!-- Reserved space, so revealing the tools never reflows the card. -->
+    <div class="tools" class:open={!!menu || !!tagging}>
+      <button class="tool" title="Add a tag" aria-label="Add a tag"
+        onclick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          tagging = { x: r.left, y: r.bottom + 4 }; }}>+</button>
+      <button class="tool" class:on={item.status === 'wont_do'}
+        title={item.status === 'wont_do' ? 'Reopen' : "Won't do"}
+        aria-label={item.status === 'wont_do' ? 'Reopen' : "Won't do"}
+        onclick={toggleWontDo}>⊘</button>
+      <button class="tool" title="More" aria-label="More actions"
+        onclick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          menu = { x: r.left - 150, y: r.bottom + 4 }; }}>⋯</button>
     </div>
 
     {#if children.length && !item.collapsed}
       <ul class="children">
         {#each children as child (child.id)}
-          <ItemRow
-            row={{ placementId: -1, itemId: child.id, sortOrder: '' }}
-            index={0} {containerType} {containerId} depth={depth + 1}
-          />
+          <ItemRow row={{ placementId: -1, itemId: child.id, sortOrder: '' }}
+            index={0} {containerType} {containerId} depth={depth + 1} />
         {/each}
       </ul>
     {/if}
 
     {#if addingSub}
-      <input
-        class="edit subdraft"
-        placeholder="Subtask…"
-        bind:value={subDraft}
+      <input class="edit subdraft" placeholder="Subtask…" bind:value={subDraft} use:focusOnMount
+        onclick={(e) => e.stopPropagation()}
         onblur={addSub}
-        onkeydown={(e) => {
+        onkeydown={(e) => { e.stopPropagation();
           if (e.key === 'Enter') { e.preventDefault(); addSub(); }
-          if (e.key === 'Escape') { addingSub = false; subDraft = ''; }
-        }}
-        use:focusOnMount
-      />
+          if (e.key === 'Escape') { addingSub = false; subDraft = ''; } }} />
     {/if}
   </li>
 
   {#if menu}
     <ContextMenu x={menu.x} y={menu.y} entries={menuEntries} onclose={() => (menu = null)} />
   {/if}
+  {#if tagging}
+    <TagPicker x={tagging.x} y={tagging.y} itemId={item.id} onclose={() => (tagging = null)} />
+  {/if}
 
   {#if askCascade}
-    <div class="ask" role="dialog" aria-label="Complete subtasks too?">
+    <div class="ask brut" role="dialog" aria-label="Complete subtasks too?">
       <p>“{item.title}” has open subtasks.</p>
       <div class="ask-actions">
-        <button onclick={() => { store.setStatus(item.id, 'done', true); askCascade = false; }}>
-          Complete all
-        </button>
-        <button onclick={() => { store.setStatus(item.id, 'done', false); askCascade = false; }}>
-          Just this one
-        </button>
-        <button class="quiet" onclick={() => (askCascade = false)}>Cancel</button>
+        <button class="btn" onclick={() => { store.setStatus(item.id, 'done', true); askCascade = false; }}>Complete all</button>
+        <button class="btn" onclick={() => { store.setStatus(item.id, 'done', false); askCascade = false; }}>Just this one</button>
+        <button class="btn quiet" onclick={() => (askCascade = false)}>Cancel</button>
       </div>
       <label class="remember">
         <input type="checkbox" onchange={(e) => {
-          if ((e.target as HTMLInputElement).checked) store.setSetting('parent.completes_children', 'always');
-        }} />
+          if ((e.target as HTMLInputElement).checked) store.setSetting('parent.completes_children', 'always'); }} />
         Remember my choice
       </label>
     </div>
@@ -213,42 +243,30 @@
 {/if}
 
 <style>
-  .row {
+  .card {
     position: relative;
-    padding: 3px var(--gutter) 3px calc(var(--gutter) - 2px);
-    border-radius: 4px;
-    background: var(--bg);
     list-style: none;
-    cursor: default;
+    padding: 5px 7px 5px 7px;
+    margin: 0 var(--gutter) 7px;
+    border-radius: 5px;
+    background: var(--bg);
+    cursor: pointer;
   }
-  .row:hover { background: color-mix(in srgb, var(--bg, transparent) 100%, var(--accent) 3%); }
-
-  /* The user's background swatches are always light pastels, so a tinted row has to
-     carry light-theme ink no matter what the page theme is — otherwise dark mode
-     paints near-white text onto pale yellow. Re-scoping the tokens fixes the whole
-     subtree at once, checkbox included. */
-  .row.tinted {
-    --ink: #15171C;
-    --ink-soft: #4A4F5A;
-    --ink-faint: #767B85;
-    --surface: #FFFFFF;
-    --rule: #D6D8DE;
-    /* body's `color` resolved var(--ink) before this scope existed, and inheritance
-       carries the computed value — so the token must be re-applied here explicitly. */
-    color: var(--ink);
+  .card.sub {
+    margin: 3px 0 0; padding: 2px 0 2px 2px;
+    border: 0; box-shadow: none; background: none; border-radius: 0;
   }
-  .row.sub { padding-left: 0; padding-right: 0; }
 
-  /* Drop indicator: a rule, in keeping with the rest of the structure. */
-  .row[data-edge='top']::before,
-  .row[data-edge='bottom']::after {
-    content: ''; position: absolute; left: 4px; right: 4px; height: 2px;
-    background: var(--accent); border-radius: 1px;
+  /* Drop indicator: a solid bar, in the same visual language as the borders. */
+  .card[data-edge='top']::before,
+  .card[data-edge='bottom']::after {
+    content: ''; position: absolute; left: -2px; right: -2px; height: 4px;
+    background: var(--accent); border-radius: 2px; z-index: 2;
   }
-  .row[data-edge='top']::before { top: -1px; }
-  .row[data-edge='bottom']::after { bottom: -1px; }
+  .card[data-edge='top']::before { top: -6px; }
+  .card[data-edge='bottom']::after { bottom: -6px; }
 
-  :global(.row.is-dragging) { opacity: .4; }
+  :global(.card.is-dragging) { opacity: .5; transform: rotate(-1.2deg); }
 
   .line { display: flex; align-items: flex-start; gap: 7px; }
 
@@ -256,64 +274,103 @@
     flex: 1 1 auto; min-width: 0;
     text-align: left; font-size: 13.5px; line-height: 1.35;
     word-break: break-word; hyphens: auto;
-    padding: 0; border-radius: 2px;
+    padding: 0 2px; margin: 0 -2px; border-radius: 3px;
+    cursor: text;
   }
+  .title:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 
-  /* Done: greyed and struck. An achievement, quietly acknowledged. */
-  .done .title { color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1px; }
+  /* Done: greyed, struck, sunk. An achievement, quietly filed. */
+  .done .title { color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .done { opacity: .72; }
 
-  /* Won't-do: a decision, not a win. Dimmed and dotted, never struck —
-     striking through reads as "handled". */
-  .wont { border-left: 1.5px dotted var(--wont); border-radius: 0 4px 4px 0; }
-  .wont .title { color: var(--wont); opacity: .85; }
+  /* Won't-do: greyed WITHOUT a strike, dotted left rule. A decision, not a win —
+     and it stays on the board rather than disappearing. */
+  .wont { opacity: .6; border-left: 5px dotted var(--wont); }
+  .wont .title { color: var(--ink-soft); text-decoration: none; }
 
-  .ghost { opacity: .45; }
+  .ghost { opacity: .4; }
+
+  /* The one completion moment. */
+  .pop { animation: stamp 400ms var(--spring); }
+  @keyframes stamp {
+    0%   { transform: scale(1); }
+    28%  { transform: scale(1.035) rotate(-.5deg); }
+    100% { transform: scale(1); }
+  }
 
   .edit {
     flex: 1 1 auto; min-width: 0;
-    background: var(--surface); border: 1px solid var(--accent);
-    border-radius: 3px; padding: 1px 4px; margin: -2px 0;
-    font-size: 13.5px; outline: none;
+    background: var(--surface); color: var(--ink);
+    border: var(--bw) solid var(--accent); border-radius: 4px;
+    padding: 1px 5px; margin: -3px 0; font-size: 13.5px; outline: none;
   }
-  .subdraft { margin-left: 20px; margin-top: 3px; width: calc(100% - 20px); }
+  .subdraft { margin-left: 20px; margin-top: 4px; width: calc(100% - 20px); }
 
   .marks { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; padding-top: 1px; }
-  .emoji { font-size: 12.5px; line-height: 1; }
-  .flag { font-size: 11px; font-weight: 600; line-height: 1; }
+  .emoji { font-size: 13px; line-height: 1; }
+  .flag { font-family: var(--display); font-size: 12px; font-weight: 700; line-height: 1; }
   .urgent { color: var(--danger); }
   .important { color: var(--accent); }
 
-  .meta { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 20px; }
-  .meta:empty { display: none; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 21px; margin-top: 3px; }
 
   .chip {
-    font-size: 11.5px; color: var(--ink-soft);
-    padding: 0 4px; border-radius: 3px;
-    background: color-mix(in srgb, var(--ink) 4%, transparent);
+    font-size: 11px; color: var(--ink-soft);
+    padding: 0 5px; border-radius: 999px;
+    border: 1.5px solid color-mix(in srgb, var(--ink) 22%, transparent);
   }
-  .chip.soft { color: var(--ink-faint); background: none; padding-left: 0; }
-  .progress { display: inline-flex; align-items: center; gap: 2px; }
+  .chip.time { font-weight: 600; color: var(--ink); }
+  .chip.faint { border-style: dashed; color: var(--ink-faint); }
+  .progress { display: inline-flex; align-items: center; gap: 3px; }
   .caret {
     width: 8px; height: 8px; fill: none; stroke: currentColor;
-    stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round;
+    stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
     transition: transform var(--t-fast) var(--ease);
   }
   .caret.collapsed { transform: rotate(-90deg); }
 
-  .children { list-style: none; margin: 2px 0 0; padding: 0 0 0 20px; }
-  .children :global(.row) { padding-top: 2px; padding-bottom: 2px; }
+  .tools {
+    position: absolute; top: 3px; right: 4px;
+    display: flex; gap: 2px;
+    /* Above the title, which flows the full width of the row beneath them. Each
+       button carries a solid background so text never shows through. */
+    z-index: 3;
+    padding: 2px; margin: -2px;
+    border-radius: 6px;
+    background: var(--bg);
+    opacity: 0;
+    /* Invisible controls must not swallow clicks aimed at the card behind them. */
+    pointer-events: none;
+    transition: opacity var(--t-fast) var(--ease);
+  }
+  .card:hover .tools, .tools.open, .card:focus-within .tools {
+    opacity: 1; pointer-events: auto;
+  }
+  .tool {
+    width: 19px; height: 19px; display: grid; place-items: center;
+    font-size: 12px; line-height: 1; color: var(--ink-soft);
+    border: 1.5px solid var(--line); border-radius: 4px;
+    background: var(--surface);
+  }
+  .tool:hover { background: var(--accent); color: var(--accent-ink); border-color: var(--line); }
+  .tool.on { background: var(--wont); color: var(--surface); }
+  .sub .tools { display: none; }
+
+  .children { list-style: none; margin: 3px 0 0; padding: 0 0 0 20px; }
 
   .ask {
-    position: fixed; inset: auto 0 24px; margin: 0 auto; width: max-content; z-index: 70;
-    background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
-    padding: 12px 14px; box-shadow: 0 12px 32px -12px color-mix(in srgb, var(--ink) 30%, transparent);
+    position: fixed; inset: auto 0 26px; margin: 0 auto; width: max-content; z-index: 70;
+    border-radius: 8px; padding: 13px 15px;
   }
-  .ask p { margin: 0 0 8px; font-size: 13px; }
+  .ask p { margin: 0 0 9px; font-size: 13px; }
   .ask-actions { display: flex; gap: 6px; }
-  .ask-actions button {
-    padding: 4px 10px; border: 1px solid var(--rule); border-radius: 5px; font-size: 12.5px;
+  .btn {
+    font-family: var(--display); font-weight: 500; font-size: 12px;
+    padding: 4px 10px; border: var(--bw) solid var(--line); border-radius: 5px;
+    background: var(--surface);
   }
-  .ask-actions button:hover { border-color: var(--accent); }
-  .ask-actions .quiet { border-color: transparent; color: var(--ink-soft); }
-  .remember { display: flex; align-items: center; gap: 5px; margin-top: 8px; font-size: 11.5px; color: var(--ink-soft); }
+  .btn:hover { background: var(--accent); color: var(--accent-ink); }
+  .btn.quiet { border-color: transparent; color: var(--ink-soft); }
+  .btn.quiet:hover { background: none; color: var(--ink); }
+  .remember { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 11.5px; color: var(--ink-soft); }
 </style>

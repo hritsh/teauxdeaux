@@ -33,24 +33,23 @@
 <style>
   .menu {
     position: fixed; z-index: 60;
-    min-width: 196px; padding: 4px;
+    min-width: 190px; padding: 5px;
     background: var(--surface);
-    border: 1px solid var(--rule);
+    border: var(--bw) solid var(--line);
     border-radius: 8px;
-    /* Elevation is reserved for things that genuinely float. */
-    box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--ink) 24%, transparent);
-    animation: pop var(--t-fast) var(--ease);
+    box-shadow: 4px 4px 0 var(--shadow);
+    animation: pop var(--t-fast) var(--spring);
   }
-  @keyframes pop { from { opacity: 0; transform: scale(.98) } }
+  @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.97) } }
 
   button {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     width: 100%; padding: 5px 8px; border-radius: 5px;
-    font-size: 12.5px; text-align: left;
+    font-size: 12.5px; text-align: left; font-weight: 500;
   }
-  button:hover, button:focus-visible { background: var(--accent-wash); outline: none; }
+  button:hover, button:focus-visible { background: var(--accent); color: var(--accent-ink); outline: none; }
   button.danger { color: var(--danger); }
-  button.danger:hover { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
-  kbd { font: inherit; font-size: 11px; color: var(--ink-faint); }
-  hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 6px; }
+  button.danger:hover { background: var(--danger); color: #fff; }
+  kbd { font: inherit; font-size: 11px; opacity: .65; }
+  hr { border: 0; border-top: var(--bw) solid var(--line); margin: 5px 4px; }
 </style>

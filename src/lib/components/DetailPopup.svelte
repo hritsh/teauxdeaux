@@ -5,6 +5,7 @@
   import { prettyDate, todayISO, addDays } from '../dates.ts';
   import { formatTime } from '$shared/parse.ts';
   import NotesEditor from './NotesEditor.svelte';
+  import Reminders from './Reminders.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -18,28 +19,13 @@
   const close = () => (store.openItemId = null);
   const set = (patch: Record<string, unknown>) => store.update(id, patch);
 
-  const BG = [null, '#FFE9D6', '#FFF6C9', '#DFF3E0', '#DAEBFF', '#EFE2FF', '#FFE1EC'];
-  const MARK = [null, '#C2410C', '#B45309', '#15803D', '#1D4ED8', '#6D28D9', '#BE185D'];
+  // Names, not hex: each resolves per theme, so a yellow card is butter on the
+  // light board and ochre on the dark one.
+  const COLORS = [null, 'red', 'orange', 'amber', 'lime', 'mint', 'sky', 'violet', 'pink'];
 
-  const SNOOZE = [
-    { label: 'in 1 hour', at: () => Date.now() + 3600_000 },
-    { label: 'this evening', at: () => atTime(0, 18) },
-    { label: 'tomorrow morning', at: () => atTime(1, 9) },
-    { label: 'next week', at: () => atTime(7, 9) },
-  ];
-  function atTime(daysAhead: number, hour: number) {
-    const d = new Date();
-    d.setDate(d.getDate() + daysAhead);
-    d.setHours(hour, 0, 0, 0);
-    return d.getTime();
-  }
-  async function remind(at: number) {
-    await api.post('/reminders', { itemId: id, fireAt: at });
-    await store.load({ silent: true });
+  async function refresh() {
     detail = await api.get(`/items/${id}`);
-    // Path 3 needs permission; paths 1 and 2 do not.
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default')
-      Notification.requestPermission();
+    await store.load({ silent: true });
   }
 </script>
 
@@ -109,43 +95,30 @@
 
       <!-- colour: the only decorative freedom, and it is the user's -->
       <div class="field">
-        <span class="k">Colour</span>
+        <span class="k">Card</span>
         <div class="row swatches">
-          {#each BG as c, i}
+          {#each COLORS as c}
             <button class="sw" class:on={(item.bg_color ?? null) === c}
-              style:background={c ?? 'transparent'} aria-label={c ? `Background ${c}` : 'No background'}
+              style:background={c ? `var(--c-${c})` : 'var(--surface)'}
+              aria-label={c ? `Card ${c}` : 'No colour'}
               onclick={() => set({ bg_color: c })}>{c ? '' : '∅'}</button>
           {/each}
         </div>
+        <span class="k" style="margin-top:8px">Checkbox</span>
         <div class="row swatches">
-          {#each MARK as c}
+          {#each COLORS as c}
             <button class="sw ring" class:on={(item.checkbox_color ?? null) === c}
-              style:--c={c ?? 'var(--ink)'} aria-label={c ? `Checkbox ${c}` : 'Default checkbox'}
+              style:--c={c ? `var(--c-${c})` : 'var(--ink)'}
+              aria-label={c ? `Checkbox ${c}` : 'Default checkbox'}
               onclick={() => set({ checkbox_color: c })}></button>
           {/each}
         </div>
       </div>
 
-      <!-- reminders: distinct from the due date -->
+      <!-- reminders: distinct from the due date, and individually editable -->
       <div class="field">
-        <span class="k">Remind me</span>
-        <div class="row">
-          {#each SNOOZE as s}
-            <button class="ghost" onclick={() => remind(s.at())}>{s.label}</button>
-          {/each}
-          <input type="datetime-local"
-            onchange={(e) => {
-              const v = (e.target as HTMLInputElement).value;
-              if (v) remind(new Date(v).getTime());
-            }} />
-        </div>
-        {#if item.remind_at}
-          <p class="note">Set for {new Date(item.remind_at).toLocaleString()}.
-            {#if detail?.reminders?.length > 1}
-              <span class="dim">Snoozed {detail.reminders.length - 1}×.</span>
-            {/if}
-          </p>
-        {/if}
+        <span class="k">Remind me <span class="dim">— separate from the due date</span></span>
+        <Reminders itemId={id} reminders={detail?.reminders ?? []} onchange={refresh} />
       </div>
 
       <!-- subtasks -->
@@ -234,7 +207,7 @@
 </script>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+  .scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--ink) 34%, transparent); }
 
   .popup {
     position: fixed; z-index: 41;
@@ -242,65 +215,77 @@
     width: min(520px, 94vw); max-height: 84vh;
     display: flex; flex-direction: column;
     background: var(--surface);
-    border: 1px solid var(--rule); border-radius: 12px;
-    box-shadow: 0 24px 64px -20px color-mix(in srgb, var(--ink) 38%, transparent);
-    animation: pop var(--t-fast) var(--ease);
+    border: var(--bw) solid var(--line); border-radius: 12px;
+    box-shadow: 7px 7px 0 var(--shadow);
+    animation: pop var(--t-mid) var(--spring);
   }
-  @keyframes pop { from { opacity: 0; transform: translate(-50%, -3px) scale(.985) } }
+  @keyframes pop { from { opacity: 0; transform: translate(-50%, -10px) scale(.97) } }
 
   header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; }
   .title {
-    flex: 1 1 auto; font-size: 16px; font-weight: 500; letter-spacing: -.01em;
-    background: none; border: 0; outline: none; padding: 2px 4px; border-radius: 4px;
+    flex: 1 1 auto; font-family: var(--display); font-size: 17px; font-weight: 700;
+    letter-spacing: -.02em;
+    background: none; border: 0; outline: none; padding: 2px 5px; border-radius: 5px;
   }
-  .title:focus { background: var(--paper); }
+  .title:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  .title:focus { background: var(--paper); box-shadow: inset 0 0 0 var(--bw) var(--accent); }
   .x { font-size: 18px; line-height: 1; color: var(--ink-faint); padding: 0 4px; }
 
   .scroll { overflow-y: auto; padding: 0 14px 8px; }
 
-  .field { padding: 8px 0; border-top: 1px solid var(--rule-soft); }
+  .field { padding: 10px 0; border-top: var(--bw) solid var(--line); }
   .field:first-child { border-top: 0; }
-  .k { display: block; font-size: 11px; color: var(--ink-soft); margin-bottom: 5px; }
+  .k {
+    display: block; font-family: var(--display); font-weight: 700; font-size: 10.5px;
+    letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 6px;
+  }
   .dim { color: var(--ink-faint); }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
   .or { font-size: 11px; color: var(--ink-faint); }
 
   .ghost, .seg {
-    padding: 2px 8px; border: 1px solid var(--rule); border-radius: 5px;
-    font-size: 12px; color: var(--ink-soft);
+    padding: 3px 10px; border: var(--bw) solid var(--line); border-radius: 6px;
+    font-family: var(--display); font-weight: 500; font-size: 12px; color: var(--ink-soft);
+    background: var(--surface);
+    transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
   }
-  .ghost:hover, .seg:hover { border-color: var(--accent); color: var(--ink); }
-  .ghost.on, .seg.on { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+  .ghost:hover, .seg:hover { background: var(--accent); color: var(--accent-ink); }
+  .ghost:active, .seg:active { transform: translateY(1px); }
+  .ghost.on, .seg.on { background: var(--ink); color: var(--paper); }
   .ghost.small { font-size: 11px; padding: 1px 6px; }
   .ghost.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--rule)); }
-  .seg.wont.on { border-color: var(--wont); color: var(--wont); background: color-mix(in srgb, var(--wont) 8%, transparent); }
+  .seg.wont.on { background: var(--wont); color: var(--surface); }
   .states { display: flex; gap: 4px; }
 
-  input[type='date'], input[type='time'], input[type='datetime-local'] {
-    padding: 2px 6px; border: 1px solid var(--rule); border-radius: 5px;
+  input[type='date'], input[type='time'] {
+    padding: 3px 7px; border: var(--bw) solid var(--line); border-radius: 6px;
     background: var(--surface); font-size: 12px; outline: none;
   }
 
   .swatches { margin-top: 4px; }
   .sw {
-    width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--rule);
+    width: 24px; height: 24px; border-radius: 6px;
+    border: var(--bw) solid var(--line);
     font-size: 10px; color: var(--ink-faint);
+    transition: transform var(--t-fast) var(--spring);
   }
-  .sw.on { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .sw.ring { background: none; border: 2.5px solid var(--c); }
+  .sw:hover { transform: scale(1.14) rotate(-3deg); }
+  .sw.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  .sw.ring { background: var(--c); }
 
   .subs { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
   .subs li { display: flex; align-items: center; gap: 6px; }
   .tick {
-    width: 13px; height: 13px; border: 1.25px solid var(--rule); border-radius: 3px;
-    font-size: 9px; line-height: 1; color: var(--surface); display: grid; place-items: center;
+    width: 15px; height: 15px; border: var(--bw) solid var(--line); border-radius: 4px;
+    font-size: 9px; line-height: 1; display: grid; place-items: center;
+    background: var(--surface);
   }
-  .tick.on { background: var(--ink); border-color: var(--ink); }
+  .tick.on { background: var(--accent); color: var(--accent-ink); }
   .sub-title { font-size: 12.5px; text-align: left; }
   .sub-title.done { color: var(--ink-faint); text-decoration: line-through; }
   .sub-add {
-    width: 100%; padding: 2px 6px; font-size: 12.5px;
-    border: 1px solid var(--rule); border-radius: 5px; background: var(--surface); outline: none;
+    width: 100%; padding: 3px 7px; font-size: 12.5px;
+    border: var(--bw) solid var(--line); border-radius: 6px; background: var(--surface); outline: none;
   }
   .sub-add:focus { border-color: var(--accent); }
 
@@ -314,11 +299,17 @@
 
   footer {
     display: flex; align-items: center; gap: 6px;
-    padding: 10px 14px; border-top: 1px solid var(--rule);
+    padding: 11px 14px; border-top: var(--bw) solid var(--line);
   }
   .grow { flex: 1 1 auto; }
   .primary {
-    padding: 3px 12px; border-radius: 5px; font-size: 12px; font-weight: 500;
-    background: var(--ink); color: var(--paper);
+    padding: 4px 14px; border-radius: 6px;
+    font-family: var(--display); font-size: 12px; font-weight: 700;
+    background: var(--accent); color: var(--accent-ink);
+    border: var(--bw) solid var(--line);
+    box-shadow: var(--lift) var(--lift) 0 var(--shadow);
+    transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
+  .primary:hover { transform: translate(-1px,-1px); box-shadow: 4px 4px 0 var(--shadow); }
+  .primary:active { transform: translate(2px,2px); box-shadow: none; }
 </style>

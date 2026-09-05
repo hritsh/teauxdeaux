@@ -61,7 +61,7 @@ db.query("UPDATE item SET status='wont_do', closed_at=? WHERE id=?").run(Date.no
 place(db, { itemId: skipped.id, containerType: 'day', containerId: iso(0) });
 
 // tomorrow — a parent with subtasks
-const chapter = T('Read chapter 3', { bg_color: '#FFF6C9' });
+const chapter = T('Read chapter 3', { bg_color: 'amber' });
 place(db, { itemId: chapter.id, containerType: 'day', containerId: iso(1) });
 place(db, { itemId: chapter.id, containerType: 'sublist', containerId: reading });
 const c1 = createItem(db, { title: 'Notes on §3.1', parent_id: chapter.id });
@@ -71,17 +71,17 @@ db.query("UPDATE item SET status='done', closed_at=? WHERE id=?").run(Date.now()
 // a subtask that also earns its own day
 place(db, { itemId: c3.id, containerType: 'day', containerId: iso(3) });
 
-const bank = T('Call the bank', { due_time: '16:00', is_urgent: 1, checkbox_color: '#C2410C' });
+const bank = T('Call the bank', { due_time: '16:00', is_urgent: 1, checkbox_color: 'orange' });
 place(db, { itemId: bank.id, containerType: 'day', containerId: iso(1) });
 place(db, { itemId: bank.id, containerType: 'sublist', containerId: admin });
 
 // later in the week
 for (const [n, title, extra] of [
-  [2, 'Mix v2 of the demo', { bg_color: '#DAEBFF' }],
-  [2, 'Groceries', {}],
+  [2, 'Mix v2 of the demo', { bg_color: 'sky' }],
+  [2, 'Groceries', { bg_color: 'mint' }],
   [3, 'Ship the timeline view', { is_important: 1 }],
   [4, 'Retro', { daypart: 'morning' }],
-  [5, 'Pay the invoice', { is_urgent: 1 }],
+  [5, 'Pay the invoice', { is_urgent: 1, bg_color: 'red' }],
 ] as [number, string, any][]) {
   const it = T(title, extra);
   place(db, { itemId: it.id, containerType: 'day', containerId: iso(n) });

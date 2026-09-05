@@ -104,24 +104,24 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+  .scrim { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--ink) 34%, transparent); }
 
   .capture {
     position: fixed; z-index: 51;
     top: 18vh; left: 50%; transform: translateX(-50%);
     width: min(620px, 92vw);
     background: var(--surface);
-    border: 1px solid var(--rule);
+    border: var(--bw) solid var(--line);
     border-radius: 12px;
-    box-shadow: 0 24px 64px -20px color-mix(in srgb, var(--ink) 38%, transparent);
-    animation: drop var(--t-fast) var(--ease);
+    box-shadow: 7px 7px 0 var(--shadow);
+    animation: drop var(--t-mid) var(--spring);
     overflow: hidden;
   }
-  @keyframes drop { from { opacity: 0; transform: translate(-50%, -4px) scale(.98) } }
+  @keyframes drop { from { opacity: 0; transform: translate(-50%, -10px) scale(.97) } }
 
   input {
     width: 100%; padding: 15px 16px;
-    font-size: 17px; letter-spacing: -.01em;
+    font-family: var(--display); font-size: 18px; font-weight: 500; letter-spacing: -.01em;
     background: none; border: 0; outline: none;
   }
   input::placeholder { color: var(--ink-faint); }
@@ -129,22 +129,20 @@
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0 14px 12px; list-style: none; }
   .chip {
     display: inline-flex; align-items: center; gap: 3px;
-    padding: 2px 4px 2px 7px;
-    font-size: 12px;
-    border: 1px solid var(--rule);
-    border-radius: 5px;
+    padding: 2px 5px 2px 8px;
+    font-size: 12px; font-weight: 500;
+    border: 1.5px solid var(--line);
+    border-radius: 999px;
     background: var(--paper);
+    animation: chipIn 160ms var(--spring);
   }
+  @keyframes chipIn { from { opacity: 0; transform: scale(.85) } }
   /* Inferred chips are visually distinguished and one click to dismiss. */
-  .chip.ai {
-    border-style: dashed;
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
-    color: var(--ink-soft);
-  }
+  .chip.ai { border-style: dashed; color: var(--ink-soft); }
   .chip .k { color: var(--ink-faint); }
   .tag-new {
     font-size: 9.5px; padding: 0 3px; border-radius: 3px;
-    background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent);
+    background: var(--accent); color: var(--accent-ink); font-weight: 600;
   }
   .chip button { color: var(--ink-faint); font-size: 13px; line-height: 1; padding: 0 2px; }
   .chip button:hover { color: var(--ink); }
@@ -152,10 +150,13 @@
   .hint {
     display: flex; align-items: center; gap: 12px;
     margin: 0; padding: 7px 14px;
-    border-top: 1px solid var(--rule);
+    border-top: var(--bw) solid var(--line);
     font-size: 11.5px; color: var(--ink-faint);
   }
   .grow { flex: 1 1 auto; }
   .syntax { font-size: 11px; }
-  kbd { font: inherit; color: var(--ink-soft); }
+  kbd {
+    font: inherit; font-size: 10.5px; padding: 0 4px;
+    border: 1.5px solid var(--line); border-radius: 4px; color: var(--ink);
+  }
 </style>

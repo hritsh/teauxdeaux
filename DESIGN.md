@@ -1,107 +1,128 @@
-# Design plan — teauxdeaux
+# Design — teauxdeaux
 
-> Required by the brief before UI code. Written without a review round because the
-> build ran overnight. **Everything here is a proposal; argue with any of it.**
+Second pass. The first was a quiet, hairline-ruled planning surface; it read as
+underbuilt. This one is **neobrutalist, built on a whiteboard**: ruled grid ground,
+cards with hard black borders and offset shadows, saturated colour, chunky hit targets,
+and motion that responds to touch.
 
-## What this is
+The discipline underneath is unchanged — density, alignment, and colour that means
+something. What changed is confidence.
 
-A daily planning surface. Dense, text-first, read at a glance dozens of times a day,
-lived in for months. There is almost no imagery — type *is* the interface.
+## The metaphor
 
-Explicitly not: a landing page, a dashboard, a "productivity product."
+A whiteboard you plan the week on. The ground is ruled graph paper. Items are cards
+stuck to it — they have real edges, cast a hard shadow, lift when you reach for them,
+and press down when you click. Nothing is a flat rectangle floating in whitespace.
 
-## Palette — 6 values
+## Palette
 
-| Token | Hex | Role |
+Both themes are first-class. Every value is a token; nothing is a bare hex in a
+component.
+
+### Light
+
+| Token | Value | Role |
 |---|---|---|
-| `--paper` | `#FAFAFB` | The ground. Cool off-white, deliberately not cream. |
-| `--surface` | `#FFFFFF` | Items sit *lighter* than the ground, never darker. |
-| `--ink` | `#15171C` | Primary text. Near-black with a blue cast, not pure black. |
-| `--ink-soft` | `#5A5F6B` | Weekday labels, metadata, secondary text. |
-| `--rule` | `#E4E6EB` | Hairlines. **All structure is drawn with these.** |
-| `--accent` | `#2B44FF` | Today, focus rings, selection. Nothing else. |
+| `--paper` | `#F7F6F1` | the board — warm, not clinical |
+| `--grid` | `#E2E0D6` | ruled lines on the board |
+| `--surface` | `#FFFFFF` | card faces |
+| `--ink` | `#12121A` | text and every border |
+| `--ink-soft` | `#5B5B69` | metadata |
+| `--line` | `#12121A` | 2px borders — the same black as the ink |
+| `--shadow` | `#12121A` | hard offset shadow, no blur |
+| `--accent` | `#3B32FF` | today, focus, selection |
 
-One semantic extra: `--wont` `#8A7A5C`, a muted ochre used *only* for won't-do marks.
-Deliberately drab — a won't-do is a decision, not an achievement, and must not glow.
+### Dark
 
-The chrome is otherwise achromatic. **Every saturated pixel in the app is user data** —
-emoji tags, item background colors, checkbox colors — or the single accent.
+| Token | Value | Role |
+|---|---|---|
+| `--paper` | `#0F0F14` | |
+| `--grid` | `#1E1E28` | |
+| `--surface` | `#1B1B24` | |
+| `--ink` | `#F2F1EC` | |
+| `--ink-soft` | `#9A9AAA` | |
+| `--line` | `#000000` | borders stay black; the shadow does the lifting |
+| `--shadow` | `#000000` | |
+| `--accent` | `#8B84FF` | |
+
+### Card colours
+
+Stored as **names**, not hex — `amber`, `sky`, `mint`, `violet`, `pink`, `orange`,
+`lime`. Each name resolves to a light value and a dark value, so a yellow card is pale
+butter on the light board and deep ochre on the dark one, with the theme's own ink on
+top of it either way. This was the single worst bug in the first pass: a stored pastel
+hex plus dark-mode white text gave 1.1:1 contrast.
 
 ## Type
 
-**Inter Tight**, one family, three weights (400/500/600). Inter's narrower sibling: same
-legibility engineering at 12–14px, ~5% narrower so more words survive in a 200px column,
-and it doesn't read as default-Inter. `font-variant-numeric: tabular-nums` on all dates.
-
-| Role | Size / weight |
+| | |
 |---|---|
-| Today's day numeral | 40px / 600 / -0.03em |
-| Other day numerals | 17px / 500 |
-| Weekday label | 11px / 500, `--ink-soft` — sentence case, **not** tracked-out caps |
-| Item title | 13.5px / 400, 1.35 line-height |
-| Metadata, chips | 11.5px / 400 |
+| **Space Grotesk** 500/700 | day numerals, headers, buttons, tabs — anything structural |
+| **Inter Tight** 400/500/600 | item text, metadata — anything dense |
 
-No monospace anywhere. No serif anywhere.
+Space Grotesk has the slightly mechanical, wide-aperture feel neobrutalism wants
+without tipping into novelty. Inter Tight still does the close reading.
 
-## Where the boldness goes
+Scale: today's numeral 44px/700 · other numerals 20px/700 · column labels 12px/700 ·
+item titles 13.5px/450 · metadata 11.5px.
 
-**Today's day numeral, at 40px.** It is the only type above 20px in the entire
-application.
+## The rules
 
-Defence: the single question you ask this surface most often, dozens of times a day, is
-*where am I in the week* — and you ask it peripherally, mid-scroll, without focusing. A
-40pt numeral answers it before you've looked at it. Every other column carries the same
-structure at 17px, so the hierarchy is one continuous system rather than a special case.
+1. **Every surface has a 2px border and a hard offset shadow.** `3px 3px 0 var(--shadow)`
+   at rest. No blur anywhere except modal scrims. If it has no border it is not a
+   surface; it is a gap.
+2. **Things move when you touch them.** Hover lifts a card by 1px and deepens the
+   shadow to 4px. Press drops it to `translate(2px, 2px)` with the shadow gone, so it
+   physically bottoms out against the board. Every button, tab and card obeys this.
+3. **The board is ruled, the cards are not.** Grid lines live only on `--paper`.
+   Card faces are flat colour so item text always sits on something plain.
+4. **Colour still carries meaning.** Card colours, emoji tags, and priority are the
+   user's. Chrome uses black, white, and exactly one accent.
+5. **Boldness now lives in two places** — today's numeral, and the physicality of the
+   whole surface. The numeral is still the largest type by a wide margin.
+6. **Motion answers action, never ambience.** Hover, press, drop-settle, completion
+   stamp, panel slide. Nothing loops. Nothing runs while the tab is hidden. All of it
+   collapses under `prefers-reduced-motion`.
 
-The rejected alternatives: making the Important column a colored panel (fights the rule
-that user color must read clearly), and a lavish completion animation (the brief already
-caps that at one restrained moment).
+## Layout
 
-## Principles
-
-1. **Rules, not shadows.** Structure is hairlines. No item has a shadow. Elevation is
-   reserved for things that genuinely float — the detail popup and ⌘K.
-2. **Rows, not cards.** Items are rows on a 28px grid, not rounded boxes. Density comes
-   from rhythm and alignment, not from shrinking type.
-3. **One large numeral.** See above.
-4. **Chrome stays quiet** so user color reads loudly.
-5. **Done and won't-do get different vocabularies.** Done: greys, strikes, sinks. Won't-do:
-   dims, dotted left rule, no strike — striking through reads as "handled."
-6. **Nothing animates unless you caused it.** No ambient motion, nothing while backgrounded.
-
-## Timeline wireframe
+Two halves, split by a **draggable divider** the user can put wherever they like.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ teauxdeaux                              ⌘K        ‹  this week  ›            ⚙  │ 40px, hairline under
-├────────────┬────────────┬────────────┬────────────┬────────────┬────────────────┤
-│            │ Mon        │ Tue        │ Wed        │ Thu        │ Fri            │
-│ Important  │ 8          │ 9          │            │ 11         │ 12             │
-│            │            │            │  10        │            │                │
-│            │            │            │ ▲ today — 40px, the one bold thing       │
-├────────────┼────────────┼────────────┼────────────┼────────────┼────────────────┤
-│ ☐ Fix sync │ ☐ 📕 Read  │ ☐ Call the │ ☐ Ship the │            │                │
-│   bug      │   ch. 3    │   bank 4pm │   spike    │            │                │
-│ ☐ 🎧 Mix   │ ☐ Standup  │ ⊘ Skip gym │ ☑ o̶l̶d̶ ̶t̶h̶i̶n̶g̶│            │                │
-│   v2       │   ▾  2/5   │   ╎ dotted │   ▲ sunk   │            │                │
-│            │   ├ ☐ intro│            │            │            │                │
-│            │   └ ☐ outro│            │            │            │                │
-│            │            │            │            │            │                │
-│ +          │ +          │ +          │ +          │ +          │ +              │
-├────────────┴────────────┴────────────┴────────────┴────────────┴────────────────┤
-│ Work · Personal · Music                                    show: latest ▾   ⌄   │ categories
-│ 📕 Reading    🎧 Studio    🧾 Admin                                              │ sublists
-└─────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  teauxdeaux        [‹ today ›]                      ⌘K   ☀/☾   ⚙             │
+├────────────┬─────────────────────────────────────────────────────────────────┤
+│            │  Fri      │  SAT      │  Sun     │  Mon     │  Tue     │        │
+│  INBOX     │  4        │  5        │  6       │  7       │  8       │  ...   │
+│            │           │  ▲44px    │          │          │          │        │
+│  ┌───────┐ │ ┌───────┐ │ ┌───────┐ │          │ ┌──────┐ │          │        │
+│  │ card  │ │ │ card  │ │ │ card  │ │          │ │ card │ │          │        │
+│  └───────┘ │ └───────┘ │ └───────┘ │          │ └──────┘ │          │        │
+│            │           │           │          │          │          │        │
+│  ← unfiled captures and anything pulled from TickTick land here              │
+├════════════╪═════════════════════════════════════════════════════════════════┤  ← drag me
+│            │  Work · Personal · Music                                  + cat │
+│  IMPORTANT │ ┌─────────┐ ┌─────────┐ ┌─────────┐                             │
+│            │ │📕Reading│ │🎧 Studio│ │🧾 Admin │   ← lists drag between       │
+│  ┌───────┐ │ │ ┌─────┐ │ │ ┌─────┐ │ │         │      categories             │
+│  │ card  │ │ │ │card │ │ │ │card │ │ │         │                             │
+│  └───────┘ │ │ └─────┘ │ │ └─────┘ │ │         │                             │
+└────────────┴─────────────────────────────────────────────────────────────────┘
 ```
 
-The Important column is pinned leftmost and recessed — it sits on `--paper` while day
-columns sit on `--surface`, separated by a hairline. Distinct by tone and position, not
-by color.
+**Inbox** takes the top-left slot: it is the landing pad, and it belongs beside the days
+because triaging out of it means dragging onto a day. **Important** takes the
+bottom-left, beside the categories, because it is a standing list rather than a moment
+in the week. Both are pinned; the days scroll horizontally and indefinitely in both
+directions.
 
-## Motion
+## Interaction rules
 
-One moment: on completion the checkbox fills, the row desaturates over 140ms, and it
-translates down to its sunk position over 220ms `cubic-bezier(.2,.7,.3,1)`. That is the
-whole animation budget. Popups fade+scale from 0.98 in 120ms. Drops settle in 160ms.
-
-All of it behind `prefers-reduced-motion` and a `document.hidden` guard.
+- **Click a card** anywhere → opens it. **Click its title** → edits it in place.
+  Those are different targets and must never be confused.
+- **Hover a card** reveals its controls: `+` to tag, `⊘` to mark won't-do, `⋯` for the
+  rest. They occupy reserved space so nothing reflows on hover.
+- **Done** greys and strikes, then sinks. **Won't-do** greys *without* a strike, drops a
+  dotted rule down its left edge, and sinks below the done pile. It never disappears —
+  a decision you made should remain visible, just quiet.
+- Drag **across kinds** of container copies; **within a kind** it moves.

@@ -14,7 +14,8 @@
   class="box"
   class:done
   class:wont
-  style:--mark={color ?? 'var(--ink)'}
+  class:colored={!!color}
+  style:--mark={color ? `var(--c-${color})` : 'var(--ink)'}
   role="checkbox"
   aria-checked={done}
   aria-label={label}
@@ -31,28 +32,37 @@
 <style>
   .box {
     flex: 0 0 auto;
-    width: 13px; height: 13px;
-    margin-top: 3px;
-    border: 1.25px solid color-mix(in srgb, var(--mark) 45%, var(--rule));
-    border-radius: 3px;
+    width: 16px; height: 16px;
+    margin-top: 1px;
+    border: var(--bw) solid var(--line);
+    border-radius: 4px;
     background: var(--surface);
     display: grid; place-items: center;
-    transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+    transition: background var(--t-fast) var(--ease),
+                transform var(--t-fast) var(--spring),
+                box-shadow var(--t-fast) var(--ease);
   }
-  .box:hover:not(:disabled) { border-color: var(--mark); }
-
-  .box.done {
+  .box:hover:not(:disabled) {
     background: var(--mark);
-    border-color: var(--mark);
+    transform: scale(1.12);
+    box-shadow: 2px 2px 0 var(--shadow);
   }
-  .box.wont {
-    background: transparent;
-    border-style: dashed;
-    border-color: var(--wont);
-    cursor: default;
+  .box:active:not(:disabled) { transform: scale(.94); box-shadow: none; }
+
+  .box.done { background: var(--mark); }
+  .box.done svg { animation: draw 260ms var(--spring); }
+  @keyframes draw {
+    from { stroke-dasharray: 14; stroke-dashoffset: 14; }
+    to   { stroke-dasharray: 14; stroke-dashoffset: 0; }
   }
 
-  svg { width: 11px; height: 11px; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .done svg { stroke: var(--surface); }
+  .box.wont { background: transparent; border-style: dashed; border-color: var(--wont); cursor: default; }
+
+  svg { width: 12px; height: 12px; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  /* The tick must contrast with whatever fills the box. The default fill is --ink,
+     so the tick is --paper; a card colour is light in the light theme and dark in
+     the dark one, so there the tick is --ink. Either way it inverts correctly. */
+  .done svg { stroke: var(--paper); }
+  .done.colored svg { stroke: var(--ink); }
   .wont svg { stroke: var(--wont); }
 </style>

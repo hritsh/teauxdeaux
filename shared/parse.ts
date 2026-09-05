@@ -117,15 +117,15 @@ export function parse(input: string, now: Date = new Date()): ParseResult {
 
   // ── relative days ────────────────────────────────────────────────────────
   const rel: [RegExp, number, string][] = [
-    [/\btoday\b/g, 0, 'today'],
-    [/\btonight\b/g, 0, 'tonight'],
-    [/\btomorrow\b|\btmr\b|\btmw\b/g, 1, 'tomorrow'],
-    [/\bday after tomorrow\b/g, 2, 'in 2 days'],
-    [/\byesterday\b/g, -1, 'yesterday'],
+    [/\btoday\b|\btd\b/g, 0, 'today'],
+    [/\btonight\b|\btn\b/g, 0, 'tonight'],
+    [/\btomorrow\b|\btmr\b|\btmw\b|\btm\b/g, 1, 'tomorrow'],
+    [/\bday after tomorrow\b|\bdat\b/g, 2, 'in 2 days'],
+    [/\byesterday\b|\byd\b/g, -1, 'yesterday'],
   ];
   for (const [re, delta, label] of rel)
     for (const m of lower.matchAll(re)) {
-      const isTonight = m[0] === 'tonight';
+      const isTonight = m[0] === 'tonight' || m[0] === 'tn';
       const setD = setDate(addDays(now, delta), label, m[0]);
       // one match, one apply: a companion match over the same span would be
       // discarded by overlap resolution below.
@@ -210,14 +210,32 @@ export function parse(input: string, now: Date = new Date()): ParseResult {
     if (m[3] === 'am' && h === 12) h = 0;
     add(m, 70, timeSetter(h, min, m[0], chip));
   }
-  for (const m of lower.matchAll(/\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:am|pm))/g))
+  // Unambiguously 24-hour: a leading zero (09:30) or an hour past noon (16:00).
+  for (const m of lower.matchAll(/\b(?:at\s+)?(0\d|1[3-9]|2[0-3]):([0-5]\d)\b(?!\s*(?:am|pm))/g))
     add(m, 70, timeSetter(Number(m[1]), Number(m[2]), m[0], chip));
-  // bare "at 4" — 1–7 reads as PM, 8–11 as AM, the usual convention
-  for (const m of lower.matchAll(/\bat\s+(\d{1,2})\b(?!\s*(?::|am|pm|\/))/g)) {
-    let h = Number(m[1]);
-    if (h > 12) continue;
-    if (h >= 1 && h <= 7) h += 12;
-    add(m, 65, timeSetter(h, 0, m[0], chip));
+  // Bare "at 6": resolve to the next time the clock actually reads 6. If the item
+  // is for today, that means whichever of 06:00/18:00 is still ahead of us; if it
+  // lands on a later date there is no "next", so fall back to the usual reading
+  // (1–7 pm, 8–12 am).
+  // "4:30" (no leading zero, hour <= 12) is ambiguous, and a bare "at 6" even more
+  // so. Both resolve against the clock. The colon form does not need "at"; the bare
+  // form does, otherwise it would eat "read chapter 3".
+  for (const m of lower.matchAll(/\b(?:at\s+(\d{1,2})(?::([0-5]\d))?|(\d{1,2}):([0-5]\d))\b(?!\s*(?:am|pm|\/))/g)) {
+    const raw = Number(m[1] ?? m[3]);
+    const min = Number(m[2] ?? m[4] ?? 0);
+    if (!raw || raw > 12) continue;
+    add(m, 65, (rr: ParseResult) => {
+      if (rr.dueTime) return;
+      const h = upcomingHour(raw, min, now, rr.dueDate);
+      timeSetter(h, min, m[0], chip)(rr);
+      // "at 6" on a day that has already begun implies today unless stated
+      if (!rr.dueDate) {
+        const rolled = h * 60 + min <= now.getHours() * 60 + now.getMinutes();
+        rr.dueDate = toISODate(addDays(now, rolled ? 1 : 0));
+        chip({ kind: 'date', label: rolled ? 'tomorrow' : 'today', value: rr.dueDate,
+               source: 'local', text: m[0].trim() });
+      }
+    });
   }
 
   // ── resolve: highest priority first, skipping overlaps ───────────────────
@@ -227,8 +245,12 @@ export function parse(input: string, now: Date = new Date()): ParseResult {
     if (taken.some(t => m.start < t.end && t.start < m.end)) continue;
     taken.push(m);
   }
-  // apply left-to-right so chips read in the order they were typed
-  for (const m of [...taken].sort((a, b) => a.start - b.start)) m.apply(r);
+  // Two passes: everything that is not a time first, then times. A time matcher
+  // needs to know whether a date was already established ("friday at 6" resolves
+  // differently from a bare "at 6"), and match position alone cannot guarantee that.
+  const byPosition = [...taken].sort((a, b) => a.start - b.start);
+  for (const m of byPosition) if (m.priority < 65) m.apply(r);
+  for (const m of byPosition) if (m.priority >= 65) m.apply(r);
 
   // ── strip consumed spans from the title ──────────────────────────────────
   const spans = [...taken].sort((a, b) => b.start - a.start);
@@ -251,6 +273,24 @@ function timeSetter(h: number, min: number, src: string, chip: (c: Chip) => void
     }
     chip({ kind: 'time', label: formatTime(rr.dueTime), value: rr.dueTime, source: 'local', text: src.trim() });
   };
+}
+
+/**
+ * Which reading of a bare hour did they mean? For today, the next one that has not
+ * happened yet. For any other day there is no "next", so use the convention people
+ * actually follow: 1–7 is afternoon, 8–12 is morning.
+ */
+function upcomingHour(raw: number, min: number, now: Date, dueDate?: string): number {
+  const am = raw === 12 ? 0 : raw;
+  const pm = raw === 12 ? 12 : raw + 12;
+  const isToday = !dueDate || dueDate === toISODate(now);
+  if (isToday) {
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    if (am * 60 + min > nowMins) return am;
+    if (pm * 60 + min > nowMins) return pm;
+    return am;                       // both gone: it rolls to tomorrow morning
+  }
+  return raw >= 1 && raw <= 7 ? pm : am;
 }
 
 function monthIndex(name: string): number {

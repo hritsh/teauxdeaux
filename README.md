@@ -34,15 +34,24 @@ First run writes `~/.config/teauxdeaux/config.toml` and prints an ingest secret.
 
 ## Keyboard
 
-`⌘K` capture · `t` today · `[` `]` shift the range · `w` toggle won't-do · `,` settings
+`⌘K` capture · `t` today · `[` `]` scroll · `d` theme · `w` won't-do filter · `,` settings
 · `↵` open · `⇧↵` subtask · `⌘⌫` delete · double-click empty space to add
+
+Click a card's **title** to rename it in place; click **anywhere else** on the card to
+open it. Hover a card for its inline tag / won't-do / more controls. Drag the divider
+to resize the halves.
 
 ## State of play
 
-Built and verified: timeline, Important, three task states plus soft delete, drag with
-copy semantics, subtasks, categories and sublists, detail popup, notes editor, ⌘K with
-both parse stages, `/api/ingest` + Raycast, reminders (server scheduler, macOS
-notification, browser notification).
+Built and verified: the Inbox and Important columns, an indefinitely scrolling
+timeline, three task states plus soft delete, drag that copies across kinds of container
+and moves within one, subtasks, categories and sublists with an emoji picker, inline
+rename and inline tagging, detail popup, notes editor, reminder management, ⌘K with both
+parse stages, `/api/ingest` + Raycast, light and dark themes.
+
+The AI pass is wired and working but **switched off** — the local parse handles what you
+type, instantly and for free. Set `provider = "openai-compatible"` in the config to
+enable it.
 
 **Not verified: TickTick.** Phase 0 could not run without credentials. See
 `spikes/README.md`, then `DECISIONS.md`.

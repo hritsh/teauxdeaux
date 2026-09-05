@@ -35,8 +35,38 @@ export function snooze(db: Database, reminderId: string, fireAt: number): string
   return schedule(db, prev.item_id, fireAt, reminderId);
 }
 
+/** Edit a reminder in place. Unlike snoozing this is a correction, not a history event. */
+export function reschedule(db: Database, reminderId: string, fireAt: number) {
+  db.query('UPDATE reminder SET fire_at = ?, fired_at = NULL WHERE id = ?').run(fireAt, reminderId);
+  syncItemRemindAt(db, reminderId);
+}
+
+/** Delete a reminder outright. */
+export function remove(db: Database, reminderId: string) {
+  const row = db.query('SELECT item_id FROM reminder WHERE id = ?').get(reminderId) as any;
+  db.query('DELETE FROM reminder WHERE id = ?').run(reminderId);
+  if (row) refreshItemRemindAt(db, row.item_id);
+}
+
+function syncItemRemindAt(db: Database, reminderId: string) {
+  const row = db.query('SELECT item_id FROM reminder WHERE id = ?').get(reminderId) as any;
+  if (row) refreshItemRemindAt(db, row.item_id);
+}
+
+/** item.remind_at mirrors the next live reminder, so the card never lies. */
+function refreshItemRemindAt(db: Database, itemId: string) {
+  const next = db
+    .query(`SELECT fire_at FROM reminder
+             WHERE item_id = ? AND fired_at IS NULL AND dismissed_at IS NULL
+             ORDER BY fire_at LIMIT 1`)
+    .get(itemId) as any;
+  db.query('UPDATE item SET remind_at = ?, updated_at = ? WHERE id = ?')
+    .run(next?.fire_at ?? null, Date.now(), itemId);
+}
+
 export function dismiss(db: Database, reminderId: string) {
   db.query('UPDATE reminder SET dismissed_at = ? WHERE id = ?').run(Date.now(), reminderId);
+  syncItemRemindAt(db, reminderId);
 }
 
 export function due(db: Database, now = Date.now()): Due[] {

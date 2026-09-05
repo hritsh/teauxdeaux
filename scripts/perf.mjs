@@ -8,7 +8,7 @@ const metric = async (n) => (await cdp.send('Performance.getMetrics')).metrics.f
 
 // ── cold load ──────────────────────────────────────────────────────────────
 await page.goto('http://localhost:4321/', { waitUntil: 'load' });
-await page.waitForSelector('.row');
+await page.waitForSelector('.card');
 const t = await page.evaluate(() => {
   const n = performance.getEntriesByType('navigation')[0];
   const fcp = performance.getEntriesByName('first-contentful-paint')[0];
@@ -43,14 +43,14 @@ const seeded = await page.evaluate(async () => {
   const jobs = [];
   for (let i = 0; i < 520; i++)
     jobs.push(fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: `Load test item ${i}`, containerType: 'day', containerId: iso(i % 7) }) }));
+      body: JSON.stringify({ title: `Load test item ${i}`, containerType: 'day', containerId: iso(i % 5) }) }));
   await Promise.all(jobs);
   return 520;
 });
 const r0 = Date.now();
 await page.reload({ waitUntil: 'load' });
-await page.waitForSelector('.row');
-const rows = await page.locator('.row').count();
+await page.waitForSelector('.card');
+const rows = await page.locator('.card').count();
 console.log(`${seeded} items  rendered ${rows} rows, reload-to-paint ${Date.now() - r0}ms`);
 
 // frame timing during a real drag
@@ -60,8 +60,17 @@ await page.evaluate(() => {
   const tick = (now) => { window.__ft.push(now - last); last = now; if (!window.__stop) requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
 });
-const src = page.locator('.day').nth(1).locator('.row').first();
-const dst = page.locator('.day').nth(4).locator('.col');
+// pick columns that are actually on screen and hold cards
+const vis = [];
+for (let i = 0, n = await page.locator('.day').count(); i < n; i++) {
+  const bb = await page.locator('.day').nth(i).boundingBox();
+  if (bb && bb.x >= 0 && bb.x + bb.width <= page.viewportSize().width)
+    vis.push({ i, cards: await page.locator('.day').nth(i).locator('.card').count() });
+}
+const si = vis.find(d => d.cards > 0).i;
+const di = vis.filter(d => d.i !== si).pop().i;
+const src = page.locator('.day').nth(si).locator('.card').first();
+const dst = page.locator('.day').nth(di).locator('.col');
 const sb = await src.boundingBox(), dbx = await dst.boundingBox();
 await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
 await page.mouse.down();

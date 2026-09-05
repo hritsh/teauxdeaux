@@ -14,7 +14,9 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   'redundancy.important': 'all',
 
   'completed.sink': 'true',           // completed items sink to the bottom of their list
-  'wontdo.show': 'false',             // won't-do hidden from the timeline until filtered in
+  // Won't-do stays visible: it sinks to the bottom of its list and greys out, which
+  // stops it consuming attention without erasing the decision.
+  'wontdo.show': 'true',
   'parent.completes_children': 'ask', // 'ask' | 'always' | 'never'
   'timeline.days': '7',
   'timeline.start': 'today',          // 'today' | 'week'

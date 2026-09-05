@@ -91,6 +91,7 @@ export function monitorDrops(onDrop: (args: {
   containerId: string | null;
   beforeId: number | null;
   afterId: number | null;
+  from: { containerType: ContainerType; containerId: string | null } | null;
 }) => void, rowsOf: (ct: ContainerType, cid: string | null) => { placementId: number }[]) {
   return monitorForElements({
     canMonitor: ({ source }) => (source.data as any).kind === 'item',
@@ -121,7 +122,7 @@ export function monitorDrops(onDrop: (args: {
         afterId = null;
       } else return;
 
-      onDrop({ itemId: src.itemId, containerType, containerId, beforeId, afterId });
+      onDrop({ itemId: src.itemId, containerType, containerId, beforeId, afterId, from: src.from });
     },
   });
 }

@@ -53,18 +53,26 @@ describe('items', () => {
     expect(r.body.deleted_at).toBeNull();
   });
 
-  test("won't-do is a distinct state, not a completion", async () => {
-    const { body: item } = await call('POST', '/api/items', { title: 'skip gym', containerType: 'day', containerId: '2026-09-07' });
-    const w = await call('POST', `/api/items/${item.id}/status`, { status: 'wont_do' });
+  test("won't-do stays visible but sinks to the bottom", async () => {
+    const day = '2026-09-07';
+    const { body: skip } = await call('POST', '/api/items', { title: 'skip gym', containerType: 'day', containerId: day });
+    const { body: keep } = await call('POST', '/api/items', { title: 'do gym', containerType: 'day', containerId: day });
+
+    const w = await call('POST', `/api/items/${skip.id}/status`, { status: 'wont_do' });
     expect(w.body.status).toBe('wont_do');
 
-    // hidden from the timeline by default...
-    let state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    // it does not vanish — it drops below the open work
+    const state = await call('GET', `/api/state?start=${day}&days=1`);
+    expect(state.body.days[0].rows.map((r: any) => r.itemId)).toEqual([keep.id, skip.id]);
+  });
+
+  test("won't-do can still be filtered out entirely", async () => {
+    const day = '2026-09-07';
+    const { body: skip } = await call('POST', '/api/items', { title: 'skip', containerType: 'day', containerId: day });
+    await call('POST', `/api/items/${skip.id}/status`, { status: 'wont_do' });
+    await call('PATCH', '/api/settings', { 'wontdo.show': 'false' });
+    const state = await call('GET', `/api/state?start=${day}&days=1`);
     expect(state.body.days[0].rows).toHaveLength(0);
-    // ...and revealed by the filter
-    await call('PATCH', '/api/settings', { 'wontdo.show': 'true' });
-    state = await call('GET', '/api/state?start=2026-09-07&days=1');
-    expect(state.body.days[0].rows).toHaveLength(1);
   });
 });
 
@@ -242,7 +250,7 @@ describe('every capture gets a home', () => {
   test('a bare capture with no date, list or flag still lands somewhere visible', async () => {
     const { body } = await commit('think about the thing');
     expect(body.placements.length).toBeGreaterThan(0);
-    expect(body.placements.map((p: any) => p.container_type)).toContain('day');
+    expect(body.placements.map((p: any) => p.container_type)).toContain('inbox');
   });
 
   test('no capture can ever end up with zero placements', async () => {
@@ -271,5 +279,112 @@ describe('every capture gets a home', () => {
     expect(shape(viaIngest)).toEqual(shape(viaK));
     expect(viaIngest.title).toBe(viaK.title);
     expect(viaIngest.due_date).toBe(viaK.due_date);
+  });
+});
+
+describe('drag semantics: copy across kinds, move within a kind', () => {
+  const drag = (itemId: string, to: any, from: any) =>
+    call('POST', '/api/placements', { itemId, ...to, from });
+
+  test('day to day MOVES — it is not due on two days', async () => {
+    const { body: item } = await call('POST', '/api/items', {
+      title: 'ship it', containerType: 'day', containerId: '2026-09-07' });
+
+    await drag(item.id, { containerType: 'day', containerId: '2026-09-09' },
+                        { containerType: 'day', containerId: '2026-09-07' });
+
+    const d = (await call('GET', `/api/items/${item.id}`)).body;
+    const days = d.placements.filter((p: any) => p.container_type === 'day');
+    expect(days).toHaveLength(1);
+    expect(days[0].container_id).toBe('2026-09-09');
+    expect(d.due_date).toBe('2026-09-09');
+  });
+
+  test('sublist to sublist MOVES — it does not live in two categories', async () => {
+    await call('POST', '/api/categories', { name: 'Work' });
+    const cats = (await call('GET', '/api/categories')).body;
+    await call('POST', '/api/sublists', { categoryId: cats[0].id, name: 'Admin' });
+    await call('POST', '/api/sublists', { categoryId: cats[0].id, name: 'Shipping' });
+    const [admin, shipping] = (await call('GET', '/api/categories')).body[0].sublists;
+
+    const { body: item } = await call('POST', '/api/items', { title: 'file it', sublistId: admin.id });
+    await drag(item.id, { containerType: 'sublist', containerId: shipping.id },
+                        { containerType: 'sublist', containerId: admin.id });
+
+    const subs = (await call('GET', `/api/items/${item.id}`)).body
+      .placements.filter((p: any) => p.container_type === 'sublist');
+    expect(subs).toHaveLength(1);
+    expect(subs[0].container_id).toBe(shipping.id);
+  });
+
+  test('sublist to day COPIES — filing it and scheduling it are different claims', async () => {
+    await call('POST', '/api/categories', { name: 'Personal' });
+    const cat = (await call('GET', '/api/categories')).body[0];
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Reading' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists[0];
+
+    const { body: item } = await call('POST', '/api/items', { title: 'chapter 3', sublistId: sl.id });
+    await drag(item.id, { containerType: 'day', containerId: '2026-09-08' },
+                        { containerType: 'sublist', containerId: sl.id });
+
+    const types = (await call('GET', `/api/items/${item.id}`)).body
+      .placements.map((p: any) => p.container_type).sort();
+    expect(types).toEqual(['day', 'sublist']);
+  });
+
+  test('day into Important COPIES — it stays on its day', async () => {
+    const { body: item } = await call('POST', '/api/items', {
+      title: 'the big one', containerType: 'day', containerId: '2026-09-07' });
+    await drag(item.id, { containerType: 'important', containerId: null },
+                        { containerType: 'day', containerId: '2026-09-07' });
+
+    const types = (await call('GET', `/api/items/${item.id}`)).body
+      .placements.map((p: any) => p.container_type).sort();
+    expect(types).toEqual(['day', 'important']);
+  });
+
+  test('dropping back into the same container is a reorder, not a duplicate', async () => {
+    const { body: a } = await call('POST', '/api/items', { title: 'a', containerType: 'day', containerId: '2026-09-07' });
+    const { body: b } = await call('POST', '/api/items', { title: 'b', containerType: 'day', containerId: '2026-09-07' });
+    const bp = b.placements[0].id;
+
+    await call('POST', '/api/placements', {
+      itemId: a.id, containerType: 'day', containerId: '2026-09-07',
+      beforeId: bp, afterId: null, from: { containerType: 'day', containerId: '2026-09-07' } });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.days[0].rows.map((r: any) => r.itemId)).toEqual([b.id, a.id]);
+    expect(db.query('SELECT COUNT(*) n FROM placement').get().n).toBe(2);
+  });
+});
+
+describe('a day reads chronologically', () => {
+  test('times sort by the clock, dayparts by their part of the day, untimed last', async () => {
+    const day = '2026-09-07';
+    const mk = (title: string, extra: any) =>
+      call('POST', '/api/items', { title, containerType: 'day', containerId: day, ...extra });
+
+    await mk('whenever', {});
+    await mk('evening thing', { daypart: 'evening' });
+    await mk('nine am', { due_time: '09:00' });
+    await mk('morning thing', { daypart: 'morning' });
+    await mk('four pm', { due_time: '16:00' });
+
+    const state = await call('GET', `/api/state?start=${day}&days=1`);
+    const titles = state.body.days[0].rows.map((r: any) => state.body.items[r.itemId].title);
+    expect(titles).toEqual(['nine am', 'morning thing', 'four pm', 'evening thing', 'whenever']);
+  });
+
+  test('completed and won\'t-do sink below the schedule', async () => {
+    const day = '2026-09-07';
+    const { body: open } = await call('POST', '/api/items', { title: 'open', containerType: 'day', containerId: day, due_time: '23:00' });
+    const { body: done } = await call('POST', '/api/items', { title: 'done', containerType: 'day', containerId: day, due_time: '01:00' });
+    const { body: skip } = await call('POST', '/api/items', { title: 'skip', containerType: 'day', containerId: day, due_time: '02:00' });
+    await call('POST', `/api/items/${done.id}/status`, { status: 'done' });
+    await call('POST', `/api/items/${skip.id}/status`, { status: 'wont_do' });
+
+    const state = await call('GET', `/api/state?start=${day}&days=1`);
+    // an early completed item still sits below a late open one
+    expect(state.body.days[0].rows.map((r: any) => r.itemId)).toEqual([open.id, done.id, skip.id]);
   });
 });

@@ -34,7 +34,8 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
     // ── state ────────────────────────────────────────────────────────────
     if (seg[0] === 'state' && m === 'GET') {
       const start = url.searchParams.get('start') || todayISO();
-      const days = Math.min(31, Number(url.searchParams.get('days') || getSettings(db)['timeline.days'] || 7));
+      // The timeline extends as you scroll; the ceiling is a runaway guard, not a window.
+      const days = Math.min(400, Math.max(1, Number(url.searchParams.get('days') || 35)));
       return json(loadState(db, { start, days }));
     }
 
@@ -91,6 +92,7 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
           itemId: b.itemId, containerType: b.containerType,
           containerId: b.containerId ?? null,
           beforeId: b.beforeId ?? null, afterId: b.afterId ?? null,
+          from: b.from ?? null,
         });
         return json(p, 201);
       }
@@ -129,6 +131,8 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
         const b = await body();
         for (const k of ['name', 'emoji'] as const)
           if (b[k] !== undefined) db.query(`UPDATE sublist SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
+        // lists move between categories
+        if (b.categoryId) db.query('UPDATE sublist SET category_id = ? WHERE id = ?').run(b.categoryId, seg[1]);
         return json(categoryTree(db));
       }
       if (m === 'DELETE' && seg[1]) {
@@ -164,7 +168,9 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
     if (seg[0] === 'capture' && seg[1] === 'commit' && m === 'POST') {
       const b = await body();
       const local = parse(b.text ?? '', new Date());
-      return json(applyCapture(db, local, b.chips ?? local.chips), 201);
+      return json(applyCapture(db, local, b.chips ?? local.chips, {
+        containerType: b.containerType, containerId: b.containerId, defaults: b.defaults,
+      }), 201);
     }
 
     // ── ingest: one endpoint for Raycast, Shortcuts and the shell ──────────
@@ -196,6 +202,12 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
         return json({ id: reminders.snooze(db, seg[1], b.fireAt) });
       }
       if (m === 'POST' && seg[2] === 'dismiss') { reminders.dismiss(db, seg[1]); return noContent(); }
+      if (m === 'PATCH' && seg[1]) {
+        const b = await body();
+        reminders.reschedule(db, seg[1], b.fireAt);
+        return json({ ok: true });
+      }
+      if (m === 'DELETE' && seg[1]) { reminders.remove(db, seg[1]); return noContent(); }
       if (m === 'GET' && seg[1] === 'history') return json(reminders.history(db, url.searchParams.get('item')!));
     }
 
@@ -302,23 +314,32 @@ export function applyCapture(
   db: Database,
   local: ReturnType<typeof parse>,
   chips: { kind: string; value: any; isNew?: boolean }[],
-  opts: { containerType?: any; containerId?: string | null } = {},
+  opts: { containerType?: any; containerId?: string | null; defaults?: Record<string, any> } = {},
 ) {
+  const defaults = opts.defaults ?? {};
   const get = (k: string) => chips.find(c => c.kind === k)?.value;
   const tags = chips.filter(c => c.kind === 'tag').map(c => String(c.value));
   const sublistName = (get('sublist') as string) ?? local.sublist;
 
   const item = createItem(db, {
+    // Column defaults (this day's date, Important's flag) lose to anything the
+    // text actually said — typing "friday" in Monday's column means Friday.
+    ...defaults,
     title: local.title || 'Untitled',
-    due_date: local.dueDate ?? null,
+    due_date: local.dueDate ?? (defaults.due_date as string) ?? null,
     due_time: local.dueTime ?? null,
     daypart: (local.daypart ?? (get('daypart') as any)) ?? null,
     is_urgent: (local.isUrgent || get('urgent') === true) ? 1 : 0,
-    is_important: (local.isImportant || get('important') === true) ? 1 : 0,
+    is_important: (local.isImportant || get('important') === true || !!defaults.is_important) ? 1 : 0,
   });
 
+  // A sublist column passes its own id; treat it as filing.
+  if (defaults.sublistId) {
+    place(db, { itemId: item.id, containerType: 'sublist', containerId: String(defaults.sublistId) });
+  }
+
   // File it first, so the "does it have a home?" question below can account for it.
-  let filed = false;
+  let filed = !!defaults.sublistId;
   if (sublistName) {
     const sl = findOrCreateSublist(db, sublistName);
     if (sl) { place(db, { itemId: item.id, containerType: 'sublist', containerId: sl }); filed = true; }
@@ -333,7 +354,8 @@ export function applyCapture(
   // Nothing captured may end up with no placement at all — an item with no
   // appearance is invisible in every view, which is precisely the "saved it
   // somewhere and never saw it again" failure this app exists to fix.
-  if (opts.containerType) {
+  if (opts.containerType && !(opts.containerType === 'day' && local.dueDate
+        && local.dueDate !== opts.containerId)) {
     place(db, {
       itemId: item.id,
       containerType: opts.containerType,
@@ -344,8 +366,9 @@ export function applyCapture(
   } else if (item.is_important) {
     place(db, { itemId: item.id, containerType: 'important', containerId: null });
   } else if (!filed) {
-    // undated, unflagged and unfiled: it lands on today rather than nowhere
-    place(db, { itemId: item.id, containerType: 'day', containerId: todayISO() });
+    // Undated, unflagged and unfiled. The Inbox exists exactly so this has a home
+    // instead of vanishing — it is the "saved it and never saw it again" fix.
+    place(db, { itemId: item.id, containerType: 'inbox', containerId: null });
   }
 
   return detail(db, item.id);

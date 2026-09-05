@@ -51,7 +51,7 @@
       <h3>Behaviour</h3>
       <label class="opt"><span>Completed items sink to the bottom</span>
         <input type="checkbox" checked={s['completed.sink'] === 'true'} onchange={() => toggle('completed.sink')} /></label>
-      <label class="opt"><span>Show won't-do items <kbd>w</kbd></span>
+      <label class="opt"><span>Show won't-do items <kbd>w</kbd> <span class="dim">(they sink and grey out)</span></span>
         <input type="checkbox" checked={s['wontdo.show'] === 'true'} onchange={() => toggle('wontdo.show')} /></label>
       <div class="opt">
         <span>Completing a parent</span>
@@ -96,60 +96,51 @@
     </section>
 
     <section>
-      <h3>Appearance</h3>
-      <div class="opt">
-        <span>Theme</span>
-        <select onchange={(e) => {
-          const v = (e.target as HTMLSelectElement).value;
-          if (v === 'system') document.documentElement.removeAttribute('data-theme');
-          else document.documentElement.dataset.theme = v;
-          localStorage.setItem('theme', v);
-        }}>
-          <option value="system">match system</option>
-          <option value="light">light</option>
-          <option value="dark">dark</option>
-        </select>
-      </div>
-    </section>
-
-    <section>
       <h3>Keyboard</h3>
       <ul class="keys">
         <li><kbd>⌘K</kbd> quick capture</li>
-        <li><kbd>t</kbd> today</li>
-        <li><kbd>[</kbd> <kbd>]</kbd> shift the range</li>
+        <li><kbd>t</kbd> scroll to today</li>
+        <li><kbd>[</kbd> <kbd>]</kbd> scroll the timeline</li>
+        <li><kbd>d</kbd> cycle theme</li>
         <li><kbd>w</kbd> toggle won't-do</li>
         <li><kbd>,</kbd> settings</li>
         <li><kbd>↵</kbd> open an item · <kbd>⇧↵</kbd> add a subtask</li>
         <li><kbd>⌘⌫</kbd> delete the focused item</li>
         <li>double-click empty space to add</li>
+        <li>click a title to rename it · click the card to open it</li>
+        <li>drag the divider to resize the halves</li>
       </ul>
     </section>
   </div>
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 44; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .scrim { position: fixed; inset: 0; z-index: 44; background: color-mix(in srgb, var(--ink) 28%, transparent); }
   .panel {
     position: fixed; z-index: 45; top: 0; right: 0; bottom: 0;
     width: min(380px, 92vw);
     display: flex; flex-direction: column;
-    background: var(--surface); border-left: 1px solid var(--rule);
-    box-shadow: -18px 0 48px -24px color-mix(in srgb, var(--ink) 34%, transparent);
+    background: var(--surface); border-left: var(--bw) solid var(--line);
+    box-shadow: -7px 0 0 var(--shadow);
     animation: slide var(--t-mid) var(--ease);
   }
-  @keyframes slide { from { transform: translateX(12px); opacity: 0 } }
+  @keyframes slide { from { transform: translateX(100%) } }
 
-  header { display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--rule); }
-  h2 { margin: 0; font-size: 13px; font-weight: 600; }
+  header { display: flex; align-items: center; padding: 13px 14px; border-bottom: var(--bw) solid var(--line); }
+  h2 { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
   .x { margin-left: auto; font-size: 18px; line-height: 1; color: var(--ink-faint); }
 
   .scroll { overflow-y: auto; padding: 0 14px 20px; }
-  section { padding: 12px 0; border-bottom: 1px solid var(--rule-soft); }
-  h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+  section { padding: 13px 0; border-bottom: var(--bw) solid var(--line); }
+  h3 {
+    margin: 0 0 7px; font-family: var(--display); font-weight: 700; font-size: 10.5px;
+    letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft);
+  }
+  .dim { color: var(--ink-faint); font-weight: 400; }
   .explain { margin: 0 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--ink-soft); }
   .explain.err { color: var(--danger); }
-  code { font-size: 11px; background: var(--paper); padding: 0 3px; border-radius: 3px; }
+  code { font-size: 11px; background: var(--paper); padding: 1px 4px; border-radius: 4px;
+         border: 1.5px solid var(--line); }
 
   .opt {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -157,23 +148,28 @@
   }
   .seg-group { display: flex; gap: 3px; }
   .seg {
-    padding: 2px 7px; border: 1px solid var(--rule); border-radius: 5px;
-    font-size: 11.5px; color: var(--ink-soft); white-space: nowrap;
+    padding: 3px 9px; border: var(--bw) solid var(--line); border-radius: 6px;
+    font-family: var(--display); font-weight: 500; font-size: 11.5px;
+    color: var(--ink-soft); white-space: nowrap; background: var(--surface);
   }
-  .seg.on { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+  .seg:hover { background: var(--accent); color: var(--accent-ink); }
+  .seg.on { background: var(--ink); color: var(--paper); }
   select, input[type='number'] {
-    padding: 2px 6px; border: 1px solid var(--rule); border-radius: 5px;
+    padding: 3px 7px; border: var(--bw) solid var(--line); border-radius: 6px;
     background: var(--surface); font-size: 12px; outline: none;
   }
   input[type='number'] { width: 60px; }
   input[type='checkbox'] { accent-color: var(--accent); }
-  .btn { padding: 3px 9px; border: 1px solid var(--rule); border-radius: 5px; font-size: 12px; }
-  .btn:hover { border-color: var(--accent); }
+  .btn {
+    padding: 4px 11px; border: var(--bw) solid var(--line); border-radius: 6px;
+    font-family: var(--display); font-weight: 500; font-size: 12px; background: var(--surface);
+  }
+  .btn:hover { background: var(--accent); color: var(--accent-ink); }
 
   .keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .keys li { font-size: 12px; color: var(--ink-soft); }
   kbd {
-    font: inherit; font-size: 11px; padding: 0 4px;
-    border: 1px solid var(--rule); border-radius: 3px; background: var(--paper); color: var(--ink);
+    font: inherit; font-size: 10.5px; padding: 0 4px;
+    border: 1.5px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink);
   }
 </style>

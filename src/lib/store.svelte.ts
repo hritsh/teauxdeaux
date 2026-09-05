@@ -1,7 +1,7 @@
 import { api } from './api.ts';
 import { todayISO, addDays } from './dates.ts';
 
-export type ContainerType = 'day' | 'sublist' | 'important' | 'kanban';
+export type ContainerType = 'day' | 'sublist' | 'important' | 'kanban' | 'inbox';
 export type Status = 'open' | 'done' | 'wont_do';
 
 export interface Item {
@@ -24,14 +24,17 @@ export interface State {
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;
   hiddenPlacements: number[];
   important: Column;
+  inbox: Column;
   days: Column[];
   categories: { id: string; name: string; sublists: (Column & { id: string; name: string; emoji: string | null })[] }[];
 }
 
 class Store {
   state = $state<State | null>(null);
-  start = $state(todayISO());
-  days = $state(7);
+  // A wide window that grows at either end as you scroll, so the timeline runs
+  // indefinitely in both directions rather than being a fixed week.
+  start = $state(addDays(todayISO(), -7));
+  days = $state(35);
   loading = $state(true);
   error = $state<string | null>(null);
   toast = $state<{ text: string; undo?: () => void } | null>(null);
@@ -70,11 +73,21 @@ class Store {
     }
   }
 
-  async shift(deltaDays: number) {
-    this.start = addDays(this.start, deltaDays);
+  /** Grow the loaded window at one end. The caller keeps the scroll position stable. */
+  async extend(dir: 'past' | 'future', by = 14) {
+    if (dir === 'past') this.start = addDays(this.start, -by);
+    this.days += by;
+    // Keep the window bounded so a long session cannot grow without limit.
+    const MAX = 400;
+    if (this.days > MAX) {
+      const trim = this.days - MAX;
+      this.days = MAX;
+      if (dir === 'future') this.start = addDays(this.start, trim);
+    }
     await this.load({ silent: true });
   }
-  async goToday() { this.start = todayISO(); await this.load({ silent: true }); }
+
+  async goToday() { this.start = addDays(todayISO(), -7); await this.load({ silent: true }); }
 
   // ── mutations. Each applies optimistically, then reconciles. ──────────────
 
@@ -116,10 +129,11 @@ class Store {
     });
   }
 
-  /** A drag. Always an insert or a re-stamp — never a delete. */
+  /** A drag. Copies across kinds of container, moves within one. */
   async placeItem(itemId: string, containerType: ContainerType, containerId: string | null,
-                  neighbours: { beforeId?: number | null; afterId?: number | null } = {}) {
-    await api.post('/placements', { itemId, containerType, containerId, ...neighbours });
+                  opts: { beforeId?: number | null; afterId?: number | null;
+                          from?: { containerType: ContainerType; containerId: string | null } | null } = {}) {
+    await api.post('/placements', { itemId, containerType, containerId, ...opts });
     await this.load({ silent: true });
   }
 

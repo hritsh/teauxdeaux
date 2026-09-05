@@ -5,6 +5,24 @@ import { parse, formatTime } from '../shared/parse.ts';
 const NOW = new Date(2026, 8, 3, 10, 0, 0);
 const p = (s: string) => parse(s, NOW);
 
+describe('shorthands', () => {
+  test('td / tm / tn / yd', () => {
+    expect(p('gym td').dueDate).toBe('2026-09-03');
+    expect(p('gym tm').dueDate).toBe('2026-09-04');
+    expect(p('notes yd').dueDate).toBe('2026-09-02');
+  });
+  test('tn is tonight: today, at night', () => {
+    expect(p('call mum tn')).toMatchObject({ dueDate: '2026-09-03', daypart: 'night', title: 'call mum' });
+  });
+  test('shorthands are stripped from the title', () => {
+    expect(p('ship the thing tm').title).toBe('ship the thing');
+  });
+  test('a word merely containing the shorthand is left alone', () => {
+    expect(p('tmux config').dueDate).toBeUndefined();
+    expect(p('tdd the parser').dueDate).toBeUndefined();
+  });
+});
+
 describe('relative dates', () => {
   test('today / tomorrow / yesterday', () => {
     expect(p('ship it today').dueDate).toBe('2026-09-03');
@@ -69,9 +87,29 @@ describe('times', () => {
     expect(p('standup at 16:00').dueTime).toBe('16:00');
     expect(p('standup 09:30').dueTime).toBe('09:30');
   });
-  test('bare "at N" uses the usual convention', () => {
-    expect(p('call at 4').dueTime).toBe('16:00');
-    expect(p('call at 9').dueTime).toBe('09:00');
+  test('a bare hour resolves to the next time the clock reads it', () => {
+    // NOW is Thursday 10:00
+    expect(p('call at 4').dueTime).toBe('16:00');    // 4am gone, 4pm ahead
+    expect(p('call at 9').dueTime).toBe('21:00');    // 9am gone, 9pm ahead
+    expect(p('call at 11').dueTime).toBe('11:00');   // 11am still ahead
+    expect(p('standup at 6').dueTime).toBe('18:00'); // 6am gone, 6pm ahead
+  });
+
+  test('a bare hour still ahead today stays today; one already past rolls over', () => {
+    expect(p('call at 11').dueDate).toBe('2026-09-03');
+    expect(p('call at 4').dueDate).toBe('2026-09-03');   // 4pm is later today
+    // 10am has been and gone, and so has 10pm's am reading — next 10 is 22:00 today
+    expect(p('call at 10')).toMatchObject({ dueTime: '22:00', dueDate: '2026-09-03' });
+  });
+
+  test('with an explicit later date there is no "next", so convention applies', () => {
+    expect(p('meeting friday at 6').dueTime).toBe('18:00');
+    expect(p('flight friday at 9').dueTime).toBe('09:00');
+    expect(p('call tomorrow at 4')).toMatchObject({ dueTime: '16:00', dueDate: '2026-09-04' });
+  });
+
+  test('bare hours accept minutes too', () => {
+    expect(p('call at 4:30').dueTime).toBe('16:30');
   });
   test('an explicit time overrides a daypart', () => {
     const r = p('gym this evening at 7pm');

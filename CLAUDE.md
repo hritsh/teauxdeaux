@@ -24,9 +24,13 @@ sublists, and (later) Kanban are all the same query with a different `container_
 
 Three rules that everything else depends on:
 
-1. **A drag never destroys a placement.** `place()` inserts, or re-stamps an existing
-   row in the same container. It never deletes. Dragging out of a sublist onto Tuesday
-   leaves the sublist membership intact — the item now exists in both.
+1. **Copy across kinds of container; move within one.** `place()` takes a `from`
+   argument. If the drag stays inside one `container_type` — Monday to Wednesday,
+   Admin to Shipping — the old appearance is removed, because nobody means "due on
+   two days" or "lives in two categories". If it crosses kinds — a sublist onto a
+   day, anything into Important — both are kept, because filing something and
+   scheduling it are different statements. Dropping into the same container is a
+   plain reorder (the unique index re-stamps rather than duplicating).
 2. **The redundancy toggle is a view filter, never a mutation.** `visiblePlacements()`
    applies it at query time. If you ever find yourself deleting a placement to satisfy
    a setting, you have implemented it wrong. Flipping the setting back restores every
@@ -45,6 +49,17 @@ update and a list is never reindexed.
 removed). Without this, dragging something onto Tuesday would never reach the phone —
 which is the entire reason sync exists.
 
+**Containers** are `day`, `sublist`, `important`, `inbox`, and (Phase 2) `kanban`.
+The **Inbox** is where anything undated, unfiled and unflagged lands, so no capture can
+ever end up with zero placements and become invisible. It is also where inbound
+TickTick items with no local home will go.
+
+**Ordering inside a column** is `status → clock → manual`. Won't-do always sinks;
+completed sinks when `completed.sink` is on. Timed items sort by the clock, daypart
+items by the middle of their part of the day, and unscheduled items fall in after them
+keeping their hand-ordered `sort_order`. Sublists opt out (`chronological: false`) —
+a list is ordered by hand.
+
 **Two-level nesting cap**, enforced by database triggers *and* the API. A subtask may
 not have subtasks, and a task with subtasks cannot become one. This matches what
 TickTick can represent, so local structure and phone structure agree.
@@ -58,7 +73,7 @@ for sync. Undo is therefore always possible.
 |---|---|---|
 | `redundancy.day` / `redundancy.important` | `all` \| `latest` | independent per surface, **display only** |
 | `completed.sink` | bool | ORDER BY clause, not a mutation |
-| `wontdo.show` | bool | won't-do is hidden from the timeline by default |
+| `wontdo.show` | bool | **default true** — won't-do greys and sinks rather than vanishing |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `show.*` | bool | per-attribute visibility |
 
@@ -112,6 +127,13 @@ Two stages, and **stage 1 never waits for stage 2**.
 `/api/ingest` is the single endpoint behind ⌘K, Raycast, Shortcuts and the shell. Do not
 add a client-specific route.
 
+## Colours
+
+`bg_color` and `checkbox_color` store **token names** (`amber`, `sky`, …), never hex.
+Each name resolves to a light value and a dark value in `app.css`, so a card is legible
+in both themes. Storing hex was the worst bug of the first pass: a pastel plus dark-mode
+white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
+
 ## Performance rules
 
 - **No `setInterval` in the browser.** Server-sent events push; the client also
@@ -127,10 +149,12 @@ add a client-specific route.
 
 ## Testing
 
-`bun test` — 89 tests. The placement and parse suites are load-bearing: every drag
-behaviour in the app falls out of them. `node scripts/verify.mjs <outdir>` drives a real
-browser and asserts copy-semantics, the redundancy round trip, header alignment and
-dark-mode contrast. `node scripts/perf.mjs` checks the budget.
+`bun test` — 110 tests. The placement and parse suites are load-bearing: every drag
+behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
+browser and asserts all 21 interaction behaviours (inline rename vs open, copy/move
+drag semantics, won't-do, tag picker, emoji picker, list moves, the divider, infinite
+scroll, theme). `node scripts/perf.mjs` checks the budget; `scripts/shots.mjs` takes
+screenshots.
 
 ## Conventions
 

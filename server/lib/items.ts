@@ -169,16 +169,23 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     containerType: 'important', mode: impMode,
     includeWontDo: showWontDo, sinkCompleted: sink,
   });
+  // The Inbox is where anything undated and unfiled lands — quick captures, and
+  // later anything pulled from TickTick that has no home here yet.
+  const inboxRows = visiblePlacements(db, {
+    containerType: 'inbox', mode: 'all',
+    includeWontDo: showWontDo, sinkCompleted: sink, chronological: false,
+  });
 
   const categories = db.query('SELECT * FROM category WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
   const sublists = db.query('SELECT * FROM sublist WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
   const subRows = visiblePlacements(db, {
     containerType: 'sublist', mode: 'all',
     containerIds: sublists.map(s => s.id), includeWontDo: showWontDo, sinkCompleted: sink,
+    chronological: false,   // a list is ordered by hand; the clock is a timeline concern
   });
 
   // Every item referenced anywhere, plus the children of any of them.
-  const referenced = new Set([...dayRows, ...impRows, ...subRows].map(r => r.item_id));
+  const referenced = new Set([...dayRows, ...impRows, ...subRows, ...inboxRows].map(r => r.item_id));
   const items: Record<string, any> = {};
   const collect = (id: string) => {
     if (items[id]) return;
@@ -240,6 +247,7 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     appearances,
     hiddenPlacements: [...hidden],
     important: column('important', null, impRows),
+    inbox: column('inbox', null, inboxRows),
     days: dates.map(d => column('day', d, dayRows)),
     categories: categories.map(c => ({
       ...c,

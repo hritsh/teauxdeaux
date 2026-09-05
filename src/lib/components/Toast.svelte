@@ -19,11 +19,12 @@
     display: flex; align-items: center; gap: 12px;
     padding: 7px 10px 7px 14px;
     background: var(--ink); color: var(--paper);
-    border-radius: 8px; font-size: 12.5px;
-    box-shadow: 0 10px 28px -10px color-mix(in srgb, var(--ink) 45%, transparent);
-    animation: rise var(--t-mid) var(--ease);
+    border: var(--bw) solid var(--line);
+    border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    box-shadow: 4px 4px 0 var(--accent);
+    animation: rise var(--t-mid) var(--spring);
   }
-  @keyframes rise { from { opacity: 0; transform: translate(-50%, 6px) } }
+  @keyframes rise { from { opacity: 0; transform: translate(-50%, 14px) } }
   button { color: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
   .x { text-decoration: none; opacity: .6; font-size: 15px; line-height: 1; }
 </style>

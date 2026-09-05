@@ -1,56 +1,117 @@
-/* teauxdeaux — see DESIGN.md. Structure is drawn with hairlines, never shadows.
-   Every saturated pixel is user data or the single accent. */
+/* teauxdeaux — see DESIGN.md.
+   A whiteboard: ruled ground, cards with hard borders and offset shadows, colour
+   that means something, motion that answers touch. */
 
 @font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-400.woff2') format('woff2');
-             font-weight: 400; font-style: normal; font-display: swap; }
+             font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-500.woff2') format('woff2');
-             font-weight: 500; font-style: normal; font-display: swap; }
+             font-weight: 500; font-display: swap; }
 @font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-600.woff2') format('woff2');
-             font-weight: 600; font-style: normal; font-display: swap; }
+             font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Space Grotesk'; src: url('/fonts/space-grotesk-500.woff2') format('woff2');
+             font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Space Grotesk'; src: url('/fonts/space-grotesk-700.woff2') format('woff2');
+             font-weight: 700; font-display: swap; }
 
 :root {
-  --paper:     #FAFAFB;
-  --surface:   #FFFFFF;
-  --ink:       #15171C;
-  --ink-soft:  #5A5F6B;
-  --rule:      #E4E6EB;
-  --accent:    #2B44FF;
-  --wont:      #8A7A5C;
+  --paper:    #F7F6F1;
+  --grid:     #E2E0D6;
+  --surface:  #FFFFFF;
+  --ink:      #12121A;
+  --ink-soft: #5B5B69;
+  --ink-faint:#8A8A98;
+  --line:     #12121A;
+  --shadow:   #12121A;
+  --accent:   #3B32FF;
+  --accent-ink: #FFFFFF;
+  --danger:   #D6202B;
+  --wont:     #8A7A5C;
 
-  --ink-faint:  color-mix(in srgb, var(--ink-soft) 55%, var(--paper));
-  --rule-soft:  color-mix(in srgb, var(--rule) 60%, var(--paper));
-  --accent-wash: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  --danger:     #B4271F;
+  /* Card colours are NAMES, resolved per theme — a stored hex can only ever be
+     right in one of them. */
+  --c-none:   var(--surface);
+  --c-red:    #FFD9D6;
+  --c-orange: #FFE0C2;
+  --c-amber:  #FFF1B8;
+  --c-lime:   #E4F7B8;
+  --c-mint:   #C9F2D8;
+  --c-sky:    #CFE6FF;
+  --c-violet: #E3D9FF;
+  --c-pink:   #FFD6EA;
 
-  --row: 28px;              /* the vertical grid everything sits on */
-  --col: 208px;
+  --row: 28px;
+  --col: 214px;
   --gutter: 10px;
+  --bw: 2px;                 /* the one border width */
+  --lift: 3px;               /* resting shadow offset */
 
-  --font: 'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font:    'Inter Tight', ui-sans-serif, system-ui, sans-serif;
+  --display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
 
-  --t-fast: 120ms;
-  --t-mid:  160ms;
-  --ease: cubic-bezier(.2, .7, .3, 1);
+  --t-fast: 110ms;
+  --t-mid:  180ms;
+  --ease:   cubic-bezier(.2, .8, .3, 1);
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
 
   color-scheme: light;
 }
 
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { color-scheme: dark; } }
+
+:root[data-theme='dark'],
+:root:not([data-theme='light']):where(.dark-capable) { color-scheme: dark; }
+
+/* One dark palette, applied by explicit choice or by system preference. */
+/* Dark paper sits above pure black so the black drop-shadow still reads, and the
+   border is lightened so cards keep a crisp outline. Both are needed: black-on-black
+   loses the edge, and a black shadow on black paper loses the depth. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --paper:    #0E1013;
-    --surface:  #16181D;
-    --ink:      #E9EAEE;
-    --ink-soft: #9096A3;
-    --rule:     #262A32;
-    --accent:   #7C8DFF;
-    --wont:     #A2916E;
-    --danger:   #E5675E;
-    color-scheme: dark;
+    --paper:    #13131A;
+    --grid:     #21212D;
+    --surface:  #22222E;
+    --ink:      #F2F1EC;
+    --ink-soft: #9A9AAA;
+    --ink-faint:#6E6E80;
+    --line:     #45455C;
+    --shadow:   #000000;
+    --accent:   #8B84FF;
+    --accent-ink: #12121A;
+    --danger:   #FF6B6B;
+    --wont:     #B09B72;
+
+    --c-red:    #5E2A2A;
+    --c-orange: #5E3E22;
+    --c-amber:  #56491B;
+    --c-lime:   #3E4E1E;
+    --c-mint:   #1F4A33;
+    --c-sky:    #1E3C5E;
+    --c-violet: #3A2F63;
+    --c-pink:   #5A2544;
   }
 }
 :root[data-theme='dark'] {
-  --paper: #0E1013; --surface: #16181D; --ink: #E9EAEE; --ink-soft: #9096A3;
-  --rule: #262A32; --accent: #7C8DFF; --wont: #A2916E; --danger: #E5675E;
+  --paper:    #13131A;
+  --grid:     #21212D;
+  --surface:  #22222E;
+  --ink:      #F2F1EC;
+  --ink-soft: #9A9AAA;
+  --ink-faint:#6E6E80;
+  --line:     #45455C;
+  --shadow:   #000000;
+  --accent:   #8B84FF;
+  --accent-ink: #12121A;
+  --danger:   #FF6B6B;
+  --wont:     #B09B72;
+
+  --c-red:    #5E2A2A;
+  --c-orange: #5E3E22;
+  --c-amber:  #56491B;
+  --c-lime:   #3E4E1E;
+  --c-mint:   #1F4A33;
+  --c-sky:    #1E3C5E;
+  --c-violet: #3A2F63;
+  --c-pink:   #5A2544;
   color-scheme: dark;
 }
 
@@ -68,22 +129,51 @@ html, body {
   overscroll-behavior: none;
 }
 
-button, input, textarea { font: inherit; color: inherit; }
-button { background: none; border: 0; padding: 0; cursor: pointer; }
-
-/* Keyboard-first: focus must always be visible, and never only on :focus. */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-  border-radius: 2px;
+/* The board. Ruled graph paper, drawn once, painted by the compositor. */
+.board-grid {
+  background-image:
+    linear-gradient(to right,  var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 26px 26px;
 }
 
-::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
 
-/* Scrollbars stay quiet — chrome must not compete with user colour. */
-* { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
-*::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
+/* ── the physical vocabulary ───────────────────────────────────────────────
+   Everything that is a surface has a border and a hard offset shadow; it lifts
+   toward you on hover and bottoms out against the board when pressed. */
+.brut {
+  border: var(--bw) solid var(--line);
+  box-shadow: var(--lift) var(--lift) 0 var(--shadow);
+  background: var(--surface);
+  transition:
+    transform var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.brut:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--shadow); }
+.brut:active,
+.brut.pressed { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--shadow); }
+
+.brut-flat {
+  border: var(--bw) solid var(--line);
+  background: var(--surface);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+:focus-visible {
+  outline: var(--bw) solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection { background: var(--accent); color: var(--accent-ink); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--ink-faint) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb {
+  background: var(--ink-faint); border: 2px solid var(--paper); border-radius: 6px;
+}
 *::-webkit-scrollbar-track { background: transparent; }
 
 .sr-only {
@@ -91,10 +181,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
-/* No ambient motion. Everything below answers a user action. */
+/* Nothing loops, and nothing runs while the tab is hidden. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 1ms !important; animation-iteration-count: 1 !important;
     transition-duration: 1ms !important; scroll-behavior: auto !important;
   }
+  .brut:hover, .brut:active { transform: none; }
 }
