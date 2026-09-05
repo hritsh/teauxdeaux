@@ -1,0 +1,84 @@
+import { Database } from 'bun:sqlite';
+import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { dataDir } from '../lib/paths.ts';
+
+const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), 'migrations');
+
+export const DEFAULT_SETTINGS: Record<string, string> = {
+  // The redundancy toggle. 'all' renders every placement; 'latest' renders only the
+  // most recent one per (item, container_type). Stored independently per surface,
+  // exactly as the brief requires. Never a mutation — see lib/placements.ts.
+  'redundancy.day': 'all',
+  'redundancy.important': 'all',
+
+  'completed.sink': 'true',           // completed items sink to the bottom of their list
+  'wontdo.show': 'false',             // won't-do hidden from the timeline until filtered in
+  'parent.completes_children': 'ask', // 'ask' | 'always' | 'never'
+  'timeline.days': '7',
+  'timeline.start': 'today',          // 'today' | 'week'
+
+  // Per-view attribute visibility. Every attribute is independently toggleable.
+  'show.dates': 'true',
+  'show.dayparts': 'true',
+  'show.priority': 'true',
+  'show.emoji': 'true',
+  'show.colors': 'true',
+  'show.subtask_progress': 'true',
+};
+
+export function openDb(path?: string): Database {
+  let file = path;
+  if (!file) {
+    const dir = dataDir();
+    mkdirSync(dir, { recursive: true });
+    file = join(dir, 'data.db');
+  }
+  const db = new Database(file, { create: true, strict: false });
+
+  // WAL: concurrent reads while the sync worker writes. NORMAL sync is the right
+  // durability tradeoff for a single-user local app.
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA busy_timeout = 5000');
+
+  migrate(db);
+  seedSettings(db);
+  return db;
+}
+
+function migrate(db: Database) {
+  db.exec('CREATE TABLE IF NOT EXISTS migration (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)');
+  const done = new Set(
+    db.query('SELECT name FROM migration').all().map((r: any) => r.name as string),
+  );
+  const files = readdirSync(MIGRATIONS).filter(f => f.endsWith('.sql')).sort();
+  for (const f of files) {
+    if (done.has(f)) continue;
+    const sql = readFileSync(join(MIGRATIONS, f), 'utf8');
+    db.transaction(() => {
+      db.exec(sql);
+      db.query('INSERT INTO migration (name, applied_at) VALUES (?, ?)').run(f, Date.now());
+    })();
+    if (process.env.NODE_ENV !== 'test') console.log(`  migrated ${f}`);
+  }
+}
+
+function seedSettings(db: Database) {
+  const ins = db.query('INSERT OR IGNORE INTO setting (key, value) VALUES (?, ?)');
+  db.transaction(() => {
+    for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) ins.run(k, v);
+  })();
+}
+
+export function getSettings(db: Database): Record<string, string> {
+  const rows = db.query('SELECT key, value FROM setting').all() as { key: string; value: string }[];
+  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r => [r.key, r.value])) };
+}
+
+export function setSetting(db: Database, key: string, value: string) {
+  db.query('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, value);
+}

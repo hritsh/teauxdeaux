@@ -1,0 +1,157 @@
+import { api } from './api.ts';
+import { todayISO, addDays } from './dates.ts';
+
+export type ContainerType = 'day' | 'sublist' | 'important' | 'kanban';
+export type Status = 'open' | 'done' | 'wont_do';
+
+export interface Item {
+  id: string; title: string; parent_id: string | null; status: Status;
+  closed_at: number | null; notes_doc: string | null;
+  due_date: string | null; daypart: string | null; due_time: string | null;
+  remind_at: number | null; is_urgent: number; is_important: number;
+  bg_color: string | null; checkbox_color: string | null; collapsed: number;
+  created_at: number; updated_at: number; deleted_at: number | null;
+}
+export interface Row { placementId: number; itemId: string; sortOrder: string }
+export interface Column { key: string; containerType: ContainerType; containerId: string | null; rows: Row[] }
+
+export interface State {
+  settings: Record<string, string>;
+  range: { start: string; days: number; dates: string[] };
+  items: Record<string, Item>;
+  childrenByParent: Record<string, string[]>;
+  emojiByItem: Record<string, string[]>;
+  appearances: Record<string, { type: ContainerType; id: string | null }[]>;
+  hiddenPlacements: number[];
+  important: Column;
+  days: Column[];
+  categories: { id: string; name: string; sublists: (Column & { id: string; name: string; emoji: string | null })[] }[];
+}
+
+class Store {
+  state = $state<State | null>(null);
+  start = $state(todayISO());
+  days = $state(7);
+  loading = $state(true);
+  error = $state<string | null>(null);
+  toast = $state<{ text: string; undo?: () => void } | null>(null);
+
+  activeCategory = $state<string | null>(null);
+  openItemId = $state<string | null>(null);
+  capturing = $state(false);
+  showSettings = $state(false);
+
+  get settings() { return this.state?.settings ?? {}; }
+  get items() { return this.state?.items ?? {}; }
+
+  item(id: string): Item | undefined { return this.state?.items[id]; }
+  children(id: string): Item[] {
+    const ids = this.state?.childrenByParent[id] ?? [];
+    return ids.map(i => this.state!.items[i]).filter(Boolean);
+  }
+  emoji(id: string): string[] { return this.state?.emojiByItem[id] ?? []; }
+
+  /** Other places this item shows up, for the "also on…" hint in the popup. */
+  otherAppearances(id: string, exclude?: { type: ContainerType; id: string | null }) {
+    return (this.state?.appearances[id] ?? []).filter(
+      a => !(exclude && a.type === exclude.type && a.id === exclude.id),
+    );
+  }
+
+  async load(opts: { silent?: boolean } = {}) {
+    if (!opts.silent) this.loading = true;
+    try {
+      this.state = await api.get(`/state?start=${this.start}&days=${this.days}`);
+      this.error = null;
+    } catch (e: any) {
+      this.error = e.message;
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async shift(deltaDays: number) {
+    this.start = addDays(this.start, deltaDays);
+    await this.load({ silent: true });
+  }
+  async goToday() { this.start = todayISO(); await this.load({ silent: true }); }
+
+  // ── mutations. Each applies optimistically, then reconciles. ──────────────
+
+  async setStatus(id: string, status: Status, cascadeChildren = false) {
+    const item = this.item(id);
+    if (item) { item.status = status; item.closed_at = status === 'open' ? null : Date.now(); }
+    await api.post(`/items/${id}/status`, { status, cascadeChildren });
+    await this.load({ silent: true });
+  }
+
+  async toggleDone(id: string) {
+    const item = this.item(id);
+    if (!item) return;
+    // The checkbox means done, and only done.
+    await this.setStatus(id, item.status === 'done' ? 'open' : 'done');
+  }
+
+  async create(fields: Record<string, unknown>) {
+    const created = await api.post('/items', fields);
+    await this.load({ silent: true });
+    return created;
+  }
+
+  async update(id: string, patch: Record<string, unknown>) {
+    const item = this.item(id);
+    if (item) Object.assign(item, patch);
+    await api.patch(`/items/${id}`, patch);
+    await this.load({ silent: true });
+  }
+
+  /** Deletion is heavier than won't-do: it always offers an undo. */
+  async remove(id: string) {
+    const title = this.item(id)?.title ?? 'item';
+    await api.del(`/items/${id}`);
+    await this.load({ silent: true });
+    this.showToast(`Deleted “${truncate(title)}”`, async () => {
+      await api.post(`/items/${id}/restore`);
+      await this.load({ silent: true });
+    });
+  }
+
+  /** A drag. Always an insert or a re-stamp — never a delete. */
+  async placeItem(itemId: string, containerType: ContainerType, containerId: string | null,
+                  neighbours: { beforeId?: number | null; afterId?: number | null } = {}) {
+    await api.post('/placements', { itemId, containerType, containerId, ...neighbours });
+    await this.load({ silent: true });
+  }
+
+  /** Explicit "remove from this day" — the only thing that drops an appearance. */
+  async unplace(placementId: number) {
+    await api.del(`/placements/${placementId}`);
+    await this.load({ silent: true });
+  }
+
+  async setSetting(key: string, value: string) {
+    if (this.state) this.state.settings[key] = value;
+    await api.patch('/settings', { [key]: value });
+    await this.load({ silent: true });
+  }
+
+  async addSubtask(parentId: string, title: string) {
+    await api.post(`/items/${parentId}/subtask`, { title });
+    await this.load({ silent: true });
+  }
+
+  async toggleCollapse(id: string) {
+    const item = this.item(id);
+    if (!item) return;
+    await this.update(id, { collapsed: item.collapsed ? 0 : 1 });
+  }
+
+  showToast(text: string, undo?: () => void) {
+    this.toast = { text, undo };
+    setTimeout(() => { if (this.toast?.text === text) this.toast = null; }, 7000);
+  }
+}
+
+const truncate = (s: string, n = 32) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+export const store = new Store();

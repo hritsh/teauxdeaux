@@ -1,0 +1,100 @@
+/* teauxdeaux — see DESIGN.md. Structure is drawn with hairlines, never shadows.
+   Every saturated pixel is user data or the single accent. */
+
+@font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-400.woff2') format('woff2');
+             font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-500.woff2') format('woff2');
+             font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-600.woff2') format('woff2');
+             font-weight: 600; font-style: normal; font-display: swap; }
+
+:root {
+  --paper:     #FAFAFB;
+  --surface:   #FFFFFF;
+  --ink:       #15171C;
+  --ink-soft:  #5A5F6B;
+  --rule:      #E4E6EB;
+  --accent:    #2B44FF;
+  --wont:      #8A7A5C;
+
+  --ink-faint:  color-mix(in srgb, var(--ink-soft) 55%, var(--paper));
+  --rule-soft:  color-mix(in srgb, var(--rule) 60%, var(--paper));
+  --accent-wash: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --danger:     #B4271F;
+
+  --row: 28px;              /* the vertical grid everything sits on */
+  --col: 208px;
+  --gutter: 10px;
+
+  --font: 'Inter Tight', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --t-fast: 120ms;
+  --t-mid:  160ms;
+  --ease: cubic-bezier(.2, .7, .3, 1);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --paper:    #0E1013;
+    --surface:  #16181D;
+    --ink:      #E9EAEE;
+    --ink-soft: #9096A3;
+    --rule:     #262A32;
+    --accent:   #7C8DFF;
+    --wont:     #A2916E;
+    --danger:   #E5675E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --paper: #0E1013; --surface: #16181D; --ink: #E9EAEE; --ink-soft: #9096A3;
+  --rule: #262A32; --accent: #7C8DFF; --wont: #A2916E; --danger: #E5675E;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13.5px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: none;
+}
+
+button, input, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* Keyboard-first: focus must always be visible, and never only on :focus. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* Scrollbars stay quiet — chrome must not compete with user colour. */
+* { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* No ambient motion. Everything below answers a user action. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; scroll-behavior: auto !important;
+  }
+}
