@@ -151,13 +151,18 @@ Card background precedence:
 A **category's** colour tints its tab and its badge in the All view **only**; it never
 reaches cards, because lists already tint those and two levels of tint leaves no signal.
 
-A card also carries a **list badge** stapled over its **bottom-right** edge — the list's
-emoji and name, tinted with the list's colour. Same vocabulary as the priority staples,
-opposite corner, so the two never read as one group.
+A card also carries its **list as a tag**, right-aligned at the end of the metadata row —
+emoji and name, tinted with the list's colour. **Inside** the card rather than stapled to
+its edge: a badge hanging off the bottom needs a strip of padding to hang into, which
+left every card with a visibly empty band under its content. Only priority is stapled.
 
 **Nothing a card draws may land on its own text.** In normal mode priority floats a
 spacer at the *start* of the title, so only the first line shortens; in compact the row
-reserves the width instead. A card with a list badge grows a strip of bottom padding.
+reserves the width instead.
+
+**Nothing in a metadata row may break across two lines.** The subtask counter is one
+token (`nowrap`, `flex: 0 0 auto`); when the row is tight the tags give way instead,
+since they can ellipsise.
 
 There is a browser check for this, and getting it right took two attempts. It must
 measure **glyph** rects, not container boxes — a full-width title box always intersects
@@ -213,9 +218,8 @@ Two halves split by a **draggable divider** whose position is remembered.
 
   **Priority stays stapled in compact.** A 28px row has no vertical slack for a badge
   to hang into, so rather than move the badge the row gives up the width underneath it:
-  the title (which already ellipsises) yields first. Only the **list** badge goes
-  inline in compact, as its emoji — it hangs off the *bottom* edge, and a compact row
-  has no bottom edge to spare.
+  the title (which already ellipsises) yields first. The list tag is inline in both
+  modes; compact shows its emoji alone when it has one.
 
   What happens to a title that still does not fit is `compact.overflow`:
   - `truncate` (default) — one line with an ellipsis; **hovering expands the card in

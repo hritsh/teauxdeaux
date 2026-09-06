@@ -385,3 +385,18 @@ under a badge it was actually clipped well short of. Chasing those would have me
 clipping box first — and to prove it still has teeth, deliberately removing the width
 reservation makes it report eight real collisions, and restoring it takes them back to
 zero. A verifier that cannot fail is not a verifier.
+
+**The list came back inside the card.** Stapling it to the bottom edge meant the card
+owed it a strip of padding to hang into, and that padding read as an empty band under
+every card's content — the badge looked stuck on rather than part of the card. It is now
+a tag right-aligned at the end of the metadata row, which needs no reserved space and
+puts it on the same line as the time and the subtask count. Priority keeps the staple,
+since one is a signature and two was a pattern.
+
+**A style guard, after losing CSS three times.** Editing this component by replacing
+blocks of CSS has now silently dropped rules three separate times — `.tools`, then
+`.card.sub`, then `.quiet`/`.caret` — and each time the markup still rendered, so only a
+screenshot caught it. `verify4.mjs` now asserts a handful of load-bearing declarations
+are actually in effect (hover tools hidden and click-through, the subtask counter
+unbreakable, the caret sized, tags right-aligned, cards bordered and shadowed). Rules
+that quietly vanish are now a test failure.

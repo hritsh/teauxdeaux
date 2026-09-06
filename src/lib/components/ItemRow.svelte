@@ -38,7 +38,6 @@
   let edge = $state<string | null>(null);
   let peek = $state<DOMRect | null>(null);
   let peekTimer: ReturnType<typeof setTimeout>;
-  let listBadgeW = $state(0);
   let justDone = $state(false);
 
   // Precedence: an explicit colour on the item beats the colour it inherits from its
@@ -140,7 +139,6 @@
     class:ghost={hidden}
     class:pop={justDone}
     class:compact
-    class:listed={s['show.emoji'] === 'true' && lists.length > 0 && depth === 0}
     class:badged={showsPriority}
     style:--pw={`${priCount * 25 + 4}px`}
     class:trunc={compact && overflowMode === 'truncate'}
@@ -225,16 +223,6 @@
             </span>
           {/if}
 
-          <!-- Compact only: with no room to staple a badge to the bottom edge, the
-               list rides here instead. Its emoji stands in for the name when it has one. -->
-          {#if s['show.emoji'] === 'true' && compact}
-            {#each lists as l}
-              <span class="tag" class:tinted={!!l.color} style:--tg={l.color ? `var(--c-${l.color})` : 'transparent'}>
-                {#if l.emoji}<span class="tag-e">{l.emoji}</span>{:else}{l.name}{/if}
-              </span>
-            {/each}
-          {/if}
-
           {#if children.length && s['show.subtask_progress'] === 'true'}
             <button class="quiet progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
               aria-expanded={!item.collapsed}
@@ -243,6 +231,21 @@
                 <path d="M1.5 3 4 5.5 6.5 3" />
               </svg>{doneCount}/{children.length}
             </button>
+          {/if}
+
+          <!-- The list, right-aligned at the end of the row. Inside the card rather
+               than stapled to its edge: a badge hanging off the bottom needed a strip
+               of padding to hang into, which left every card with an empty band under
+               its content. Compact shows the emoji alone when there is one. -->
+          {#if s['show.emoji'] === 'true' && lists.length}
+            <span class="tags">
+              {#each lists as l}
+                <span class="tag" class:tinted={!!l.color}
+                  style:--tg={l.color ? `var(--c-${l.color})` : 'var(--surface)'}>
+                  {#if l.emoji}<span class="tag-e">{l.emoji}</span>{/if}{compact && l.emoji ? '' : l.name}
+                </span>
+              {/each}
+            </span>
           {/if}
 
 
@@ -277,21 +280,6 @@
         onclick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
                           menu = { x: r.left - 150, y: r.bottom + 4 }; }}>⋯</button>
     </div>
-
-    <!-- The list staples to the opposite corner from priority: same vocabulary,
-         different corner, so the two never read as one group. Not in compact — a
-         28px row has no edge to hang it off without hitting the card below, so
-         there the list rides inline in the metadata instead. -->
-    {#if s['show.emoji'] === 'true' && lists.length && depth === 0 && !compact}
-      <span class="list-badges" bind:clientWidth={listBadgeW}>
-        {#each lists as l}
-          <span class="list-badge" class:tinted={!!l.color}
-            style:--lb={l.color ? `var(--c-${l.color})` : 'var(--surface)'}>
-            {#if l.emoji}<span class="lb-e">{l.emoji}</span>{/if}{l.name}
-          </span>
-        {/each}
-      </span>
-    {/if}
 
     {#if children.length && !item.collapsed}
       <ul class="children">
@@ -425,13 +413,15 @@
   /* The list is the tag, so it carries its name and not just its glyph. */
   .tag {
     display: inline-flex; align-items: center; gap: 3px;
-    font-size: 11px; font-weight: 500; color: var(--ink-soft);
-    padding: 0 5px; border-radius: 999px;
-    border: 1.5px solid color-mix(in srgb, var(--ink) 20%, transparent);
-    max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--display); font-size: 10.5px; font-weight: 700; letter-spacing: .01em;
+    color: var(--ink);
+    padding: 1px 6px; border-radius: 5px;
+    border: 1.5px solid var(--line);
+    background: var(--surface);
+    max-width: 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .tag.tinted { background: var(--tg); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
-  .tag-e { font-size: 11px; line-height: 1; }
+  .tag.tinted { background: var(--tg); }
+  .tag-e { font-size: 10.5px; line-height: 1; }
 
   /* Staples: they sit over the card's top edge, rotated, so priority reads from the
      board rather than from inside the text block. */
@@ -450,23 +440,25 @@
   .badge.vurgent  { background: var(--danger); color: #fff; transform: rotate(-5deg); letter-spacing: -.04em; }
   .badge.important{ background: var(--accent); color: var(--accent-ink); transform: rotate(3deg); }
 
-  .list-badges {
-    position: absolute; bottom: -9px; right: 10px; z-index: 3;
-    display: flex; gap: 4px; max-width: calc(100% - 24px);
-  }
-  .list-badge {
+  /* Secondary metadata is plain text, not another bordered pill. Must not break
+     internally — the caret and its count are one token — so when the row is tight it
+     is the tags that give way, since they can ellipsise. */
+  .quiet {
+    font-size: 11px; color: var(--ink-faint);
     display: inline-flex; align-items: center; gap: 3px;
-    font-family: var(--display); font-size: 10px; font-weight: 700;
-    letter-spacing: .02em;
-    padding: 1px 6px; border-radius: 5px;
-    border: var(--bw) solid var(--line);
-    box-shadow: 2px 2px 0 var(--shadow);
-    background: var(--surface); color: var(--ink);
-    transform: rotate(-2deg);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 0 0 auto; white-space: nowrap;
   }
-  .list-badge.tinted { background: var(--lb); }
-  .lb-e { font-size: 10px; line-height: 1; }
+  .progress:hover { color: var(--ink); }
+  .caret {
+    width: 8px; height: 8px; fill: none; stroke: currentColor;
+    stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .caret.collapsed { transform: rotate(-90deg); }
+
+  /* Right-aligned at the end of the metadata row, in both modes, and the first thing
+     to give up width when the row is tight. */
+  .tags { margin-left: auto; display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; }
 
 
   /* A second ring, offset outside the border — the user's own highlight. */
@@ -477,8 +469,6 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
     flex: 1 0 100%;                 /* own line */
     padding-left: 16px; margin-top: 1px;
-    /* keep clear of the list badge stapled to the bottom-right corner */
-    padding-right: var(--reserve, 0px);
   }
   .chip {
     font-family: var(--display); font-size: 11px; font-weight: 700;
@@ -509,9 +499,6 @@
   /* A float the text flows around, so the stapled badge never lands on a word. */
   .pri-gap { float: right; width: var(--pw); height: 12px; }
 
-  /* The list badge overhangs the bottom edge, so a card that has one grows a strip of
-     padding for it to hang into. Otherwise it lands on whatever the last row is. */
-  .card.listed:not(.compact) { padding-bottom: 13px; }
 
   .card.compact .title {
     font-size: 14px;                     /* unchanged — this is the point */
@@ -541,7 +528,7 @@
     flex: 1 0 100%; overflow: visible; flex-wrap: wrap;
   }
   .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
-  .card.compact .tag { max-width: 84px; padding: 0 4px; }
+  .card.compact .tag { max-width: 84px; padding: 1px 4px; }
   /* A 28px row has no vertical slack for a staple to hang into, so instead of moving
      the badge, the row gives up the width underneath it. The title (which already
      ellipsises) yields first, so nothing is ever drawn behind a staple. */

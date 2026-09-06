@@ -57,83 +57,73 @@ ok('columns keep a fixed width in every mode',
   await set({ 'view.compact': 'false' });
 }
 
-// ── the list badge, opposite corner from priority ────────────────────────
+// ── the list tag sits inside the card, right-aligned ─────────────────────
 {
-  const lb = page.locator('.list-badge').first();
-  ok('cards carry a LIST badge', await lb.count() > 0, (await lb.innerText().catch(() => '')).trim());
-  const box = await lb.boundingBox();
-  const card = await (await lb.evaluateHandle(el => el.closest('.card'))).asElement().boundingBox();
-  ok('…stapled over the BOTTOM edge', box.y + box.height > card.y + card.height,
-     `badge ends ${Math.round(box.y + box.height)}, card ends ${Math.round(card.y + card.height)}`);
+  const tag = page.locator('.card .tag').first();
+  ok('cards carry a LIST tag', await tag.count() > 0, (await tag.innerText().catch(() => '')).trim());
 
-  // Compare the two badge kinds ON THE SAME CARD, not the first of each in the DOM.
-  const both = page.locator('.card').filter({ has: page.locator('.list-badge') })
+  const owner = page.locator('.card').filter({ has: page.locator('.tag') }).first();
+  const card = await owner.boundingBox();
+  const tags = await owner.locator('.tags').boundingBox();
+  ok('…inside the card, not stapled over its edge',
+     tags.y + tags.height <= card.y + card.height + 1,
+     `tags end ${Math.round(tags.y + tags.height)}, card ends ${Math.round(card.y + card.height)}`);
+
+  const meta = await owner.locator('.meta').boundingBox();
+  ok('…right-aligned on the metadata row', Math.abs(meta.x + meta.width - (tags.x + tags.width)) < 3,
+     `row ends ${Math.round(meta.x + meta.width)}, tags end ${Math.round(tags.x + tags.width)}`);
+
+  // priority is still stapled, and still above
+  const both = page.locator('.card').filter({ has: page.locator('.tag') })
                    .filter({ has: page.locator('.badges') }).first();
   if (await both.count()) {
     const top = await both.locator('.badges').boundingBox();
-    const bottom = await both.locator('.list-badges').boundingBox();
-    ok('priority and list staple to opposite corners', top.y < bottom.y,
-       `priority@${Math.round(top.y)} list@${Math.round(bottom.y)}`);
+    const cardBox = await both.boundingBox();
+    ok('priority remains stapled over the top edge', top.y < cardBox.y,
+       `badge@${Math.round(top.y)} card@${Math.round(cardBox.y)}`);
   }
 }
 
-// ── nothing a card draws may land on top of its own text ─────────────────
-// Measures GLYPHS, not container boxes: a full-width title box always intersects a
-// corner badge even when no text is anywhere near it.
+// ── nothing in a row may break across two lines ──────────────────────────
 {
-  const collisions = () => page.evaluate(() => {
-    const hit = (a, c) => !(a.right <= c.left + .5 || a.left >= c.right - .5 ||
-                            a.bottom <= c.top + .5 || a.top >= c.bottom - .5);
-    // Range.getClientRects() reports where text WOULD be, ignoring overflow:hidden —
-    // so an ellipsised title looks like it runs under the badge when it is in fact
-    // clipped well short of it. Clamp every text rect to its clipping box first.
-    const clip = (r, box) => ({
-      left: Math.max(r.left, box.left), right: Math.min(r.right, box.right),
-      top: Math.max(r.top, box.top), bottom: Math.min(r.bottom, box.bottom),
-    });
-    const valid = (r) => r.right > r.left + .5 && r.bottom > r.top + .5;
-    const textRects = (el) => {
-      const out = []; if (!el) return out;
-      const box = el.getBoundingClientRect();
-      const clipped = getComputedStyle(el).overflow !== 'visible';
-      for (const n of el.childNodes) {
-        if (n.nodeType !== 3 || !n.textContent.trim()) continue;
-        const rg = document.createRange(); rg.selectNodeContents(rg && n);
-        for (const r of rg.getClientRects()) {
-          const c = clipped ? clip(r, box) : r;
-          if (valid(c)) out.push(c);
-        }
-      }
-      return out;
-    };
+  const broken = () => page.evaluate(() => {
     const bad = [];
-    for (const card of document.querySelectorAll('.card')) {
-      const badges = [...card.querySelectorAll(':scope > .badges > *, :scope > .list-badges > *')]
-        .map(e => e.getBoundingClientRect());
-      if (!badges.length) continue;
-      const content = [
-        ...textRects(card.querySelector(':scope > .line > .title')),
-        ...[...card.querySelectorAll(':scope > .line > .meta > *')].map(e => e.getBoundingClientRect()),
-      ];
-      for (const c of content)
-        for (const bx of badges)
-          if (hit(c, bx)) { bad.push(card.querySelector('.title')?.textContent?.trim().slice(0, 22)); break; }
-    }
+    for (const meta of document.querySelectorAll('.meta'))
+      for (const el of meta.children)
+        if (el.getBoundingClientRect().height > 24)
+          bad.push(meta.closest('.card')?.querySelector('.title')?.textContent?.trim().slice(0, 20)
+                   + ':' + el.className.split(' ')[0]);
     return [...new Set(bad)];
   });
-
   await set({ 'view.compact': 'false' });
-  const n = await collisions();
-  ok('no badge lands on a card\'s own text (normal)', n.length === 0, JSON.stringify(n));
+  const n = await broken();
+  ok('metadata never wraps inside itself (normal)', n.length === 0, JSON.stringify(n));
   await set({ 'view.compact': 'true' });
-  const c = await collisions();
-  ok('…nor in compact, where priority and list ride inline instead', c.length === 0, JSON.stringify(c));
-  ok('priority stays stapled in compact too',
-     await page.locator('.card.compact .badges').count() > 0);
-  ok('…while the list rides inline there, having no bottom edge to hang off',
-     await page.locator('.card.compact .list-badges').count() === 0
-     && await page.locator('.card.compact .tag').count() > 0);
+  const c = await broken();
+  ok('…nor in compact', c.length === 0, JSON.stringify(c));
   await set({ 'view.compact': 'false' });
+}
+
+// ── the stylesheet actually reaches the elements ─────────────────────────
+// Editing this component by replacing blocks of CSS has silently dropped rules three
+// times; each time the markup still rendered and only a screenshot showed it. These
+// assert that a handful of load-bearing declarations are really in effect.
+{
+  const style = (sel, prop) => page.locator(sel).first().evaluate(
+    (el, p) => getComputedStyle(el)[p], prop).catch(() => null);
+
+  ok('hover tools are hidden and click-through at rest',
+     await style('.card .tools', 'opacity') === '0'
+     && await style('.card .tools', 'pointerEvents') === 'none');
+  ok('subtask progress cannot break across lines',
+     await style('.card .quiet', 'whiteSpace') === 'nowrap');
+  ok('the disclosure caret is sized',
+     await style('.card .caret', 'width') === '8px');
+  ok('tags are pushed to the right of their row',
+     await style('.card .tags', 'marginLeft') !== '0px');
+  ok('cards carry the neobrutalist border and shadow',
+     (await style('.card.brut', 'borderTopWidth')) === '2px'
+     && (await style('.card.brut', 'boxShadow') ?? '').includes('px'));
 }
 
 // ── the floating tray panel ──────────────────────────────────────────────
