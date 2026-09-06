@@ -1,0 +1,172 @@
+import { chromium } from 'playwright';
+const OUT = process.argv[2];
+const b = await chromium.launch();
+const page = await b.newPage({ viewport: { width: 1500, height: 940 }, deviceScaleFactor: 1 });
+const errs = [];
+page.on('pageerror', e => { errs.push('PAGEERROR: ' + e.message); console.log('✗ PAGE ERROR: ' + e.message); });
+page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+const ok = (n, c, extra = '') => console.log(`${c ? '✓' : '✗'} ${n}${extra ? '  ' + extra : ''}`);
+const set = async (o) => {
+  await page.evaluate(o => fetch('/api/settings', { method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }), o);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.day');
+  await page.waitForTimeout(350);
+};
+
+await page.goto('http://localhost:4321/', { waitUntil: 'networkidle' });
+await page.waitForSelector('.card');
+// a title guaranteed not to fit
+await page.evaluate(() => fetch('/api/capture/commit', { method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ text: 'a deliberately very long task title that will not fit in one narrow column today' }) }));
+
+// ── columns are fixed width in every mode ────────────────────────────────
+const colWidths = async () => page.evaluate(() =>
+  [...document.querySelectorAll('.day')].map(d => Math.round(d.getBoundingClientRect().width)));
+await set({ 'view.compact': 'false' });
+const normal = await colWidths();
+await set({ 'view.compact': 'true', 'compact.overflow': 'truncate' });
+const trunc = await colWidths();
+await set({ 'compact.overflow': 'wrap' });
+const wrap = await colWidths();
+const uniform = a => new Set(a).size === 1;
+ok('columns keep a fixed width in every mode',
+   uniform(normal) && uniform(trunc) && uniform(wrap)
+   && normal[0] === trunc[0] && trunc[0] === wrap[0],
+   `normal ${normal[0]} · truncate ${trunc[0]} · wrap ${wrap[0]}`);
+
+// ── the two compact overflow modes ───────────────────────────────────────
+{
+  const long = () => page.locator('.card').filter({ hasText: 'deliberately very long' }).first();
+  ok('wrap mode wraps rather than clipping',
+     await long().locator('.title').evaluate(el => getComputedStyle(el).whiteSpace) === 'normal');
+
+  await set({ 'compact.overflow': 'truncate' });
+  const clip = await long().locator('.title').evaluate(el => ({
+    ws: getComputedStyle(el).whiteSpace, ov: getComputedStyle(el).textOverflow }));
+  ok('truncate mode clips with an ellipsis', clip.ws === 'nowrap' && clip.ov === 'ellipsis');
+
+  const before = await long().evaluate(el => Math.round(el.getBoundingClientRect().height));
+  await long().hover();
+  await page.waitForTimeout(300);
+  const after = await long().evaluate(el => Math.round(el.getBoundingClientRect().height));
+  const shown = await long().locator('.title').evaluate(el => getComputedStyle(el).whiteSpace);
+  ok('…and shows the whole thing on hover', after > before && shown === 'normal', `${before}px → ${after}px`);
+  await page.mouse.move(4, 4);
+  await set({ 'view.compact': 'false' });
+}
+
+// ── category badge, opposite corner from priority ────────────────────────
+{
+  const cb = page.locator('.cat-badge').first();
+  ok('cards carry a category badge', await cb.count() > 0, await cb.innerText().catch(() => ''));
+  const box = await cb.boundingBox();
+  const card = await (await cb.evaluateHandle(el => el.closest('.card'))).asElement().boundingBox();
+  ok('…stapled over the BOTTOM edge', box.y + box.height > card.y + card.height,
+     `badge ends ${Math.round(box.y + box.height)}, card ends ${Math.round(card.y + card.height)}`);
+
+  // Compare the two badge kinds ON THE SAME CARD, not the first of each in the DOM.
+  const both = page.locator('.card').filter({ has: page.locator('.cat-badge') })
+                   .filter({ has: page.locator('.badges') }).first();
+  if (await both.count()) {
+    const top = await both.locator('.badges').boundingBox();
+    const bottom = await both.locator('.cat-badges').boundingBox();
+    ok('priority and category staple to opposite corners', top.y < bottom.y,
+       `priority@${Math.round(top.y)} category@${Math.round(bottom.y)}`);
+  }
+}
+
+// ── the floating tray panel ──────────────────────────────────────────────
+{
+  const panel = page.locator('.panel');
+  ok('the tray panel floats bottom-left', await panel.count() === 1);
+  ok('it starts collapsed, so it does not cover the board',
+     await panel.evaluate(el => el.classList.contains('collapsed')));
+
+  const tabs = await page.locator('.panel .tab .n').allInnerTexts();
+  ok('“Saved for later” is one of its tabs', tabs.includes('Saved for later'), JSON.stringify(tabs));
+  ok('the Inbox is NOT a tab while it is pinned to its column', !tabs.includes('Inbox'));
+
+  await page.locator('.panel .tab').first().click();
+  await page.waitForTimeout(300);
+  ok('clicking a tab expands the panel', !(await panel.evaluate(el => el.classList.contains('collapsed'))));
+
+  // move it
+  const before = await panel.boundingBox();
+  const strip = await page.locator('.panel .tabs').boundingBox();
+  await page.mouse.move(strip.x + strip.width - 60, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(strip.x + strip.width - 60 + 160, strip.y + strip.height / 2 - 90, { steps: 18 });
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const moved = await panel.boundingBox();
+  ok('it can be dragged around', Math.abs(moved.x - before.x) > 100,
+     `x ${Math.round(before.x)} → ${Math.round(moved.x)}`);
+
+  // resize it
+  const rz = await page.locator('.panel .resize').boundingBox();
+  await page.mouse.move(rz.x + rz.width / 2, rz.y + rz.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rz.x + 120, rz.y - 80, { steps: 18 });
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const sized = await panel.boundingBox();
+  ok('it can be resized', sized.width > moved.width + 60 && sized.height > moved.height + 40,
+     `${Math.round(moved.width)}×${Math.round(moved.height)} → ${Math.round(sized.width)}×${Math.round(sized.height)}`);
+
+  // add a tab
+  await page.locator('.panel .plus').click();
+  await page.locator('.panel input.mini').type('Someday');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(700);
+  const after = await page.locator('.panel .tab .n').allInnerTexts();
+  ok('more tabs can be added, browser-style', after.includes('Someday'), JSON.stringify(after));
+
+  // close it again
+  await page.locator('.panel .tab', { hasText: 'Someday' }).locator('.x').click();
+  await page.waitForTimeout(700);
+  ok('…and closed', !(await page.locator('.panel .tab .n').allInnerTexts()).includes('Someday'));
+  ok('built-in tabs have no close button',
+     await page.locator('.panel .tab', { hasText: 'Saved for later' }).locator('.x').count() === 0);
+}
+
+// ── the Inbox can join the panel instead ─────────────────────────────────
+{
+  await set({ 'inbox.place': 'floating' });
+  ok('the pinned Inbox column disappears', await page.locator('aside.inbox').count() === 0);
+  const tabs = await page.locator('.panel .tab .n').allInnerTexts();
+  ok('…and becomes a tab instead', tabs.includes('Inbox'), JSON.stringify(tabs));
+  await set({ 'inbox.place': 'pinned' });
+  ok('switching back restores the column', await page.locator('aside.inbox').count() === 1);
+}
+
+// ── parking a day's task defers it ───────────────────────────────────────
+{
+  await page.locator('.panel .tab', { hasText: 'Saved for later' }).click();
+  await page.waitForTimeout(350);
+  // clicking the tab that is already active toggles the panel shut — make sure it is open
+  if (await page.locator('.panel.collapsed').count()) {
+    await page.locator('.panel .fold').click();
+    await page.waitForTimeout(350);
+  }
+  await page.waitForSelector('.panel .body');
+  const src = page.locator('.day.today .card').first();
+  const title = (await src.locator('.title').innerText()).trim();
+  const body = await page.locator('.panel .body').boundingBox();
+  const sb = await src.boundingBox();
+  await page.mouse.move(sb.x + sb.width * 0.6, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width * 0.6 + 12, sb.y + sb.height / 2 + 8, { steps: 6 });
+  await page.mouse.move(body.x + body.width / 2, body.y + 40, { steps: 24 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const inTray = await page.locator('.panel .card').filter({ hasText: title }).count();
+  const stillOnDay = await page.locator('.day.today .card').filter({ hasText: title }).count();
+  ok('dragging a day\'s task into a tray parks it (moves, not copies)',
+     inTray === 1 && stillOnDay === 0, `tray=${inTray} day=${stillOnDay}`);
+}
+
+await page.screenshot({ path: `${OUT}/panel.png` });
+console.log(errs.length ? '\nCONSOLE ERRORS:\n' + errs.join('\n') : '\nno console errors');
+await b.close();

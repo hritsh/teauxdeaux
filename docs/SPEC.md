@@ -25,7 +25,7 @@ different `container_type`, which is why they all behave consistently for free.
 
 | Kind | Container id | What it means |
 |---|---|---|
-| `inbox` | `NULL` | Landing pad. Undated, unfiled, unflagged captures arrive here. |
+| `inbox` | tray id | A **tray** — a named holding tab. `inbox` and `later` ship built in. |
 | `day` | `YYYY-MM-DD` | Scheduled for that day. |
 | `sublist` | sublist id | Filed under a list (a "tag"). |
 | `important` | `NULL` | Starred. Pinned, always visible. |
@@ -39,8 +39,11 @@ different `container_type`, which is why they all behave consistently for free.
    - `sublist → day`, `day → important`, etc.: **copies**. Filing something and
      scheduling it are different statements, and both remain true.
    - Same container: **reorder** (the unique index re-stamps rather than duplicating).
-   - **Exception**: dragging *out of the Inbox* always moves, whatever the destination.
-     The Inbox is a staging area; if it did not drain, triage would never finish.
+   - **Trays are staging areas**, so two extra rules apply: dragging *out of* a tray
+     always moves (otherwise the Inbox never drains), and dragging a *day* **into** a
+     tray also moves (parking something for later is exactly the act of taking it off
+     that day). A *list* dragged into a tray still copies — being filed under Reading
+     and flagged to look at later are both true at once.
 
 2. **The redundancy toggle is a view filter, never a mutation.** Set per surface
    (`redundancy.day`, `redundancy.important`) to `all` or `latest`. Under `latest` only
@@ -148,6 +151,11 @@ Card background precedence:
 A **category's** colour tints its tab and its badge in the All view **only**; it never
 reaches cards, because lists already tint those and two levels of tint leaves no signal.
 
+A card also carries a **category badge** stapled over its **bottom-right** edge —
+the same vocabulary as the priority staples, opposite corner, so the two never read as
+one group. It is tinted with the category's colour and deduped, so two lists in one
+category stamp the card once.
+
 **Textures** (`stripes`, `dots`, `grid`, `hatch`, `checks`) are a second, colour-
 independent axis, settable on an item or on a list (where they flow down like colour).
 Colour alone runs out fast — two lists that both want a blue become indistinguishable —
@@ -188,13 +196,37 @@ Two halves split by a **draggable divider** whose position is remembered.
   today+27 and extends 14 days at whichever end you approach, compensating scroll
   position on prepend so the view never jumps. Bounded at 400 columns.
 - **Compact mode** (`view.compact`, `c`) **keeps the type at full size** and instead
-  collapses the metadata onto the title's own row, clamps the title to one line with an
-  ellipsis, and halves the padding and inter-card gap. Result: **86% more items** per
-  column at an unchanged 14px. Shrinking the type was the earlier approach and it was
-  wrong — it bought a few pixels and spent legibility, which is the one thing a planning
-  surface cannot spend.
+  collapses the metadata onto the title's own row, clamps the title to one line, and
+  halves the padding and inter-card gap. Result: **86% more items** per column at an
+  unchanged 14px. Shrinking the type was the earlier approach and it was wrong — it
+  bought a few pixels and spent legibility, which a planning surface cannot spend.
+
+  What happens to a title that still does not fit is `compact.overflow`:
+  - `truncate` (default) — one line with an ellipsis; **hovering expands the card in
+    place** and shows the whole thing wrapped.
+  - `wrap` — it simply flows onto another line.
+
+  Either way a column's width is **fixed**: `.day` pins `min-width: 0`, because a flex
+  item defaults to `min-width: auto` and one long unbreakable card would otherwise
+  override the fixed basis and stretch the whole column.
 
 ---
+
+## 3a. Trays and the floating panel
+
+A **tray** is a named holding tab: neither a day nor a list. Two ship built in —
+**Inbox** (where unfiled captures land) and **Saved for later** — and any number more
+can be added, browser-tab style. Built-ins can be renamed but not closed, because
+capture must always have somewhere guaranteed to land.
+
+They live in a **floating panel** anchored bottom-left: draggable by its tab strip,
+resizable from its top-right corner, collapsible to just the strip, with position and
+size remembered. It **starts collapsed** — a panel that covers the Important column
+before you have asked for it is worse than one extra click.
+
+`inbox.place` decides where the Inbox itself lives: `pinned` keeps its own column beside
+the days (and the panel shows only the other trays), or `floating` folds it into the
+panel as its first tab and gives the width back to the timeline.
 
 ## 4. Categories and lists
 
@@ -346,6 +378,8 @@ which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `important.red` | bool | important items auto-paint red |
 | `view.compact` | bool | denser cards |
+| `compact.overflow` | `truncate` \| `wrap` | what a too-long compact title does |
+| `inbox.place` | `pinned` \| `floating` | Inbox as its own column, or a tab in the panel |
 | `lists.sort` | `custom` \| `recent` \| `open` | the All view's order |
 | `show.dates` / `show.dayparts` / `show.priority` / `show.emoji` / `show.colors` / `show.subtask_progress` | bool | per-attribute visibility |
 

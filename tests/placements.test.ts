@@ -416,3 +416,60 @@ describe('dragging out of the Inbox empties the slot', () => {
     expect(visiblePlacements(db, { containerType: 'inbox' })).toHaveLength(2);
   });
 });
+
+// ── trays are staging areas ────────────────────────────────────────────────
+describe('parking something in a tray', () => {
+  const types = (id: string) => placementsOf(db, id).map(p => `${p.container_type}:${p.container_id ?? ''}`).sort();
+
+  test('a day dragged into a tray MOVES — parking it is taking it off that day', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'inbox', containerId: 'later', at: tick(),
+      from: { containerType: 'day', containerId: '2026-09-07' },
+    });
+    expect(types('a')).toEqual(['inbox:later']);
+    expect((db.query('SELECT due_date FROM item WHERE id=?').get('a') as any).due_date).toBeNull();
+  });
+
+  test('a filed item dragged into a tray COPIES — it is still filed', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'sublist', containerId: 'sl1', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'inbox', containerId: 'later', at: tick(),
+      from: { containerType: 'sublist', containerId: 'sl1' },
+    });
+    expect(types('a')).toEqual(['inbox:later', 'sublist:sl1']);
+  });
+
+  test('tray → tray moves, like any same-kind drag', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: 'inbox', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'inbox', containerId: 'later', at: tick(),
+      from: { containerType: 'inbox', containerId: 'inbox' },
+    });
+    expect(types('a')).toEqual(['inbox:later']);
+  });
+
+  test('tray → day moves, so the tray drains as you schedule out of it', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'inbox', containerId: 'later', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'day', containerId: '2026-09-09', at: tick(),
+      from: { containerType: 'inbox', containerId: 'later' },
+    });
+    expect(types('a')).toEqual(['day:2026-09-09']);
+  });
+
+  test('only the day it came from is cleared, not every day', () => {
+    mkItem('a');
+    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick() });
+    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-09', at: tick() });
+    place(db, {
+      itemId: 'a', containerType: 'inbox', containerId: 'later', at: tick(),
+      from: { containerType: 'day', containerId: '2026-09-07' },
+    });
+    expect(types('a')).toEqual(['day:2026-09-09', 'inbox:later']);
+  });
+});

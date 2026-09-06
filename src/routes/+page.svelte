@@ -10,6 +10,7 @@
   import SettingsPanel from '$lib/components/SettingsPanel.svelte';
   import Toast from '$lib/components/Toast.svelte';
   import Trash from '$lib/components/Trash.svelte';
+  import TrayPanel from '$lib/components/TrayPanel.svelte';
 
   let daysEl = $state<HTMLDivElement>();
   let splitPct = $state(58);
@@ -90,7 +91,7 @@
     const s = store.state;
     if (!s) return [];
     if (ct === 'important') return s.important.rows;
-    if (ct === 'inbox') return s.inbox.rows;
+    if (ct === 'inbox') return s.trays.find(t => t.id === cid)?.rows ?? [];
     if (ct === 'day') return s.days.find(d => d.containerId === cid)?.rows ?? [];
     if (ct === 'sublist') return s.categories.flatMap(c => c.sublists).find(sl => sl.id === cid)?.rows ?? [];
     return [];
@@ -182,13 +183,19 @@
   {#if store.state}
     <!-- Top: Inbox + the days. Bottom: Important + the categories. -->
     <section class="top" style:height={`${splitPct}%`}>
-      <aside class="pinned inbox">
-        <div class="head">
-          <span class="pin">inbox</span>
-          <span class="count">{store.state.inbox.rows.length}</span>
-        </div>
-        <div class="body"><Column column={store.state.inbox} /></div>
-      </aside>
+      <!-- The Inbox keeps its own column, or folds into the floating panel as a tab. -->
+      {#if store.settings['inbox.place'] !== 'floating'}
+        {@const inbox = store.state.trays.find(t => t.id === 'inbox')}
+        {#if inbox}
+          <aside class="pinned inbox">
+            <div class="head">
+              <span class="pin">inbox</span>
+              <span class="count">{inbox.rows.length}</span>
+            </div>
+            <div class="body"><Column column={inbox} /></div>
+          </aside>
+        {/if}
+      {/if}
 
       <div class="days" bind:this={daysEl} onscroll={onScroll}>
         {#each store.state.days as day (day.containerId)}
@@ -238,6 +245,7 @@
 {#if store.capturing}<QuickCapture />{/if}
 {#if store.openItemId}<DetailPopup id={store.openItemId} />{/if}
 {#if store.showSettings}<SettingsPanel />{/if}
+<TrayPanel />
 <Trash />
 <Toast />
 
@@ -283,6 +291,7 @@
 
   .pinned {
     flex: 0 0 var(--col);
+    min-width: 0;
     display: flex; flex-direction: column; min-height: 0;
     border-right: var(--bw) solid var(--line);
     background: color-mix(in srgb, var(--paper) 82%, var(--ink) 4%);
@@ -296,6 +305,10 @@
   }
   .day {
     flex: 0 0 var(--col);
+    /* min-width defaults to auto on a flex item, which resolves to min-content — so
+       one long unbreakable card would override the fixed basis and stretch the whole
+       column. Pinning it to 0 makes the column width actually fixed. */
+    min-width: 0;
     display: flex; flex-direction: column; min-height: 0;
     border-right: var(--bw) solid var(--line);
     scroll-snap-align: start;

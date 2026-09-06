@@ -62,6 +62,22 @@
           <option value="never">leaves subtasks</option>
         </select>
       </div>
+      <div class="opt">
+        <span>When a compact row is too long</span>
+        <select value={s['compact.overflow']}
+          onchange={(e) => store.setSetting('compact.overflow', (e.target as HTMLSelectElement).value)}>
+          <option value="truncate">clip, expand on hover</option>
+          <option value="wrap">wrap onto another line</option>
+        </select>
+      </div>
+      <div class="opt">
+        <span>Inbox lives</span>
+        <select value={s['inbox.place']}
+          onchange={(e) => store.setSetting('inbox.place', (e.target as HTMLSelectElement).value)}>
+          <option value="pinned">in its own column</option>
+          <option value="floating">as a tab in the floating panel</option>
+        </select>
+      </div>
       <label class="opt"><span>Compact rows <kbd>c</kbd>
         <span class="dim">— denser cards, more on screen</span></span>
         <input type="checkbox" checked={s['view.compact'] === 'true'} onchange={() => toggle('view.compact')} /></label>

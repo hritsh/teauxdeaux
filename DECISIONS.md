@@ -304,3 +304,45 @@ really there to hint at.
 **Night got its own token rather than a hue.** Every other daypart maps to a colour from
 the palette; night maps to near-black with inverted ink, because "night" reading as
 sky-blue was mildly absurd.
+
+---
+
+## Sixth pass
+
+**Compact columns were stretching, and it was not a compact bug.** `.day` is a flex item,
+and a flex item's `min-width` defaults to `auto` — which resolves to *min-content*. One
+long unbreakable card therefore overrode the fixed 214px basis and widened the whole
+column. Compact only made it visible because a nowrap title has a very wide min-content.
+`min-width: 0` on `.day`, `.pinned` and `.list` is the actual fix; columns are now
+measurably fixed in every mode.
+
+**Compact overflow is a choice, because both answers are defensible.** `truncate`
+(default) clips to one line and expands the card *in place* on hover — it grows downward
+from its own top edge, so the pointer stays on it while it opens. `wrap` just lets the
+title flow. Same markup either way: `.line` wraps, and the metadata takes a full-width
+flex basis normally, a content basis in compact.
+
+**Trays generalise the Inbox instead of special-casing "Saved for later".** The Inbox was
+one hard-coded container; making it a row in a `tray` table means the second tab, and
+every tab after it, needs no new container kind and no new query path. Built-ins are
+renameable but not deletable, because capture must always have somewhere guaranteed to
+land. The floating panel starts collapsed — it sits over the board, and covering the
+Important column before being asked is worse than one extra click.
+
+**Parking a day's task into a tray moves it; filing it does not.** "Saved for later" only
+means anything if it takes the thing off the day, so day → tray moves. But sublist → tray
+copies, because being filed under Reading and being flagged to look at later are both
+true at once. Two narrow rules rather than one broad one, and five tests hold the line.
+
+**The category badge staples to the opposite corner.** Same visual vocabulary as the
+priority staples, bottom-right instead of top-right, so the two never read as a single
+group. Deduped, so two lists in the same category stamp the card once.
+
+**A Svelte effect that reads what it writes loops forever.** The tray panel restored its
+saved position inside an `$effect` that spread the current `box` — so the effect depended
+on the value it assigned and re-ran until Svelte threw
+`effect_update_depth_exceeded`, blanking the page. It only reproduced *after* the panel
+had been moved once, since before that there was nothing to restore. Restoring at
+initialisation instead of in an effect is the fix; the route is client-only so
+`localStorage` is available there. The browser verifier now prints page errors instead of
+timing out on a selector, which is how this got diagnosed in one run rather than five.

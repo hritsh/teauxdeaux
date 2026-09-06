@@ -295,7 +295,8 @@
 
   .lists { flex: 1 1 auto; display: flex; overflow-x: auto; min-height: 0; }
   .list {
-    flex: 0 0 var(--col); display: flex; flex-direction: column; min-height: 0;
+    flex: 0 0 var(--col); min-width: 0;
+    display: flex; flex-direction: column; min-height: 0;
     border-right: var(--bw) solid var(--line);
   }
   .head {

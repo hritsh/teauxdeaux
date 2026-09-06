@@ -220,3 +220,67 @@ describe('notes advertise themselves', () => {
     expect(state.body.items[item.id].note_preview.length).toBeLessThanOrEqual(400);
   });
 });
+
+describe('trays', () => {
+  test('the two built-ins exist and cannot be closed', async () => {
+    const trays = (await call('GET', '/api/trays')).body;
+    expect(trays.map((t: any) => t.id)).toEqual(['inbox', 'later']);
+    expect(trays.every((t: any) => t.built_in === 1)).toBe(true);
+
+    const r = await call('DELETE', '/api/trays/inbox');
+    expect(r.status).toBe(422);
+    expect((await call('GET', '/api/trays')).body).toHaveLength(2);
+  });
+
+  test('more tabs can be added, renamed and closed', async () => {
+    const { body: made } = await call('POST', '/api/trays', { name: 'Reading queue' });
+    expect((await call('GET', '/api/trays')).body).toHaveLength(3);
+
+    await call('PATCH', `/api/trays/${made.id}`, { name: 'Someday' });
+    expect((await call('GET', '/api/trays')).body.find((t: any) => t.id === made.id).name).toBe('Someday');
+
+    await call('DELETE', `/api/trays/${made.id}`);
+    expect((await call('GET', '/api/trays')).body).toHaveLength(2);
+  });
+
+  test('a built-in can be renamed even though it cannot be closed', async () => {
+    await call('PATCH', '/api/trays/later', { name: 'Someday / maybe' });
+    expect((await call('GET', '/api/trays')).body.find((t: any) => t.id === 'later').name)
+      .toBe('Someday / maybe');
+  });
+
+  test('trays appear in the state payload with their rows', async () => {
+    const { body: item } = await call('POST', '/api/items', { title: 'park me' });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'inbox', containerId: 'later' });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    const later = state.body.trays.find((t: any) => t.id === 'later');
+    expect(later.rows.map((r: any) => r.itemId)).toContain(item.id);
+  });
+
+  test('an unfiled capture still lands in the Inbox tray specifically', async () => {
+    const { body } = await call('POST', '/api/capture/commit', { text: 'think about it' });
+    expect(body.placements.map((p: any) => [p.container_type, p.container_id]))
+      .toContainEqual(['inbox', 'inbox']);
+  });
+
+  test('the category an item belongs to is exposed for its badge', async () => {
+    const { sl } = await scaffold();
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.categoriesByItem[item.id]).toEqual([
+      { id: expect.any(String), name: 'Work', color: 'sky' },
+    ]);
+  });
+
+  test('two lists in one category stamp the card once', async () => {
+    const { cat, sl } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Second' });
+    const second = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Second');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'sublist', containerId: second.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.categoriesByItem[item.id]).toHaveLength(1);
+  });
+});

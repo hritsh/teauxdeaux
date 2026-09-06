@@ -45,7 +45,7 @@ corrupt the tree.
 | `id` | INTEGER PK AUTOINCREMENT | monotonic, so it breaks `created_at` ties |
 | `item_id` | TEXT → item | ON DELETE CASCADE |
 | `container_type` | TEXT | `day` \| `sublist` \| `important` \| `kanban` \| `inbox` |
-| `container_id` | TEXT | date \| sublist id \| `NULL` \| column name |
+| `container_id` | TEXT | date \| sublist id \| **tray id** \| `NULL` \| column name |
 | `sort_order` | TEXT | **fractional index string**, not a float |
 | `created_at` | INTEGER | drives "latest placement wins" |
 
@@ -91,6 +91,16 @@ write. A sublist **is** the tag concept — there is no separate tag table. Its 
 `texture` flow down to every item filed in it; its `name` and `emoji` travel with those
 items as a tag chip.
 
+## `tray`
+
+`(id, name, emoji, built_in, sort_order, created_at, deleted_at)`
+
+Named holding tabs, addressed by `placement.container_type = 'inbox'` with
+`container_id = <tray id>`. Generalising the old single hard-coded Inbox into a table
+gives "Saved for later" and any further tab with **no new container kind and no new
+query path**. `built_in` marks the two that ship: renameable, not deletable, because
+capture has to have somewhere guaranteed to land.
+
 ## `reminder`
 
 `(id, item_id, fire_at, fired_at, dismissed_at, snooze_of → reminder, created_at)`
@@ -128,3 +138,5 @@ Plain key–value.
 6. No item has a grandchild.
 7. `note_preview` is non-null exactly when `notes_doc` contains text, and never exceeds
    400 characters.
+8. Dragging out of a tray leaves no tray placement; dragging a day into a tray leaves
+   no placement for *that* day (and only that day).

@@ -89,11 +89,21 @@ export function place(
 
   // A move within one kind of container: drop the old appearance first, so the
   // item does not end up smeared across two days it was never meant to be on.
-  // The Inbox is a staging area, not a home: dragging anything out of it should
-  // empty the slot. Triage means the item leaves, otherwise the Inbox never drains.
+  // Trays (the Inbox and its sibling tabs) are staging areas, not homes.
+  //   · Dragging OUT of a tray empties it — triage means the item leaves, otherwise
+  //     the Inbox never drains.
+  //   · Dragging a DAY into a tray also moves: parking something for later is exactly
+  //     the act of taking it off that day.
+  // Filing is different: a sublist dragged into a tray still copies, because being
+  // filed under Reading and flagged to look at later are both true at once.
   const from = opts.from;
   if (from && from.containerType === 'inbox' && opts.containerType !== 'inbox') {
     db.query("DELETE FROM placement WHERE item_id = ? AND container_type = 'inbox'").run(opts.itemId);
+  }
+  if (from && from.containerType === 'day' && opts.containerType === 'inbox') {
+    db.query("DELETE FROM placement WHERE item_id = ? AND container_type = 'day' AND container_id = ?")
+      .run(opts.itemId, from.containerId ?? null);
+    syncDueDate(db, opts.itemId);
   }
   if (from && from.containerType === opts.containerType && (from.containerId ?? null) !== cid) {
     db.query(

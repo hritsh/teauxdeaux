@@ -18,6 +18,7 @@
   const children = $derived(item ? store.children(item.id) : []);
   const doneCount = $derived(children.filter(c => c.status === 'done').length);
   const lists = $derived(store.state?.listsByItem[row.itemId] ?? []);
+  const cats = $derived(store.state?.categoriesByItem[row.itemId] ?? []);
   const hasNotes = $derived(!!item?.note_preview);
   const texture = $derived(item?.texture ?? store.state?.listTextureByItem[row.itemId] ?? null);
   const s = $derived(store.settings);
@@ -53,6 +54,9 @@
 
   const dp = $derived(daypart(item?.daypart));
   const compact = $derived(s['view.compact'] === 'true');
+  // 'truncate' clips with an ellipsis and reveals the whole thing on hover;
+  // 'wrap' just lets it flow onto another line.
+  const overflowMode = $derived(s['compact.overflow'] ?? 'truncate');
 
   function startEdit(e?: Event) {
     e?.stopPropagation();
@@ -129,6 +133,8 @@
     class:ghost={hidden}
     class:pop={justDone}
     class:compact
+    class:trunc={compact && overflowMode === 'truncate'}
+    class:flow={compact && overflowMode === 'wrap'}
     style:--bg={cardBg}
     style:--outline={item.checkbox_color ? `var(--c-${item.checkbox_color})` : 'transparent'}
     class:outlined={s['show.colors'] === 'true' && !!item.checkbox_color}
@@ -257,6 +263,17 @@
                           menu = { x: r.left - 150, y: r.bottom + 4 }; }}>⋯</button>
     </div>
 
+    <!-- The category staples to the opposite corner from priority: same vocabulary,
+         different corner, so the two never read as one group. -->
+    {#if s['show.emoji'] === 'true' && cats.length && depth === 0}
+      <span class="cat-badges">
+        {#each cats as c}
+          <span class="cat-badge" class:tinted={!!c.color}
+            style:--cb={c.color ? `var(--c-${c.color})` : 'var(--surface)'}>{c.name}</span>
+        {/each}
+      </span>
+    {/if}
+
     {#if children.length && !item.collapsed}
       <ul class="children">
         {#each children as child (child.id)}
@@ -309,7 +326,7 @@
     position: relative;
     list-style: none;
     padding: 6px 8px;
-    margin: 0 var(--gutter) 13px;   /* room for the badge that staples over the top edge */
+    margin: 0 var(--gutter) 16px;   /* room for the badges stapled over both edges */
     border-radius: 5px;
     background: var(--bg);
     cursor: pointer;
@@ -414,6 +431,23 @@
   .badge.vurgent  { background: var(--danger); color: #fff; transform: rotate(-5deg); letter-spacing: -.04em; }
   .badge.important{ background: var(--accent); color: var(--accent-ink); transform: rotate(3deg); }
 
+  .cat-badges {
+    position: absolute; bottom: -9px; right: 10px; z-index: 2;
+    display: flex; gap: 4px; max-width: calc(100% - 24px);
+  }
+  .cat-badge {
+    font-family: var(--display); font-size: 9.5px; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase;
+    padding: 1px 6px; border-radius: 5px;
+    border: var(--bw) solid var(--line);
+    box-shadow: 2px 2px 0 var(--shadow);
+    background: var(--surface); color: var(--ink);
+    transform: rotate(-2deg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .cat-badge.tinted { background: var(--cb); }
+  .card.compact .cat-badges { bottom: -8px; right: 8px; }
+
   /* A second ring, offset outside the border — the user's own highlight. */
   .card.outlined { outline: 3px solid var(--outline); outline-offset: 2px; }
 
@@ -447,23 +481,35 @@
        · clamps the title to one line,
        · halves the padding and the gap between cards.
      Same type, roughly half the height. */
-  .card.compact { padding: 3px 8px; margin-bottom: 6px; }
-  /* Never wrap in compact: the title gives up width first (it has an ellipsis),
-     so the row stays one line however long the title or how many tags there are. */
-  .card.compact .line { align-items: center; gap: 7px; flex-wrap: nowrap; }
+  .card.compact { padding: 3px 8px; margin-bottom: 12px; }
+  .card.compact .line { align-items: center; gap: 7px; flex-wrap: nowrap; min-width: 0; }
   .card.compact .title {
     font-size: 14px;                     /* unchanged — this is the point */
     line-height: 1.3;
     flex: 1 1 0%; min-width: 0;          /* shrinks before the metadata does */
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+
+  /* Truncate: one line with an ellipsis, and the full text on hover. The card grows
+     downward from its own top edge, so the pointer stays on it while it expands. */
+  .card.trunc .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.trunc:hover, .card.trunc:focus-within { z-index: 4; }
+  .card.trunc:hover .title,
+  .card.trunc:focus-within .title { white-space: normal; overflow: visible; }
+  .card.trunc:hover .line,
+  .card.trunc:focus-within .line { flex-wrap: wrap; align-items: flex-start; }
+
+  /* Flow: just let it wrap. Cards vary in height; nothing is ever hidden. */
+  .card.flow .line { flex-wrap: wrap; align-items: flex-start; }
+  .card.flow .title { white-space: normal; }
   /* metadata joins the title's row instead of opening a second one */
   .card.compact .meta {
     margin: 0; padding: 0;
-    flex: 0 0 auto; flex-wrap: nowrap; gap: 5px;   /* rides alongside the title */
+    flex: 0 1 auto; flex-wrap: nowrap; gap: 5px;   /* rides alongside the title */
+    min-width: 0; overflow: hidden;
   }
-  /* Subtasks keep their own line so a parent's progress stays readable. */
-  .card.compact .children .meta { flex-wrap: nowrap; }
+  .card.flow .meta, .card.trunc:hover .meta, .card.trunc:focus-within .meta {
+    flex: 1 0 100%; overflow: visible; flex-wrap: wrap;
+  }
   .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
   .card.compact .tag { max-width: 84px; padding: 0 4px; }
   .card.compact .badges { top: -8px; right: 8px; }

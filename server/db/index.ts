@@ -35,6 +35,12 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   'lists.sort': 'custom',
   // Denser cards, for when the board is full.
   'view.compact': 'false',
+  // What a compact card does with a title that does not fit:
+  // 'truncate' → ellipsis, full text on hover; 'wrap' → flow onto another line.
+  'compact.overflow': 'truncate',
+  // Where the Inbox lives: 'pinned' keeps its own column beside the days;
+  // 'floating' folds it into the floating tray panel as one of its tabs.
+  'inbox.place': 'pinned',
 };
 
 export function openDb(path?: string): Database {

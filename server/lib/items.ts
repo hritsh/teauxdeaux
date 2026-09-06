@@ -173,10 +173,10 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     containerType: 'important', mode: impMode,
     includeWontDo: showWontDo, sinkCompleted: sink,
   });
-  // The Inbox is where anything undated and unfiled lands — quick captures, and
-  // later anything pulled from TickTick that has no home here yet.
-  const inboxRows = visiblePlacements(db, {
-    containerType: 'inbox', mode: 'all',
+  // Trays: the Inbox plus any other holding tab. One query serves all of them.
+  const trays = db.query('SELECT * FROM tray WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
+  const trayRows = visiblePlacements(db, {
+    containerType: 'inbox', mode: 'all', containerIds: trays.map(t => t.id),
     includeWontDo: showWontDo, sinkCompleted: sink, chronological: false,
   });
 
@@ -200,7 +200,7 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   });
 
   // Every item referenced anywhere, plus the children of any of them.
-  const referenced = new Set([...dayRows, ...impRows, ...subRows, ...inboxRows].map(r => r.item_id));
+  const referenced = new Set([...dayRows, ...impRows, ...subRows, ...trayRows].map(r => r.item_id));
   const items: Record<string, any> = {};
   const collect = (id: string) => {
     if (items[id]) return;
@@ -231,6 +231,10 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   const listColorByItem: Record<string, string> = {};
   const listTextureByItem: Record<string, string> = {};
   const byId = Object.fromEntries(sublists.map(s => [s.id, s]));
+  const catById = Object.fromEntries(categories.map(c => [c.id, c]));
+  // Which categories an item belongs to, via the lists it is filed in. Deduped,
+  // because two lists in the same category should not stamp the card twice.
+  const categoriesByItem: Record<string, { id: string; name: string; color: string | null }[]> = {};
   for (const r of db.query(
     // created_at alone is not a total order — two placements written in the same
     // millisecond would tie, and "most recently filed wins" would flake. The
@@ -245,6 +249,12 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     if (sl.emoji) (emojiByItem[r.item_id] ||= []).push(sl.emoji);
     if (sl.color) listColorByItem[r.item_id] = sl.color;
     if (sl.texture) listTextureByItem[r.item_id] = sl.texture;
+
+    const cat = catById[sl.category_id];
+    if (cat) {
+      const seen = (categoriesByItem[r.item_id] ||= []);
+      if (!seen.some(c => c.id === cat.id)) seen.push({ id: cat.id, name: cat.name, color: cat.color });
+    }
   }
 
   // A one-line preview so a card can advertise that it has notes, and show them on
@@ -281,12 +291,13 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     childrenByParent,
     emojiByItem,
     listsByItem,
+    categoriesByItem,
     listColorByItem,
     listTextureByItem,
     appearances,
     hiddenPlacements: [...hidden],
     important: column('important', null, impRows),
-    inbox: column('inbox', null, inboxRows),
+    trays: trays.map(t => ({ ...t, ...column('inbox', t.id, trayRows) })),
     days: dates.map(d => column('day', d, dayRows)),
     categories: categories.map(c => ({
       ...c,

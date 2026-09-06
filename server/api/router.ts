@@ -155,6 +155,37 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
       }
     }
 
+    // ── trays (the Inbox and its sibling tabs) ────────────────────────────
+    if (seg[0] === 'trays') {
+      if (m === 'GET') return json(db.query('SELECT * FROM tray WHERE deleted_at IS NULL ORDER BY sort_order').all());
+      if (m === 'POST') {
+        const b = await body();
+        const id = newId();
+        db.query('INSERT INTO tray (id, name, emoji, built_in, sort_order, created_at) VALUES (?,?,?,?,?,?)')
+          .run(id, b.name ?? 'Tray', b.emoji ?? null, 0, nextOrder(db, 'tray'), Date.now());
+        return json({ id }, 201);
+      }
+      if (m === 'PATCH' && seg[1]) {
+        const b = await body();
+        for (const k of ['name', 'emoji'] as const)
+          if (b[k] !== undefined) db.query(`UPDATE tray SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
+        if (b.beforeId !== undefined || b.afterId !== undefined) {
+          const key = (id: string | null) =>
+            id ? ((db.query('SELECT sort_order FROM tray WHERE id = ?').get(id) as any)?.sort_order ?? null) : null;
+          db.query('UPDATE tray SET sort_order = ? WHERE id = ?')
+            .run(keyBetween(key(b.beforeId ?? null), key(b.afterId ?? null)), seg[1]);
+        }
+        return json(db.query('SELECT * FROM tray WHERE deleted_at IS NULL ORDER BY sort_order').all());
+      }
+      if (m === 'DELETE' && seg[1]) {
+        const t = db.query('SELECT built_in FROM tray WHERE id = ?').get(seg[1]) as any;
+        // Capture must always have somewhere guaranteed to land.
+        if (t?.built_in) return json({ error: 'this tab cannot be deleted' }, 422);
+        db.query('UPDATE tray SET deleted_at = ? WHERE id = ?').run(Date.now(), seg[1]);
+        return noContent();
+      }
+    }
+
     // ── settings ──────────────────────────────────────────────────────────
     if (seg[0] === 'settings') {
       if (m === 'GET') return json(getSettings(db));
@@ -382,7 +413,7 @@ export function applyCapture(
   } else if (!filed) {
     // Undated, unflagged and unfiled. The Inbox exists exactly so this has a home
     // instead of vanishing — it is the "saved it and never saw it again" fix.
-    place(db, { itemId: item.id, containerType: 'inbox', containerId: null });
+    place(db, { itemId: item.id, containerType: 'inbox', containerId: 'inbox' });
   }
 
   return detail(db, item.id);
@@ -432,7 +463,7 @@ function categoryTree(db: Database) {
   return cats.map(c => ({ ...c, sublists: subs.filter(s => s.category_id === c.id) }));
 }
 
-function nextOrder(db: Database, table: 'category' | 'sublist'): string {
+function nextOrder(db: Database, table: 'category' | 'sublist' | 'tray'): string {
   const last = db.query(`SELECT sort_order FROM ${table} ORDER BY sort_order DESC LIMIT 1`).get() as any;
   return keyBetween(last?.sort_order ?? null, null);
 }

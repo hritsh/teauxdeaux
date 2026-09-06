@@ -17,11 +17,12 @@ The whole board in one request. `days` is capped at 400.
   "childrenByParent":{ "<parentId>": ["<childId>"] },
   "emojiByItem":     { "<id>": ["📕"] },              // from the lists it is filed in
   "listsByItem":     { "<id>": [{ "id", "name", "emoji", "color" }] },  // the tag chips
+  "categoriesByItem":{ "<id>": [{ "id", "name", "color" }] },          // the bottom badge
   "listTextureByItem": { "<id>": "stripes" },
   "listColorByItem": { "<id>": "amber" },            // newest filed list wins
   "appearances":     { "<id>": [{ "type": "day", "id": "2026-09-07" }] },
   "hiddenPlacements":[12, 34],                       // hidden by the redundancy filter
-  "inbox":           { "key", "containerType", "containerId", "rows": [...] },
+  "trays":           [ { …column, "id", "name", "emoji", "built_in" } ],
   "important":       { … },
   "days":            [ { … }, … ],
   "categories":      [ { "id", "name", "color",
@@ -63,6 +64,14 @@ A `row` is `{ placementId, itemId, sortOrder }`.
 | `POST` | `/api/sublists` | `{ categoryId, name, emoji?, color? }` |
 | `PATCH` | `/api/sublists/:id` | `{ name?, emoji?, color?, texture?, categoryId?, beforeId?, afterId?, restore? }` |
 | `DELETE` | `/api/sublists/:id` | soft delete |
+
+## Trays
+
+| Method | Path | Body |
+|---|---|---|
+| `GET` `POST` | `/api/trays` | `{ name, emoji? }` |
+| `PATCH` | `/api/trays/:id` | `{ name?, emoji?, beforeId?, afterId? }` |
+| `DELETE` | `/api/trays/:id` | **422** for a built-in tray |
 
 ## Capture
 

@@ -18,6 +18,14 @@ export interface Item {
 export interface Row { placementId: number; itemId: string; sortOrder: string }
 export interface Column { key: string; containerType: ContainerType; containerId: string | null; rows: Row[] }
 
+export interface Tray extends Column {
+  id: string;
+  name: string;
+  emoji: string | null;
+  /** Built-in trays can be renamed but not closed — capture must always have a home. */
+  built_in: number;
+}
+
 export interface Sublist extends Column {
   id: string;
   name: string;
@@ -38,12 +46,13 @@ export interface State {
   childrenByParent: Record<string, string[]>;
   emojiByItem: Record<string, string[]>;
   listsByItem: Record<string, { id: string; name: string; emoji: string | null; color: string | null }[]>;
+  categoriesByItem: Record<string, { id: string; name: string; color: string | null }[]>;
   listColorByItem: Record<string, string>;
   listTextureByItem: Record<string, string>;
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;
   hiddenPlacements: number[];
   important: Column;
-  inbox: Column;
+  trays: Tray[];
   days: Column[];
   categories: { id: string; name: string; color: string | null; sublists: Sublist[] }[];
 }
@@ -59,6 +68,7 @@ class Store {
   toast = $state<{ text: string; undo?: () => void } | null>(null);
 
   activeCategory = $state<string | null>(null);
+  activeTray = $state<string | null>(null);
   openItemId = $state<string | null>(null);
   capturing = $state(false);
   showSettings = $state(false);

@@ -68,6 +68,18 @@ unplace, and any `is_important` update. They must never be able to disagree.
 priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
 Badges are positioned over the card's top edge, outside the content box.
 
+**Columns pin `min-width: 0`.** A flex item defaults to `min-width: auto` = min-content,
+so one long card would override the fixed basis and stretch the column. This applies to
+`.day`, `.pinned` and `.list`.
+
+**Never read a value inside an `$effect` that also writes it.** The tray panel restored
+its position that way and looped until Svelte threw `effect_update_depth_exceeded`,
+blanking the page. Restore at initialisation instead; the route is `ssr = false`, so
+`localStorage` is available there.
+
+**Trays** are rows in `tray`, addressed as `container_type = 'inbox'` with
+`container_id = <tray id>`. Built-ins (`inbox`, `later`) cannot be deleted.
+
 **Textures** (`item.texture`, `sublist.texture`) are a colour-independent second axis,
 rendered as CSS gradients in an absolutely-positioned `.tex` layer inside the card — not
 as a class on the card itself, which would collide with its own class list.
@@ -180,9 +192,9 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 139 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 151 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
-browser and asserts 21 interaction behaviours, and `verify3.mjs` a further 23
+browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 21 more
 (Important round-tripping, the All view and its sorts, list reordering and deletion,
 the drag bin, parsing inside the tag field) (inline rename vs open, copy/move
 drag semantics, won't-do, tag picker, emoji picker, list moves, the divider, infinite
