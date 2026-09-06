@@ -170,6 +170,15 @@ Two stages, and **stage 1 never waits for stage 2**.
 `/api/ingest` is the single endpoint behind ⌘K, Raycast, Shortcuts and the shell. Do not
 add a client-specific route.
 
+## Skins
+
+`data-skin="notebook"` on the root is a second skin, **orthogonal to `data-theme`**.
+It is mostly token overrides (`--bw`, `--lift`, `--display`, `--tex-ink`, the palette),
+so components need no skin branches. The explicit rules at the bottom of `app.css` use
+`!important` on purpose: Svelte's hash class makes component selectors tie with anything
+a skin layer can write, and ties resolve by stylesheet order. Do not try to win those on
+specificity — the first attempt did, and lost every one.
+
 ## Colours
 
 Card background precedence: the item's own `bg_color` → the colour of the list it is

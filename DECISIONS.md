@@ -400,3 +400,32 @@ screenshot caught it. `verify4.mjs` now asserts a handful of load-bearing declar
 are actually in effect (hover tools hidden and click-through, the subtask counter
 unbreakable, the caret sized, tags right-aligned, cards bordered and shadowed). Rules
 that quietly vanish are now a test failure.
+
+---
+
+## Eighth pass
+
+**Skin is a separate axis from theme.** Light/dark says what the room is lit like; the
+skin says how loud the app should be. Collapsing them into one four-way picker would
+have meant "notebook" implying "light", which is wrong — a quiet dark board is a
+perfectly reasonable thing to want at night. So `data-skin` sits alongside `data-theme`
+and each has its own dark palette.
+
+**The skin is token overrides first, explicit rules only where forced.** `--bw: 1px`,
+`--lift: 0`, `--display: var(--font)`, `--tex-ink: transparent` do most of the work with
+no component aware that a second skin exists. Only declarations that fight a literal
+value in a component — a `rotate(-5deg)`, a `2px 2px 0` shadow — need naming.
+
+**Those overrides use `!important`, deliberately.** Svelte scopes component selectors by
+adding a hash class, so a component's `.badge.urgent` carries the same specificity as
+anything reasonable a skin layer can write. The two tie, and the winner is decided by
+stylesheet order — which is not something a user-selected skin should hinge on. Cascade
+layers cannot rescue this either: unlayered component styles beat layered ones, so
+putting the skin in a layer would make it lose by construction. The first attempt used
+plain specificity and lost every tie: badges stayed filled blobs, tags stayed boxed, the
+active tab stayed a black pill. `!important` is confined to one clearly-labelled block
+and is the correct tool for exactly this.
+
+**Nothing is removed in notebook, only turned down.** A skin that hides features is a
+different app with the same data. Colour still communicates — it just moves from a fill
+to a rule down the margin. Priority still reads — it is a mark instead of a staple.

@@ -126,6 +126,41 @@ ok('columns keep a fixed width in every mode',
      && (await style('.card.brut', 'boxShadow') ?? '').includes('px'));
 }
 
+// ── the notebook skin ────────────────────────────────────────────────────
+{
+  const style = (sel, prop) => page.locator(sel).first().evaluate(
+    (el, p) => getComputedStyle(el)[p], prop).catch(() => null);
+
+  await set({ 'view.skin': 'notebook' });
+  ok('the skin applies to the document root',
+     await page.evaluate(() => document.documentElement.dataset.skin) === 'notebook');
+  ok('cards lose their border and shadow',
+     (await style('.card.brut', 'borderTopColor')) === 'rgba(0, 0, 0, 0)'
+     && !(await style('.card.brut', 'boxShadow') ?? '').includes('2px 2px'));
+  ok('the ground is ruled, not gridded',
+     (await style('.board-grid', 'backgroundImage') ?? '').includes('repeating-linear-gradient'));
+  ok('priority is a mark, not a filled staple',
+     (await style('.badge', 'backgroundColor')) === 'rgba(0, 0, 0, 0)'
+     && (await style('.badge', 'transform')) === 'none');
+  ok('metadata is plain text', (await style('.tag', 'backgroundColor')) === 'rgba(0, 0, 0, 0)'
+     && (await style('.tag', 'borderTopWidth')) === '0px');
+  ok('a card keeps its colour as a margin rule',
+     (await style('.card', 'boxShadow') ?? '').includes('inset'));
+  ok('it is a separate axis from light/dark — dark notebook still reads',
+     await (async () => {
+       await page.emulateMedia({ colorScheme: 'dark' });
+       await page.waitForTimeout(250);
+       const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+       await page.emulateMedia({ colorScheme: 'light' });
+       return bg !== 'rgb(251, 250, 245)';
+     })());
+
+  await set({ 'view.skin': 'board' });
+  ok('switching back restores the board',
+     await page.evaluate(() => !document.documentElement.dataset.skin)
+     && (await style('.card.brut', 'boxShadow') ?? '').includes('px'));
+}
+
 // ── the floating tray panel ──────────────────────────────────────────────
 {
   const panel = page.locator('.panel');

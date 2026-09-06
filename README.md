@@ -44,8 +44,8 @@ Click a card's **title** to rename it in place; click **anywhere else** to open 
 for inline tag / won't-do / more. Drag to move — within a kind of container it moves,
 across kinds it copies. Drag anything onto the bin that appears to delete it.
 
-`⌘K` capture · `t` today · `[` `]` scroll · `d` theme · `c` compact · `w` won't-do ·
-`,` settings · `↵` open · `⇧↵` subtask · `⌘⌫` delete
+`⌘K` capture · `t` today · `[` `]` scroll · `d` theme · `n` notebook skin · `c` compact ·
+`w` won't-do · `,` settings · `↵` open · `⇧↵` subtask · `⌘⌫` delete
 
 ## Documentation
 
@@ -63,7 +63,8 @@ across kinds it copies. Drag anything onto the bin that appears to delete it.
 Built and verified: Inbox and Important, an indefinitely scrolling timeline, three task
 states plus soft delete, drag with copy/move semantics, subtasks, categories and lists
 with emoji and colour, inline everything, detail popup, notes editor, reminders, ⌘K with
-both parse stages, `/api/ingest` + Raycast, light and dark themes, compact mode.
+both parse stages, `/api/ingest` + Raycast, light and dark themes, a **notebook skin**
+for when the board is too loud, and compact mode.
 
 The AI pass is wired and working but **off** — the local parse handles what you type,
 instantly and for free. Set `provider = "openai-compatible"` in the config to enable it.

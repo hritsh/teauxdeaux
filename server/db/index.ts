@@ -35,6 +35,9 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   'lists.sort': 'custom',
   // Denser cards, for when the board is full.
   'view.compact': 'false',
+  // Which skin: 'board' is the neobrutalist whiteboard; 'notebook' is ruled paper
+  // with the volume turned all the way down. Orthogonal to light/dark.
+  'view.skin': 'board',
   // What a compact card does with a title that does not fit:
   // 'truncate' → ellipsis, full text on hover; 'wrap' → flow onto another line.
   'compact.overflow': 'truncate',

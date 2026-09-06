@@ -248,6 +248,22 @@ before you have asked for it is worse than one extra click.
 the days (and the panel shows only the other trays), or `floating` folds it into the
 panel as its first tab and gives the width back to the timeline.
 
+## 3b. Skins
+
+Two skins, on an axis **orthogonal to light/dark** — so notebook works in the dark, and
+board works in daylight. Set with `view.skin`, or `n`.
+
+- **board** (default) — the neobrutalist whiteboard: graph-paper ground, 2px borders,
+  hard offset shadows, saturated colour, a display face, priority stapled over the card's
+  edge.
+- **notebook** — ruled paper: horizontal rules only, one typeface, hairlines instead of
+  borders, no shadows, muted colour, chrome reduced to text and underlines. A card's
+  colour survives as a **rule down its left margin**; priority becomes a plain `!`, `‼`
+  or `★`; metadata and tags become plain text; textures are off.
+
+Nothing is removed between them — every affordance is in the same place, just turned
+down. Most of the skin is token overrides, so components need no skin-specific branches.
+
 ## 4. Categories and lists
 
 - A **category** holds many **sublists**. A sublist is the app's only tag concept: an
@@ -397,6 +413,7 @@ which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
 | `wontdo.show` | bool (default **true**) | won't-do visible |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `important.red` | bool | important items auto-paint red |
+| `view.skin` | `board` \| `notebook` | how loud the app is — see below |
 | `view.compact` | bool | denser cards |
 | `compact.overflow` | `truncate` \| `wrap` | what a too-long compact title does |
 | `inbox.place` | `pinned` \| `floating` | Inbox as its own column, or a tab in the panel |
@@ -415,7 +432,7 @@ are per-browser rather than per-user.
 | `⌘K` | quick capture |
 | `t` | scroll to today |
 | `[` `]` | scroll the timeline |
-| `d` | cycle theme · `c` compact rows |
+| `d` | cycle theme · `c` compact rows · `n` notebook skin |
 | `w` | toggle won't-do visibility |
 | `,` | settings |
 | `↵` | open the focused card · `⇧↵` add a subtask |

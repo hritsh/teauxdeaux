@@ -27,6 +27,17 @@
     const savedSplit = Number(localStorage.getItem('split'));
     if (savedSplit >= 20 && savedSplit <= 85) splitPct = savedSplit;
   });
+  // The skin is a stored preference (it says how the app should look), while the
+  // theme follows the device. Different axes, so they are kept apart.
+  $effect(() => {
+    const skin = store.settings['view.skin'] ?? 'board';
+    if (skin === 'board') document.documentElement.removeAttribute('data-skin');
+    else document.documentElement.dataset.skin = skin;
+  });
+
+  const toggleSkin = () =>
+    store.setSetting('view.skin', store.settings['view.skin'] === 'notebook' ? 'board' : 'notebook');
+
   function applyTheme(t: typeof theme) {
     if (t === 'system') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.dataset.theme = t;
@@ -138,6 +149,7 @@
       case ']': daysEl?.scrollBy({ left:  daysEl.clientWidth * 0.8, behavior: 'smooth' }); break;
       case ',': store.showSettings = !store.showSettings; break;
       case 'd': cycleTheme(); break;
+      case 'n': toggleSkin(); break;
       case 'c': store.setSetting('view.compact', store.settings['view.compact'] === 'true' ? 'false' : 'true'); break;
       case 'w': store.setSetting('wontdo.show', store.settings['wontdo.show'] === 'true' ? 'false' : 'true'); break;
     }

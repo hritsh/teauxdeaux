@@ -191,3 +191,30 @@ clamps the title to one line with an ellipsis (the title yields width first, so 
 row never wraps), and halves the padding and the gap.
 
 Measured: **59px → 28px per card, ~7 → ~13 per column, 86% more, at an unchanged 14px.**
+
+---
+
+## The notebook skin
+
+A second skin on an axis orthogonal to light/dark, for when the board is too much. Not a
+reduced feature set — every affordance stays exactly where it was — just the volume
+turned down.
+
+| | board | notebook |
+|---|---|---|
+| ground | graph-paper grid | horizontal rules only |
+| card | 2px border, hard offset shadow, filled colour | no border, no shadow, colour as a **left margin rule** |
+| priority | stapled badge, bordered, rotated | a plain `!` `‼` `★` in colour |
+| tags & metadata | bordered pills | plain text |
+| chrome | filled tabs, bordered buttons | text with an underline for the active tab |
+| type | Space Grotesk for structure + Inter Tight | one typeface, ordinary weights |
+| textures | on | off |
+
+`--paper` `#FBFAF5` warm, `--line` `#D9D6CC` hairline, `--accent` `#4B5AA8` muted, and a
+dark variant of each. Card colours become pale washes, which mostly show as that margin
+rule.
+
+Almost all of it is token overrides — `--bw: 1px`, `--lift: 0`, `--display: var(--font)`,
+`--tex-ink: transparent` — so components carry no skin-specific branches. Only the
+declarations that fight a literal component value (a rotation, an offset shadow) need an
+explicit rule.

@@ -48,6 +48,22 @@
     </section>
 
     <section>
+      <h3>Look</h3>
+      <div class="opt">
+        <span>Skin <kbd>n</kbd></span>
+        <select value={s['view.skin']}
+          onchange={(e) => store.setSetting('view.skin', (e.target as HTMLSelectElement).value)}>
+          <option value="board">board — bold, bordered, colourful</option>
+          <option value="notebook">notebook — ruled paper, no distractions</option>
+        </select>
+      </div>
+      <p class="explain">
+        The skin is how loud the app is; the theme is light or dark. They are separate,
+        so notebook works in the dark too.
+      </p>
+    </section>
+
+    <section>
       <h3>Behaviour</h3>
       <label class="opt"><span>Completed items sink to the bottom</span>
         <input type="checkbox" checked={s['completed.sink'] === 'true'} onchange={() => toggle('completed.sink')} /></label>
@@ -119,7 +135,7 @@
         <li><kbd>⌘K</kbd> quick capture</li>
         <li><kbd>t</kbd> scroll to today</li>
         <li><kbd>[</kbd> <kbd>]</kbd> scroll the timeline</li>
-        <li><kbd>d</kbd> cycle theme · <kbd>c</kbd> compact rows</li>
+        <li><kbd>d</kbd> cycle theme · <kbd>c</kbd> compact rows · <kbd>n</kbd> notebook skin</li>
         <li><kbd>w</kbd> toggle won't-do</li>
         <li><kbd>,</kbd> settings</li>
         <li><kbd>↵</kbd> open an item · <kbd>⇧↵</kbd> add a subtask</li>
