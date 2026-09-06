@@ -254,3 +254,53 @@ mode that hides information is just a different view wearing a toggle.
 this file stays the "why". `CLAUDE.md` keeps only the rules that must not be broken.
 Splitting them means the spec can be read start to finish without rationale
 interrupting it, and the rationale can grow without bloating the spec.
+
+---
+
+## Fifth pass
+
+**The notification spam was a test-isolation bug of mine.** `loadConfig()` cached into a
+single module-level slot, and `bun test` runs every file in one process — so whichever
+test file loaded config first won, and the reminder suite's `osascript = false` was
+never read. Every `bun test` run fired real macOS notifications. Fixed three ways: the
+cache is keyed by config path, `osascript` now defaults to **off** (the preferred
+delivery path is TickTick's own mobile notification, and an unasked-for banner is worse
+than a missed one), and `notifyMac` hard-refuses under test whatever the config says.
+
+**Compact mode stopped shrinking the type.** The first attempt scaled the font down,
+which bought 29% density and spent legibility — the one thing a planning surface cannot
+spend. Almost all of a card's height is actually vertical padding, the gap to the next
+card, and the *second row* the metadata sits on. Collapsing metadata onto the title's
+row, clamping the title to one line, and halving the padding gives **86% more items at
+an unchanged 14px**. The markup is shared: `.line` wraps, and the metadata takes a
+full-width flex basis normally and a content basis in compact, so there is one branch
+rather than two layouts.
+
+**Notes became visible from the board.** A card with notes shows a small glyph, and
+hovering for ~380ms floats the note itself. The preview is `pointer-events: none` so it
+cannot steal the hover that opened it, and the server ships a 400-character plain-text
+preview in the state payload so there is no round trip. Notes you cannot see are notes
+you never read again, which is the exact failure this app was built to fix — advertising
+them on the card is closing that loop.
+
+**Textures are a second axis because colour runs out.** There are only so many
+distinguishable tints, and two lists that both want "blue-ish" end up identical. A
+pattern multiplies the combinations and, unlike colour, still works for anyone who
+cannot separate those two hues. Drawn with CSS gradients rather than images, tuned off
+`--ink` so each theme picks its own contrast, and layered in its own absolutely
+positioned element so it composes with any background colour instead of fighting the
+card's class list.
+
+**The list's name shows, not just its emoji.** An emoji alone is a rebus — fine once you
+have memorised it, useless before that and ambiguous between similar glyphs. The chip
+now carries emoji *and* name, tinted with the list's colour; compact drops the name only
+when there is an emoji to stand in for it.
+
+**`↗N` is gone.** It answered a question nobody asks from the board ("how many other
+places is this?"). The information still exists in the detail popup's "Appears in", and
+the context menu still offers "remove from this day", which is what the counter was
+really there to hint at.
+
+**Night got its own token rather than a hue.** Every other daypart maps to a colour from
+the palette; night maps to near-black with inverted ink, because "night" reading as
+sky-blue was mildly absurd.

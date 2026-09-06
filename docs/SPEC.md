@@ -125,7 +125,14 @@ Two booleans drive everything, and map explicitly to TickTick:
 Badges are **stapled over the card's top-right edge**, outside the content box, so
 priority reads from across the board without competing with the title.
 
-### Colour
+### Notes on a card
+
+A card with notes shows a small three-line glyph. **Hovering the card for ~380ms
+reveals the note itself** in a floating preview (up to 8 lines, `pointer-events: none`
+so it can never steal the hover that opened it). Notes you cannot see are notes you
+never read again — the whole reason this app exists.
+
+### Colour and texture
 
 Colours are stored as **token names** (`red`, `orange`, `amber`, `lime`, `mint`, `sky`,
 `violet`, `pink`), never hex — each resolves to a different value per theme.
@@ -140,6 +147,18 @@ Card background precedence:
 `checkbox_color` draws a **second ring outside the card's border** — a user highlight.
 A **category's** colour tints its tab and its badge in the All view **only**; it never
 reaches cards, because lists already tint those and two levels of tint leaves no signal.
+
+**Textures** (`stripes`, `dots`, `grid`, `hatch`, `checks`) are a second, colour-
+independent axis, settable on an item or on a list (where they flow down like colour).
+Colour alone runs out fast — two lists that both want a blue become indistinguishable —
+and a pattern still reads for anyone who cannot separate those two hues. Drawn with CSS
+gradients, so there are no image requests, and tuned off `--ink` so each theme gets its
+own contrast.
+
+### Tags
+
+The list **is** the tag. An item filed in a list carries that list's **name and emoji**
+wherever it appears, tinted with the list's colour. There is no separate tag entity.
 
 ---
 
@@ -168,8 +187,12 @@ Two halves split by a **draggable divider** whose position is remembered.
 - The timeline **scrolls indefinitely** in both directions: it loads today−7 to
   today+27 and extends 14 days at whichever end you approach, compensating scroll
   position on prepend so the view never jumps. Bounded at 400 columns.
-- **Compact mode** (`view.compact`, `c`) tightens padding, type and the daypart badge —
-  about **29% more items** visible per column.
+- **Compact mode** (`view.compact`, `c`) **keeps the type at full size** and instead
+  collapses the metadata onto the title's own row, clamps the title to one line with an
+  ellipsis, and halves the padding and inter-card gap. Result: **86% more items** per
+  column at an unchanged 14px. Shrinking the type was the earlier approach and it was
+  wrong — it bought a few pixels and spent legibility, which is the one thing a planning
+  surface cannot spend.
 
 ---
 
@@ -283,7 +306,9 @@ Delivery, in order of preference:
 1. **Push to TickTick** so their mobile app fires it — reaches you away from the laptop.
    *(Depends on Phase 0 Q8; not yet verified.)*
 2. **macOS notification** from the server via `osascript` — works with the tab closed.
-   *(Verified working.)*
+   **Off by default** (`[reminders] osascript`): the preferred path is TickTick's own
+   mobile notification, and an unasked-for banner is worse than a missed one. Verified
+   working when enabled, and hard-guarded off under test.
 3. **Browser Notification API** — only useful when the tab is already focused.
 
 ---

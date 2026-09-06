@@ -84,8 +84,18 @@ await page.waitForSelector('.card');
      nums.every((v, i) => i === 0 || nums[i - 1] >= v), JSON.stringify(nums));
   await page.selectOption('#lists-sort', 'recent');
   await page.waitForTimeout(600);
-  const order2 = await page.locator('.list .name').allInnerTexts();
-  ok('sorting by recently-added gives a different order', JSON.stringify(order2) !== JSON.stringify(order0));
+  // Assert the ordering property itself. "differs from custom order" can coincide.
+  const recency = await page.evaluate(async () => {
+    const names = [...document.querySelectorAll('.list .name')].map(n => n.textContent.trim());
+    const tree = await (await fetch('/api/categories')).json();
+    const by = Object.fromEntries(tree.flatMap(c => c.sublists).map(s => [s.name, s.id]));
+    const state = await (await fetch('/api/state?start=2020-01-01&days=1')).json();
+    const meta = Object.fromEntries(state.categories.flatMap(c => c.sublists)
+      .map(s => [s.id, s.last_added_at ?? 0]));
+    return names.map(n => meta[by[n]] ?? 0);
+  });
+  ok('recently-added sorts newest first',
+     recency.every((v, i) => i === 0 || recency[i - 1] >= v), JSON.stringify(recency));
   await page.selectOption('#lists-sort', 'custom');
   await page.waitForTimeout(600);
 }
@@ -181,6 +191,64 @@ await page.waitForSelector('.card');
   ok('important items can auto-paint red', red !== 'rgb(255, 255, 255)', red);
   await api('/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
                            body: JSON.stringify({ 'important.red': 'false' }) });
+}
+
+// — notes advertise themselves and preview on hover —
+{
+  await page.locator('.today-btn').click();
+  await page.waitForTimeout(600);
+  const noted = page.locator('.card').filter({ has: page.locator('.has-notes') }).first();
+  ok('cards with notes carry an indicator', await noted.count() === 1);
+  ok('cards without notes do not', await page.locator('.card').count() > await page.locator('.has-notes').count());
+
+  await noted.hover();
+  await page.waitForTimeout(650);
+  const peek = page.locator('.peek');
+  ok('hovering reveals the note itself', await peek.count() === 1);
+  const text = await peek.locator('p').innerText().catch(() => '');
+  ok('…with the note body in it', text.length > 20, `${text.slice(0, 48)}…`);
+  ok('the preview cannot steal the hover that opened it',
+     await peek.evaluate(el => getComputedStyle(el).pointerEvents) === 'none');
+  await page.mouse.move(4, 4);
+  await page.waitForTimeout(300);
+  ok('it goes away when you leave', await page.locator('.peek').count() === 0);
+}
+
+// — the "appears elsewhere" counter is gone —
+ok('no ↗N clutter on cards', await page.locator('.card .quiet').filter({ hasText: '↗' }).count() === 0);
+
+// — night reads dark —
+{
+  const night = page.locator('.chip.daypart.night').first();
+  if (await night.count()) {
+    const bg = await night.evaluate(el => getComputedStyle(el).backgroundColor);
+    const fg = await night.evaluate(el => getComputedStyle(el).color);
+    ok('the night daypart is a dark tag', bg !== fg, `bg ${bg} on ${fg}`);
+  }
+}
+
+// — textures render —
+{
+  const tex = page.locator('.card .tex').first();
+  ok('a list texture paints onto its items', await tex.count() > 0,
+     await tex.evaluate(el => el.className).catch(() => ''));
+}
+
+// — compact keeps the type size —
+{
+  const size = (sel) => page.locator(sel).first().evaluate(el => getComputedStyle(el).fontSize);
+  const before = await size('.card .title');
+  await api('/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                           body: JSON.stringify({ 'view.compact': 'true' }) });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.card');
+  const after = await size('.card .title');
+  const oneLine = await page.locator('.card.compact').first()
+    .evaluate(el => el.querySelector('.line').getBoundingClientRect().height < 26);
+  ok('compact does NOT shrink the type', before === after, `${before} → ${after}`);
+  ok('…it collapses the card to one row instead', oneLine);
+  await api('/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                           body: JSON.stringify({ 'view.compact': 'false' }) });
 }
 
 console.log(errs.length ? '\nCONSOLE ERRORS:\n' + errs.join('\n') : '\nno console errors');

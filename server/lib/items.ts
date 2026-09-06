@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { newId } from './ids.ts';
 import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode } from './placements.ts';
 import { getSettings } from '../db/index.ts';
+import { toPlainText } from './notes.ts';
 import { enqueue } from '../sync/queue.ts';
 
 export type Status = 'open' | 'done' | 'wont_do';
@@ -14,6 +15,7 @@ export interface Item {
   status: Status;
   closed_at: number | null;
   notes_doc: string | null;
+  texture: string | null;
   due_date: string | null;
   daypart: string | null;
   due_time: string | null;
@@ -31,7 +33,7 @@ export interface Item {
 
 const WRITABLE = new Set([
   'type', 'title', 'parent_id', 'status', 'notes_doc', 'due_date', 'daypart', 'due_time',
-  'remind_at', 'is_urgent', 'is_important', 'bg_color', 'checkbox_color', 'collapsed',
+  'remind_at', 'is_urgent', 'is_important', 'bg_color', 'checkbox_color', 'texture', 'collapsed',
 ]);
 
 export function getItem(db: Database, id: string): Item | null {
@@ -225,9 +227,10 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   // is filed in several lists the most recently filed one wins the colour, so the
   // answer is always a single colour rather than an arbitrary pick.
   const emojiByItem: Record<string, string[]> = {};
+  const listsByItem: Record<string, { id: string; name: string; emoji: string | null; color: string | null }[]> = {};
   const listColorByItem: Record<string, string> = {};
-  const emojiOf = Object.fromEntries(sublists.map(s => [s.id, s.emoji]));
-  const colorOf = Object.fromEntries(sublists.map(s => [s.id, s.color]));
+  const listTextureByItem: Record<string, string> = {};
+  const byId = Object.fromEntries(sublists.map(s => [s.id, s]));
   for (const r of db.query(
     // created_at alone is not a total order — two placements written in the same
     // millisecond would tie, and "most recently filed wins" would flake. The
@@ -235,10 +238,20 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     `SELECT p.item_id, p.container_id FROM placement p
       WHERE p.container_type = 'sublist' ORDER BY p.created_at, p.id`,
   ).all() as any[]) {
-    const e = emojiOf[r.container_id];
-    if (e) (emojiByItem[r.item_id] ||= []).push(e);
-    const c = colorOf[r.container_id];
-    if (c) listColorByItem[r.item_id] = c;
+    const sl = byId[r.container_id];
+    if (!sl) continue;
+    // The list itself is the tag: name and emoji both travel with the item.
+    (listsByItem[r.item_id] ||= []).push({ id: sl.id, name: sl.name, emoji: sl.emoji, color: sl.color });
+    if (sl.emoji) (emojiByItem[r.item_id] ||= []).push(sl.emoji);
+    if (sl.color) listColorByItem[r.item_id] = sl.color;
+    if (sl.texture) listTextureByItem[r.item_id] = sl.texture;
+  }
+
+  // A one-line preview so a card can advertise that it has notes, and show them on
+  // hover without a round trip.
+  for (const it of Object.values(items) as any[]) {
+    const text = toPlainText(it.notes_doc);
+    it.note_preview = text ? text.slice(0, 400) : null;
   }
 
   const hidden = hiddenPlacementIds(db, {
@@ -267,7 +280,9 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     items,
     childrenByParent,
     emojiByItem,
+    listsByItem,
     listColorByItem,
+    listTextureByItem,
     appearances,
     hiddenPlacements: [...hidden],
     important: column('important', null, impRows),

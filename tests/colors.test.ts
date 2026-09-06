@@ -134,3 +134,89 @@ describe('list ordering and lifecycle', () => {
     expect(state.body.days[0].rows.map((r: any) => r.itemId)).toContain(item.id);
   });
 });
+
+describe('textures are a second, colour-independent axis', () => {
+  test('a list texture flows to its items, like its colour', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Ship', color: 'sky', texture: 'stripes' });
+    const ship = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Ship');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: ship.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listTextureByItem[item.id]).toBe('stripes');
+    expect(state.body.listColorByItem[item.id]).toBe('sky');
+  });
+
+  test('an item can carry its own texture', async () => {
+    const { body: item } = await call('POST', '/api/items', { title: 'x' });
+    const patched = await call('PATCH', `/api/items/${item.id}`, { texture: 'dots' });
+    expect(patched.body.texture).toBe('dots');
+  });
+
+  test('texture is independent of colour — either can be set alone', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Plain', texture: 'grid' });
+    const plain = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Plain');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: plain.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listTextureByItem[item.id]).toBe('grid');
+    expect(state.body.listColorByItem[item.id]).toBeUndefined();
+  });
+});
+
+describe('lists travel with their items as tags', () => {
+  test('an item carries the list name and emoji, not just the emoji', async () => {
+    const { cat } = await scaffold();
+    await call('PATCH', `/api/sublists/${(await call('GET', '/api/categories')).body[0].sublists[0].id}`,
+               { emoji: '🧾' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists[0];
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listsByItem[item.id]).toEqual([
+      { id: sl.id, name: 'Admin', emoji: '🧾', color: 'amber' },
+    ]);
+  });
+
+  test('an item filed in several lists carries all of them', async () => {
+    const { cat, sl } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Second' });
+    const second = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Second');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+    await call('POST', '/api/placements', { itemId: item.id, containerType: 'sublist', containerId: second.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listsByItem[item.id].map((l: any) => l.name)).toEqual(['Admin', 'Second']);
+  });
+});
+
+describe('notes advertise themselves', () => {
+  const doc = (text: string) => JSON.stringify({
+    type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+
+  test('an item with notes exposes a plain-text preview', async () => {
+    const { body: item } = await call('POST', '/api/items', {
+      title: 'x', containerType: 'day', containerId: '2026-09-07',
+      notes_doc: doc('the sync design lives here'),
+    });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.items[item.id].note_preview).toBe('the sync design lives here');
+  });
+
+  test('an item without notes exposes null, so the indicator stays off', async () => {
+    const { body: item } = await call('POST', '/api/items', {
+      title: 'x', containerType: 'day', containerId: '2026-09-07' });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.items[item.id].note_preview).toBeNull();
+  });
+
+  test('the preview is bounded, so a long note cannot bloat the payload', async () => {
+    const { body: item } = await call('POST', '/api/items', {
+      title: 'x', containerType: 'day', containerId: '2026-09-07',
+      notes_doc: doc('lorem ipsum '.repeat(300)),
+    });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.items[item.id].note_preview.length).toBeLessThanOrEqual(400);
+  });
+});

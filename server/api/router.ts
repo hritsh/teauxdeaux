@@ -124,8 +124,10 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
       if (m === 'POST') {
         const b = await body();
         const id = newId();
-        db.query('INSERT INTO sublist (id, category_id, name, emoji, color, sort_order, created_at) VALUES (?,?,?,?,?,?,?)')
-          .run(id, b.categoryId, b.name ?? 'List', b.emoji ?? null, b.color ?? null, nextOrder(db, 'sublist'), Date.now());
+        db.query(`INSERT INTO sublist (id, category_id, name, emoji, color, texture, sort_order, created_at)
+                  VALUES (?,?,?,?,?,?,?,?)`)
+          .run(id, b.categoryId, b.name ?? 'List', b.emoji ?? null, b.color ?? null,
+               b.texture ?? null, nextOrder(db, 'sublist'), Date.now());
         return json(categoryTree(db), 201);
       }
       if (m === 'PATCH' && seg[1]) {
@@ -134,7 +136,7 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
           db.query('UPDATE sublist SET deleted_at = NULL WHERE id = ?').run(seg[1]);
           return json(categoryTree(db));
         }
-        for (const k of ['name', 'emoji', 'color'] as const)
+        for (const k of ['name', 'emoji', 'color', 'texture'] as const)
           if (b[k] !== undefined) db.query(`UPDATE sublist SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
         // lists move between categories...
         if (b.categoryId) db.query('UPDATE sublist SET category_id = ? WHERE id = ?').run(b.categoryId, seg[1]);

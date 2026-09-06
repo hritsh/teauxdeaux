@@ -9,7 +9,10 @@ export interface Item {
   closed_at: number | null; notes_doc: string | null;
   due_date: string | null; daypart: string | null; due_time: string | null;
   remind_at: number | null; is_urgent: number; is_important: number;
-  bg_color: string | null; checkbox_color: string | null; collapsed: number;
+  bg_color: string | null; checkbox_color: string | null; texture: string | null;
+  collapsed: number;
+  /** First ~400 chars of the note body, so a card can advertise and preview it. */
+  note_preview: string | null;
   created_at: number; updated_at: number; deleted_at: number | null;
 }
 export interface Row { placementId: number; itemId: string; sortOrder: string }
@@ -21,6 +24,7 @@ export interface Sublist extends Column {
   emoji: string | null;
   /** Flows down to every item filed in this list. */
   color: string | null;
+  texture: string | null;
   /** When something was last filed here — drives the "recently added to" sort. */
   last_added_at: number | null;
   /** How many open items it holds — drives the "most unfinished" sort. */
@@ -33,7 +37,9 @@ export interface State {
   items: Record<string, Item>;
   childrenByParent: Record<string, string[]>;
   emojiByItem: Record<string, string[]>;
+  listsByItem: Record<string, { id: string; name: string; emoji: string | null; color: string | null }[]>;
   listColorByItem: Record<string, string>;
+  listTextureByItem: Record<string, string>;
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;
   hiddenPlacements: number[];
   important: Column;

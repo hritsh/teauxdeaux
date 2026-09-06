@@ -38,6 +38,8 @@
   --c-sky:    #CFE6FF;
   --c-violet: #E3D9FF;
   --c-pink:   #FFD6EA;
+  --c-night:  #23232E;      /* the night daypart reads dark, not as another hue */
+  --c-night-ink: #F2F1EC;
 
   --row: 28px;
   --col: 214px;
@@ -88,6 +90,8 @@
     --c-sky:    #1E3C5E;
     --c-violet: #3A2F63;
     --c-pink:   #5A2544;
+    --c-night:  #000000;
+    --c-night-ink: #F2F1EC;
   }
 }
 :root[data-theme='dark'] {
@@ -112,7 +116,43 @@
   --c-sky:    #1E3C5E;
   --c-violet: #3A2F63;
   --c-pink:   #5A2544;
+  --c-night:  #000000;
+  --c-night-ink: #F2F1EC;
   color-scheme: dark;
+}
+
+/* ── textures ──────────────────────────────────────────────────────────────
+   A pattern layered over a colour. Colour alone runs out fast — two lists that both
+   want "blue-ish" become indistinguishable — and a pattern still reads for anyone who
+   cannot separate two hues. Drawn with gradients so there are no image requests, and
+   tuned off --ink so each theme gets its own contrast. */
+:root { --tex-ink: color-mix(in srgb, var(--ink) 13%, transparent); }
+
+.tex-stripes {
+  background-image: repeating-linear-gradient(
+    45deg, var(--tex-ink) 0 2px, transparent 2px 9px);
+}
+.tex-dots {
+  background-image: radial-gradient(var(--tex-ink) 1.4px, transparent 1.5px);
+  background-size: 9px 9px;
+}
+.tex-grid {
+  background-image:
+    linear-gradient(to right,  var(--tex-ink) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--tex-ink) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+.tex-hatch {
+  background-image:
+    repeating-linear-gradient( 45deg, var(--tex-ink) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(-45deg, var(--tex-ink) 0 1px, transparent 1px 7px);
+}
+.tex-checks {
+  background-image:
+    linear-gradient(45deg, var(--tex-ink) 25%, transparent 25% 75%, var(--tex-ink) 75%),
+    linear-gradient(45deg, var(--tex-ink) 25%, transparent 25% 75%, var(--tex-ink) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

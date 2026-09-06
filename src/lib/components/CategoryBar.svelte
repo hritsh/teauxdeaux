@@ -5,6 +5,7 @@
   import Column from './Column.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import ColorPicker from './ColorPicker.svelte';
+  import { texClass } from '../textures.ts';
   import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
   import { attachClosestEdge, extractClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge';
 
@@ -33,7 +34,8 @@
   let renamingCat = $state<string | null>(null);
   let renamingList = $state<string | null>(null);
   let picking = $state<{ id: string; x: number; y: number } | null>(null);
-  let coloring = $state<{ kind: 'list' | 'category'; id: string; value: string | null; x: number; y: number } | null>(null);
+  let coloring = $state<{ kind: 'list' | 'category'; id: string; value: string | null;
+                          texture?: string | null; x: number; y: number } | null>(null);
   // Svelte only keeps CSS whose selectors it can see in the markup, so the reorder
   // indicator's edge has to live in state rather than being poked onto the DOM.
   let edges = $state<Record<string, string>>({});
@@ -64,6 +66,10 @@
   };
   async function setColor(kind: 'list' | 'category', id: string, color: string | null) {
     await api.patch(kind === 'list' ? `/sublists/${id}` : `/categories/${id}`, { color });
+    await store.load({ silent: true });
+  }
+  async function setTexture(id: string, texture: string | null) {
+    await api.patch(`/sublists/${id}`, { texture });
     await store.load({ silent: true });
   }
   async function deleteList(id: string, name: string) {
@@ -207,11 +213,12 @@
             <span class="from" class:tinted={!!sl.categoryColor}
               style:--cat={sl.categoryColor ? `var(--c-${sl.categoryColor})` : 'transparent'}>{sl.category}</span>
           {/if}
-          <button class="swatch" title="List colour — tints every item filed here"
+          <button class="swatch {texClass(sl.texture)}" title="Colour and texture — both flow to every item filed here"
             aria-label={`Colour for ${sl.name}`}
             style:background={sl.color ? `var(--c-${sl.color})` : 'transparent'}
             onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                              coloring = { kind: 'list', id: sl.id, value: sl.color, x: r.left - 60, y: r.bottom + 5 }; }}
+                              coloring = { kind: 'list', id: sl.id, value: sl.color,
+                                           texture: sl.texture, x: r.left - 70, y: r.bottom + 5 }; }}
           ></button>
           <span class="n">{sortMode === 'open' ? sl.open_count ?? 0 : sl.rows.length}</span>
           <button class="kill" title="Delete this list" aria-label={`Delete ${sl.name}`}
@@ -240,9 +247,10 @@
 </div>
 
 {#if coloring}
-  <ColorPicker x={coloring.x} y={coloring.y} value={coloring.value}
+  <ColorPicker x={coloring.x} y={coloring.y} value={coloring.value} texture={coloring.texture}
     title={coloring.kind === 'list' ? 'List colour' : 'Category badge'}
     onpick={(c) => setColor(coloring!.kind, coloring!.id, c)}
+    onpicktexture={coloring.kind === 'list' ? (t) => setTexture(coloring!.id, t) : undefined}
     onclose={() => (coloring = null)} />
 {/if}
 

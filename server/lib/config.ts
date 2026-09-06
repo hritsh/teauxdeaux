@@ -47,7 +47,10 @@ secret = "${secret}"
 [reminders]
 enabled = true
 poll_seconds = 30
-osascript = true     # macOS notification from the server, works with the tab closed
+# Desktop notifications from the server, which work with the tab closed. Off by
+# default: the preferred delivery path is TickTick's own mobile notification, and
+# an unasked-for banner is worse than a missed one.
+osascript = false
 `;
 
 const DEFAULTS: Config = {
@@ -55,14 +58,18 @@ const DEFAULTS: Config = {
   ai: { provider: null, base_url: '', model: '', api_key: '', max_tokens: 400 },
   ticktick: { enabled: false, username: '', password: '', cookie: '', poll_seconds: 120, project_id: '' },
   ingest: { secret: '' },
-  reminders: { enabled: true, poll_seconds: 30, osascript: true },
+  reminders: { enabled: true, poll_seconds: 30, osascript: false },
 };
 
-let cached: Config | null = null;
+// Keyed by path, not a single slot: the test runner executes every file in one
+// process, so a single cached config leaks the first file's settings into every
+// other file. That is exactly how the reminder suite ended up firing real macOS
+// notifications despite setting osascript = false.
+const cache = new Map<string, Config>();
 
 export function loadConfig(force = false): Config {
-  if (cached && !force) return cached;
   const p = configPath();
+  if (!force && cache.has(p)) return cache.get(p)!;
   if (!existsSync(p)) {
     mkdirSync(dataDir(), { recursive: true });
     const secret = randomBytes(24).toString('base64url');
@@ -71,14 +78,15 @@ export function loadConfig(force = false): Config {
     console.log(`  ingest secret: ${secret}\n`);
   }
   const raw = Bun.TOML.parse(readFileSync(p, 'utf8')) as any;
-  cached = {
+  const cfg: Config = {
     server: { ...DEFAULTS.server, ...raw.server },
     ai: { ...DEFAULTS.ai, ...raw.ai, provider: raw.ai?.provider || null },
     ticktick: { ...DEFAULTS.ticktick, ...raw.ticktick },
     ingest: { ...DEFAULTS.ingest, ...raw.ingest },
     reminders: { ...DEFAULTS.reminders, ...raw.reminders },
   };
-  return cached;
+  cache.set(p, cfg);
+  return cfg;
 }
 
 export const aiEnabled = () => {

@@ -8,6 +8,8 @@
   import QuickEdit from './QuickEdit.svelte';
   import { formatTime } from '$shared/parse.ts';
   import { daypart } from '../daypart.ts';
+  import { texClass } from '../textures.ts';
+  import NotePeek from './NotePeek.svelte';
 
   let { row, index, containerType, containerId, depth = 0 }:
     { row: Row; index: number; containerType: ContainerType; containerId: string | null; depth?: number } = $props();
@@ -15,7 +17,9 @@
   const item = $derived(store.item(row.itemId));
   const children = $derived(item ? store.children(item.id) : []);
   const doneCount = $derived(children.filter(c => c.status === 'done').length);
-  const emoji = $derived(store.emoji(row.itemId));
+  const lists = $derived(store.state?.listsByItem[row.itemId] ?? []);
+  const hasNotes = $derived(!!item?.note_preview);
+  const texture = $derived(item?.texture ?? store.state?.listTextureByItem[row.itemId] ?? null);
   const s = $derived(store.settings);
 
   const hidden = $derived(store.state?.hiddenPlacements.includes(row.placementId) ?? false);
@@ -32,6 +36,8 @@
   let subDraft = $state('');
   let askCascade = $state(false);
   let edge = $state<string | null>(null);
+  let peek = $state<DOMRect | null>(null);
+  let peekTimer: ReturnType<typeof setTimeout>;
   let justDone = $state(false);
 
   // Precedence: an explicit colour on the item beats the colour it inherits from its
@@ -132,6 +138,13 @@
                    containerType, containerId, onEdge: (e) => (edge = e === 'top' || e === 'bottom' ? e : null) }}
     data-edge={edge}
     oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY }; }}
+    onmouseenter={(e) => {
+      if (!hasNotes) return;
+      const el = e.currentTarget as HTMLElement;
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => (peek = el.getBoundingClientRect()), 380);
+    }}
+    onmouseleave={() => { clearTimeout(peekTimer); peek = null; }}
     role="listitem"
     onclick={() => { if (!editing) store.openItemId = item.id; }}
     onkeydown={(e) => {
@@ -141,6 +154,12 @@
     }}
     tabindex="0"
   >
+    <!-- The texture rides in its own layer rather than on the card's class, so it
+         composes with any background colour and never fights the card's own classes. -->
+    {#if s['show.colors'] === 'true' && texture}
+      <span class="tex {texClass(texture)}" aria-hidden="true"></span>
+    {/if}
+
     <div class="line">
       <Checkbox
         status={item.status}
@@ -168,38 +187,47 @@
         <button class="title" onclick={startEdit} title="Click to rename">{item.title || 'Untitled'}</button>
       {/if}
 
-      {#if s['show.emoji'] === 'true' && emoji.length}
-        <span class="marks">
-          {#each emoji as e}<span class="emoji">{e}</span>{/each}
+      {#if hasNotes}
+        <span class="has-notes" title="Has notes" aria-label="Has notes">
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2.5 3h7M2.5 6h7M2.5 9h4" />
+          </svg>
         </span>
       {/if}
+
+    {#if s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || lists.length}
+        <div class="meta">
+          {#if s['show.dates'] === 'true' && item.due_time}
+            <span class="chip time">{formatTime(item.due_time)}</span>
+          {:else if s['show.dayparts'] === 'true' && dp}
+            <span class="chip daypart" class:night={item.daypart === 'night'}
+              style:--dp={`var(--c-${dp.color})`}>
+              <span class="dp-icon">{dp.icon}</span>{compact ? '' : dp.label}
+            </span>
+          {/if}
+
+          {#if s['show.emoji'] === 'true'}
+            {#each lists as l}
+              <span class="tag" class:tinted={!!l.color} style:--tg={l.color ? `var(--c-${l.color})` : 'transparent'}>
+                {#if l.emoji}<span class="tag-e">{l.emoji}</span>{/if}{compact && l.emoji ? '' : l.name}
+              </span>
+            {/each}
+          {/if}
+
+          {#if children.length && s['show.subtask_progress'] === 'true'}
+            <button class="quiet progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
+              aria-expanded={!item.collapsed}
+              aria-label={`${doneCount} of ${children.length} subtasks done`}>
+              <svg class="caret" class:collapsed={!!item.collapsed} viewBox="0 0 8 8" aria-hidden="true">
+                <path d="M1.5 3 4 5.5 6.5 3" />
+              </svg>{doneCount}/{children.length}
+            </button>
+          {/if}
+
+
+        </div>
+      {/if}
     </div>
-
-    {#if s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || elsewhere.length}
-      <div class="meta">
-        {#if s['show.dates'] === 'true' && item.due_time}
-          <span class="chip time">{formatTime(item.due_time)}</span>
-        {:else if s['show.dayparts'] === 'true' && dp}
-          <span class="chip daypart" style:--dp={`var(--c-${dp.color})`}>
-            <span class="dp-icon">{dp.icon}</span>{compact ? '' : dp.label}
-          </span>
-        {/if}
-
-        {#if children.length && s['show.subtask_progress'] === 'true'}
-          <button class="quiet progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
-            aria-expanded={!item.collapsed}
-            aria-label={`${doneCount} of ${children.length} subtasks done`}>
-            <svg class="caret" class:collapsed={!!item.collapsed} viewBox="0 0 8 8" aria-hidden="true">
-              <path d="M1.5 3 4 5.5 6.5 3" />
-            </svg>{doneCount}/{children.length}
-          </button>
-        {/if}
-
-        {#if elsewhere.length}
-          <span class="quiet" title={`Also appears in ${elsewhere.length} other place(s)`}>↗{elsewhere.length}</span>
-        {/if}
-      </div>
-    {/if}
 
     <!-- Priority reads from the edge of the card, like a staple through the corner,
          so it is legible without competing with the title. Urgent AND important is
@@ -247,6 +275,10 @@
           if (e.key === 'Escape') { addingSub = false; subDraft = ''; } }} />
     {/if}
   </li>
+
+  {#if peek && item.note_preview}
+    <NotePeek anchor={peek} text={item.note_preview} title={item.title} />
+  {/if}
 
   {#if menu}
     <ContextMenu x={menu.x} y={menu.y} entries={menuEntries} onclose={() => (menu = null)} />
@@ -298,7 +330,16 @@
 
   :global(.card.is-dragging) { opacity: .5; transform: rotate(-1.2deg); }
 
-  .line { display: flex; align-items: flex-start; gap: 7px; }
+  .tex {
+    position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  }
+  /* One wrapping row. Normally the metadata takes a full-width basis and so falls
+     onto its own line under the title; in compact it shrinks to content and rides
+     alongside. Same markup, no duplicate branches. */
+  .line {
+    position: relative;
+    display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px;
+  }
 
   /* The task itself is the thing you are here to read. Everything else steps back. */
   .title {
@@ -338,8 +379,23 @@
   }
   .subdraft { margin-left: 20px; margin-top: 4px; width: calc(100% - 20px); }
 
-  .marks { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; padding-top: 2px; }
-  .emoji { font-size: 14px; line-height: 1; }
+  .has-notes {
+    flex: 0 0 auto; display: grid; place-items: center;
+    width: 13px; height: 13px; margin-top: 2px; color: var(--ink-faint);
+  }
+  .has-notes svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .card:hover .has-notes { color: var(--ink); }
+
+  /* The list is the tag, so it carries its name and not just its glyph. */
+  .tag {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 11px; font-weight: 500; color: var(--ink-soft);
+    padding: 0 5px; border-radius: 999px;
+    border: 1.5px solid color-mix(in srgb, var(--ink) 20%, transparent);
+    max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tag.tinted { background: var(--tg); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
+  .tag-e { font-size: 11px; line-height: 1; }
 
   /* Staples: they sit over the card's top edge, rotated, so priority reads from the
      board rather than from inside the text block. */
@@ -362,8 +418,10 @@
   .card.outlined { outline: 3px solid var(--outline); outline-offset: 2px; }
 
   .meta {
+    position: relative;
     display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
-    padding-left: 23px; margin-top: 4px;
+    flex: 1 0 100%;                 /* own line */
+    padding-left: 16px; margin-top: 1px;
   }
   .chip {
     font-family: var(--display); font-size: 11px; font-weight: 700;
@@ -376,38 +434,45 @@
     border: 1.5px solid color-mix(in srgb, var(--ink) 30%, transparent);
     padding: 0 6px 0 4px;
   }
+  /* Night is dark, so its label has to invert. */
+  .chip.daypart.night { color: var(--c-night-ink); border-color: var(--c-night); }
   .dp-icon { font-size: 11px; line-height: 1; }
 
-  /* Compact: the same information on roughly two-thirds the vertical space. Nothing
-     is removed except the daypart's word, which its icon already carries. */
-  .card.compact { padding: 3px 7px; margin-bottom: 8px; --box: 14px; }
-  .card.compact .title { font-size: 13px; line-height: 1.25; }
-  .card.compact .line { gap: 6px; }
-  .card.compact .meta { margin-top: 2px; gap: 5px; padding-left: 21px; }
+  /* Compact.
+     Shrinking the type was the wrong lever — it bought a few pixels and cost
+     legibility, which is the one thing a planning surface cannot spend. The height of
+     a card is mostly vertical padding, the gap to the next card, and the second row
+     that metadata sits on. So compact keeps the title at full size and instead:
+       · collapses the metadata onto the title's own row,
+       · clamps the title to one line,
+       · halves the padding and the gap between cards.
+     Same type, roughly half the height. */
+  .card.compact { padding: 3px 8px; margin-bottom: 6px; }
+  /* Never wrap in compact: the title gives up width first (it has an ellipsis),
+     so the row stays one line however long the title or how many tags there are. */
+  .card.compact .line { align-items: center; gap: 7px; flex-wrap: nowrap; }
+  .card.compact .title {
+    font-size: 14px;                     /* unchanged — this is the point */
+    line-height: 1.3;
+    flex: 1 1 0%; min-width: 0;          /* shrinks before the metadata does */
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* metadata joins the title's row instead of opening a second one */
+  .card.compact .meta {
+    margin: 0; padding: 0;
+    flex: 0 0 auto; flex-wrap: nowrap; gap: 5px;   /* rides alongside the title */
+  }
+  /* Subtasks keep their own line so a parent's progress stays readable. */
+  .card.compact .children .meta { flex-wrap: nowrap; }
+  .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
+  .card.compact .tag { max-width: 84px; padding: 0 4px; }
   .card.compact .badges { top: -8px; right: 8px; }
   .card.compact .badge { min-width: 18px; height: 16px; font-size: 11px; }
-  .card.compact .emoji { font-size: 12px; }
-  .card.compact .children { padding-left: 17px; }
-  /* With the word gone, the badge should shrink to fit its icon rather than keep
-     the padding that framed the label. */
-  .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
-  /* A nested subtask is its own component instance, so it picks up .compact itself.
-     Restate its geometry at higher specificity, otherwise the compact padding
-     overrides the sub padding and children get a box they should not have. */
-  .card.sub.compact { padding: 2px 0 2px 2px; margin: 2px 0 0; }
-  /* Secondary metadata is plain text, not another bordered pill. The row of pills
-     was most of the clutter. */
-  .quiet {
-    font-size: 11px; color: var(--ink-faint);
-    display: inline-flex; align-items: center; gap: 3px;
-  }
-  .progress:hover { color: var(--ink); }
-  .caret {
-    width: 8px; height: 8px; fill: none; stroke: currentColor;
-    stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
-    transition: transform var(--t-fast) var(--ease);
-  }
-  .caret.collapsed { transform: rotate(-90deg); }
+  .card.compact .has-notes { margin-top: 0; }
+  .card.compact .children { padding-left: 18px; }
+  /* A nested subtask is its own component instance and picks up .compact itself, so
+     restate its geometry at higher specificity. */
+  .card.sub.compact { padding: 1px 0 1px 2px; margin: 2px 0 0; }
 
   .tools {
     position: absolute; top: 3px; right: 4px;
@@ -436,7 +501,7 @@
   .tool.on { background: var(--wont); color: var(--surface); }
   .sub .tools { display: none; }
 
-  .children { list-style: none; margin: 3px 0 0; padding: 0 0 0 20px; }
+  .children { list-style: none; margin: 3px 0 0; padding: 0 0 0 20px; position: relative; }
 
   .ask {
     position: fixed; inset: auto 0 26px; margin: 0 auto; width: max-content; z-index: 70;

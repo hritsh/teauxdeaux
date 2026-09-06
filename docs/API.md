@@ -13,9 +13,11 @@ The whole board in one request. `days` is capped at 400.
 {
   "settings":        { "redundancy.day": "all", … },
   "range":           { "start": "2026-08-29", "days": 35, "dates": ["2026-08-29", …] },
-  "items":           { "<id>": { …item } },          // every item referenced anywhere
+  "items":           { "<id>": { …item, "note_preview": "…" } },  // preview ≤ 400 chars
   "childrenByParent":{ "<parentId>": ["<childId>"] },
   "emojiByItem":     { "<id>": ["📕"] },              // from the lists it is filed in
+  "listsByItem":     { "<id>": [{ "id", "name", "emoji", "color" }] },  // the tag chips
+  "listTextureByItem": { "<id>": "stripes" },
   "listColorByItem": { "<id>": "amber" },            // newest filed list wins
   "appearances":     { "<id>": [{ "type": "day", "id": "2026-09-07" }] },
   "hiddenPlacements":[12, 34],                       // hidden by the redundancy filter
@@ -59,7 +61,7 @@ A `row` is `{ placementId, itemId, sortOrder }`.
 | `GET` `POST` | `/api/categories` | `{ name }` |
 | `PATCH` `DELETE` | `/api/categories/:id` | `{ name?, color? }` |
 | `POST` | `/api/sublists` | `{ categoryId, name, emoji?, color? }` |
-| `PATCH` | `/api/sublists/:id` | `{ name?, emoji?, color?, categoryId?, beforeId?, afterId?, restore? }` |
+| `PATCH` | `/api/sublists/:id` | `{ name?, emoji?, color?, texture?, categoryId?, beforeId?, afterId?, restore? }` |
 | `DELETE` | `/api/sublists/:id` | soft delete |
 
 ## Capture

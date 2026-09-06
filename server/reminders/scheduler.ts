@@ -109,6 +109,9 @@ export async function tick(db: Database, now = Date.now()): Promise<number> {
 
 async function notifyMac(title: string, body: string) {
   if (process.platform !== 'darwin') return;
+  // Belt and braces: a test run must never be able to pop a real notification,
+  // whatever the config says.
+  if (process.env.NODE_ENV === 'test' || process.env.BUN_TEST) return;
   const esc = (s: string) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, ' — ');
   try {
     await Bun.$`osascript -e ${`display notification "${esc(body)}" with title "${esc(title)}" sound name "Ping"`}`.quiet();

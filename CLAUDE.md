@@ -68,6 +68,15 @@ unplace, and any `is_important` update. They must never be able to disagree.
 priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
 Badges are positioned over the card's top edge, outside the content box.
 
+**Textures** (`item.texture`, `sublist.texture`) are a colour-independent second axis,
+rendered as CSS gradients in an absolutely-positioned `.tex` layer inside the card — not
+as a class on the card itself, which would collide with its own class list.
+
+**`loadConfig()` caches per config path**, not in one slot. `bun test` runs every file in
+one process, and a single cached config leaks the first file's settings into all the
+others — which is how the reminder suite fired real notifications for a while.
+`notifyMac()` additionally refuses to run under test.
+
 **`checkbox_color` is the card's outline colour**, despite the name — it draws a second
 ring outside the border. The column name is legacy; the UI calls it "Outline".
 
@@ -171,7 +180,7 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 122 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 139 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
 browser and asserts 21 interaction behaviours, and `verify3.mjs` a further 23
 (Important round-tripping, the All view and its sorts, list reordering and deletion,

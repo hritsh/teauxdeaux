@@ -7,7 +7,8 @@ export const DAYPARTS = {
   morning:   { label: 'morning',   icon: '🌅', color: 'amber'  },
   afternoon: { label: 'afternoon', icon: '☀️', color: 'orange' },
   evening:   { label: 'evening',   icon: '🌆', color: 'violet' },
-  night:     { label: 'night',     icon: '🌙', color: 'sky'    },
+  // Night is the one that should read as dark rather than as another hue.
+  night:     { label: 'night',     icon: '🌙', color: 'night'  },
 } as const;
 
 export type Daypart = keyof typeof DAYPARTS;

@@ -26,6 +26,7 @@ from placement**.
 | `remind_at` | INTEGER | mirrors the next live reminder; **not** the due date |
 | `is_urgent`, `is_important` | INTEGER | drive Eisenhower and TickTick priority |
 | `bg_color` | TEXT | colour **token name**, never hex |
+| `texture` | TEXT | `stripes` \| `dots` \| `grid` \| `hatch` \| `checks` |
 | `checkbox_color` | TEXT | legacy name — renders as the card's **outline** colour |
 | `collapsed` | INTEGER | per-item, persisted |
 | `created_at`, `updated_at` | INTEGER | |
@@ -83,10 +84,12 @@ placement sits outside the visible window would wrongly promote its stale in-win
 ## `category` / `sublist`
 
 `category(id, name, color, sort_order, created_at, deleted_at)`
-`sublist(id, category_id, name, emoji, color, sort_order, created_at, deleted_at)`
+`sublist(id, category_id, name, emoji, color, texture, sort_order, created_at, deleted_at)`
 
 Both soft-delete. `sort_order` is a fractional index, so lists reorder with one row
-write. A sublist **is** the tag concept — there is no separate tag table.
+write. A sublist **is** the tag concept — there is no separate tag table. Its `color` and
+`texture` flow down to every item filed in it; its `name` and `emoji` travel with those
+items as a tag chip.
 
 ## `reminder`
 
@@ -123,3 +126,5 @@ Plain key–value.
 4. `is_important` is true exactly when an `important` placement exists.
 5. No item reachable from a capture path has zero placements.
 6. No item has a grandchild.
+7. `note_preview` is non-null exactly when `notes_doc` contains text, and never exceeds
+   400 characters.

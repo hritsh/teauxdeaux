@@ -138,7 +138,7 @@ for shape rather than read word by word.
 | morning | 🌅 | amber |
 | afternoon | ☀️ | orange |
 | evening | 🌆 | violet |
-| night | 🌙 | sky |
+| night | 🌙 | **near-black** — night should read dark, not as another hue |
 
 ## Colour ownership
 
@@ -151,9 +151,23 @@ Three levels, and only two of them touch cards:
 - **Category** — tints its **tab and badge only**. Deliberately never reaches cards: if
   both levels tinted them the board would be a wash with no signal left.
 
+## Textures
+
+A second axis, independent of colour: `stripes`, `dots`, `grid`, `hatch`, `checks`.
+Colour alone runs out — two lists that both want a blue become indistinguishable — and
+a pattern keeps working for anyone who cannot separate those hues in the first place.
+Drawn with CSS gradients off `--ink`, so no image requests and correct contrast in both
+themes. Settable on an item or a list; a list's texture flows down like its colour.
+
 ## Compact mode
 
-The same information at roughly two-thirds the height — about **29% more items per
-column**. Padding, type size and the checkbox all shrink; the daypart badge drops its
-word and keeps its icon. Nothing is removed, because a density mode that hides
-information is just a different view.
+**The type does not change size.** Shrinking it was the first attempt and it was the
+wrong lever — a few pixels bought, legibility spent, and legibility is the one thing a
+planning surface cannot spend.
+
+Most of a card's height is vertical padding, the gap to the next card, and the second
+row the metadata sits on. So compact collapses the metadata onto the title's own row,
+clamps the title to one line with an ellipsis (the title yields width first, so the
+row never wraps), and halves the padding and the gap.
+
+Measured: **59px → 28px per card, ~7 → ~13 per column, 86% more, at an unchanged 14px.**

@@ -23,10 +23,12 @@ function category(name: string, color: string | null = null) {
     .run(id, name, color, nextOrder(), Date.now());
   return id;
 }
-function sublist(categoryId: string, name: string, emoji: string, color: string | null = null) {
+function sublist(categoryId: string, name: string, emoji: string,
+                 color: string | null = null, texture: string | null = null) {
   const id = newId();
-  db.query('INSERT INTO sublist (id, category_id, name, emoji, color, sort_order, created_at) VALUES (?,?,?,?,?,?,?)')
-    .run(id, categoryId, name, emoji, color, nextOrder(), Date.now());
+  db.query(`INSERT INTO sublist (id, category_id, name, emoji, color, texture, sort_order, created_at)
+            VALUES (?,?,?,?,?,?,?,?)`)
+    .run(id, categoryId, name, emoji, color, texture, nextOrder(), Date.now());
   return id;
 }
 
@@ -34,21 +36,35 @@ const work = category('Work', 'sky');
 const personal = category('Personal', 'mint');
 const music = category('Music', 'violet');
 const admin = sublist(work, 'Admin', '🧾', 'amber');
-const shipping = sublist(work, 'Shipping', '🚢');
+const shipping = sublist(work, 'Shipping', '🚢', 'sky', 'stripes');
 const reading = sublist(personal, 'Reading', '📕', 'mint');
-const studio = sublist(music, 'Studio', '🎧', 'violet');
+const studio = sublist(music, 'Studio', '🎧', 'violet', 'dots');
 
 const T = (title: string, extra: any = {}) => createItem(db, { title, ...extra });
 
 // today
-const spike = T('Run the TickTick spike', { is_urgent: 1, is_important: 1 });
+const spike = T('Run the TickTick spike', {
+  is_urgent: 1, is_important: 1,
+  notes_doc: JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text:
+      'Eight questions. The important ones: does status -1 round-trip for won\u2019t-do, and is nesting parentId or the items[] array?' }] },
+  ] }),
+});
 place(db, { itemId: spike.id, containerType: 'day', containerId: iso(0) });
 place(db, { itemId: spike.id, containerType: 'important' });
 
 const standup = T('Standup', { due_time: '09:30' });
 place(db, { itemId: standup.id, containerType: 'day', containerId: iso(0) });
 
-const notes = T('Write up the sync design', { daypart: 'afternoon' });
+const notes = T('Write up the sync design', {
+  daypart: 'afternoon',
+  notes_doc: JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text:
+      'Outbound writes go to sync_queue, drained by a worker with exponential backoff. The UI never waits on a network call.' }] },
+    { type: 'paragraph', content: [{ type: 'text', text:
+      'Inbound is polling only — there are no webhooks. Poll on the server, pause when no tab is connected.' }] },
+  ] }),
+});
 place(db, { itemId: notes.id, containerType: 'day', containerId: iso(0) });
 place(db, { itemId: notes.id, containerType: 'sublist', containerId: shipping });
 

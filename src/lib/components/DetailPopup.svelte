@@ -7,6 +7,7 @@
   import NotesEditor from './NotesEditor.svelte';
   import Reminders from './Reminders.svelte';
   import { DAYPARTS, DAYPART_LIST } from '../daypart.ts';
+  import { TEXTURES, texClass } from '../textures.ts';
 
   let { id }: { id: string } = $props();
 
@@ -107,6 +108,18 @@
               onclick={() => set({ bg_color: c })}>{c ? '' : '∅'}</button>
           {/each}
         </div>
+        <span class="k" style="margin-top:8px">Texture</span>
+        <div class="row swatches">
+          <button class="sw" class:on={!item.texture} aria-label="No texture"
+            style:background={item.bg_color ? `var(--c-${item.bg_color})` : 'var(--surface)'}
+            onclick={() => set({ texture: null })}>∅</button>
+          {#each TEXTURES as t}
+            <button class="sw {texClass(t)}" class:on={item.texture === t} aria-label={t} title={t}
+              style:background-color={item.bg_color ? `var(--c-${item.bg_color})` : 'var(--surface)'}
+              onclick={() => set({ texture: t })}></button>
+          {/each}
+        </div>
+
         <span class="k" style="margin-top:8px">Outline <span class="dim">— a second ring around the card</span></span>
         <div class="row swatches">
           {#each COLORS as c}
