@@ -84,13 +84,25 @@ ok('columns keep a fixed width in every mode',
   const collisions = () => page.evaluate(() => {
     const hit = (a, c) => !(a.right <= c.left + .5 || a.left >= c.right - .5 ||
                             a.bottom <= c.top + .5 || a.top >= c.bottom - .5);
+    // Range.getClientRects() reports where text WOULD be, ignoring overflow:hidden —
+    // so an ellipsised title looks like it runs under the badge when it is in fact
+    // clipped well short of it. Clamp every text rect to its clipping box first.
+    const clip = (r, box) => ({
+      left: Math.max(r.left, box.left), right: Math.min(r.right, box.right),
+      top: Math.max(r.top, box.top), bottom: Math.min(r.bottom, box.bottom),
+    });
+    const valid = (r) => r.right > r.left + .5 && r.bottom > r.top + .5;
     const textRects = (el) => {
-      const out = [];
-      if (!el) return out;
+      const out = []; if (!el) return out;
+      const box = el.getBoundingClientRect();
+      const clipped = getComputedStyle(el).overflow !== 'visible';
       for (const n of el.childNodes) {
         if (n.nodeType !== 3 || !n.textContent.trim()) continue;
-        const r = document.createRange(); r.selectNodeContents(n);
-        out.push(...r.getClientRects());
+        const rg = document.createRange(); rg.selectNodeContents(rg && n);
+        for (const r of rg.getClientRects()) {
+          const c = clipped ? clip(r, box) : r;
+          if (valid(c)) out.push(c);
+        }
       }
       return out;
     };
@@ -116,8 +128,11 @@ ok('columns keep a fixed width in every mode',
   await set({ 'view.compact': 'true' });
   const c = await collisions();
   ok('…nor in compact, where priority and list ride inline instead', c.length === 0, JSON.stringify(c));
-  ok('compact staples nothing to the edges at all',
-     await page.locator('.card.compact .list-badges, .card.compact .badges').count() === 0);
+  ok('priority stays stapled in compact too',
+     await page.locator('.card.compact .badges').count() > 0);
+  ok('…while the list rides inline there, having no bottom edge to hang off',
+     await page.locator('.card.compact .list-badges').count() === 0
+     && await page.locator('.card.compact .tag').count() > 0);
   await set({ 'view.compact': 'false' });
 }
 

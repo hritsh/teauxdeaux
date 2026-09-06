@@ -155,11 +155,16 @@ A card also carries a **list badge** stapled over its **bottom-right** edge — 
 emoji and name, tinted with the list's colour. Same vocabulary as the priority staples,
 opposite corner, so the two never read as one group.
 
-**Nothing a card draws may land on its own text.** Priority reserves a float at the start
-of the title, so only the first line shortens; a card with a list badge grows a strip of
-bottom padding for it to hang into. There is a browser check that measures *glyph* rects
-rather than container boxes — a full-width title box always intersects a corner badge
-even when no text is near it, so box-level assertions prove nothing here.
+**Nothing a card draws may land on its own text.** In normal mode priority floats a
+spacer at the *start* of the title, so only the first line shortens; in compact the row
+reserves the width instead. A card with a list badge grows a strip of bottom padding.
+
+There is a browser check for this, and getting it right took two attempts. It must
+measure **glyph** rects, not container boxes — a full-width title box always intersects
+a corner badge even when no text is near it. And it must **clamp those rects to their
+clipping box**, because `Range.getClientRects()` reports where text *would* be, ignoring
+`overflow: hidden`, so an ellipsised title looks like it runs under a badge it is in fact
+clipped well short of.
 
 **Textures** (`stripes`, `dots`, `grid`, `hatch`, `checks`) are a second, colour-
 independent axis, settable on an item or on a list (where they flow down like colour).
@@ -206,10 +211,11 @@ Two halves split by a **draggable divider** whose position is remembered.
   unchanged 14px. Shrinking the type was the earlier approach and it was wrong — it
   bought a few pixels and spent legibility, which a planning surface cannot spend.
 
-  **Compact staples nothing to the edges.** A 28px row has no vertical slack to hang a
-  badge into without it landing on the row beside it, so in compact both priority and
-  the list ride inline in the metadata instead — the list as its emoji (or its name if
-  it has none). Same information, one row, no overlap.
+  **Priority stays stapled in compact.** A 28px row has no vertical slack for a badge
+  to hang into, so rather than move the badge the row gives up the width underneath it:
+  the title (which already ellipsises) yields first. Only the **list** badge goes
+  inline in compact, as its emoji — it hangs off the *bottom* edge, and a compact row
+  has no bottom edge to spare.
 
   What happens to a title that still does not fit is `compact.overflow`:
   - `truncate` (default) — one line with an ellipsis; **hovering expands the card in

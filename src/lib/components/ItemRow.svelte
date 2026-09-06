@@ -58,6 +58,8 @@
   // narrow every line for a badge that only overhangs one corner.
   const priCount = $derived(
     (item?.is_urgent || item?.is_important ? 1 : 0) + (item?.is_important ? 1 : 0));
+  const showsPriority = $derived(
+    s['show.priority'] === 'true' && priCount > 0 && depth === 0);
   const compact = $derived(s['view.compact'] === 'true');
   // 'truncate' clips with an ellipsis and reveals the whole thing on hover;
   // 'wrap' just lets it flow onto another line.
@@ -139,6 +141,8 @@
     class:pop={justDone}
     class:compact
     class:listed={s['show.emoji'] === 'true' && lists.length > 0 && depth === 0}
+    class:badged={showsPriority}
+    style:--pw={`${priCount * 25 + 4}px`}
     class:trunc={compact && overflowMode === 'truncate'}
     class:flow={compact && overflowMode === 'wrap'}
     style:--bg={cardBg}
@@ -197,8 +201,8 @@
         <!-- Clicking the title edits it. Clicking anywhere else opens the card.
              Two targets, never confused. -->
         <button class="title" onclick={startEdit} title="Click to rename">
-          {#if !compact && priCount && s['show.priority'] === 'true'}
-            <span class="pri-gap" style:--pw={`${priCount * 25 + 4}px`} aria-hidden="true"></span>
+          {#if !compact && showsPriority}
+            <span class="pri-gap" aria-hidden="true"></span>
           {/if}{item.title || 'Untitled'}</button>
       {/if}
 
@@ -231,15 +235,6 @@
             {/each}
           {/if}
 
-          {#if s['show.priority'] === 'true' && compact && (item.is_urgent || item.is_important)}
-            {#if item.is_urgent && item.is_important}
-              <span class="pri vurgent" title="Very urgent">‼</span>
-            {:else if item.is_urgent}
-              <span class="pri urgent" title="Urgent">!</span>
-            {/if}
-            {#if item.is_important}<span class="pri important" title="Important">★</span>{/if}
-          {/if}
-
           {#if children.length && s['show.subtask_progress'] === 'true'}
             <button class="quiet progress" onclick={(e) => { e.stopPropagation(); store.toggleCollapse(item.id); }}
               aria-expanded={!item.collapsed}
@@ -258,7 +253,7 @@
     <!-- Priority reads from the edge of the card, like a staple through the corner,
          so it is legible without competing with the title. Urgent AND important is
          "very urgent" — the same pair that maps to TickTick priority 5. -->
-    {#if s['show.priority'] === 'true' && (item.is_urgent || item.is_important) && depth === 0 && !compact}
+    {#if showsPriority}
       <span class="badges">
         {#if item.is_urgent && item.is_important}
           <span class="badge vurgent" title="Very urgent">‼</span>
@@ -473,17 +468,6 @@
   .list-badge.tinted { background: var(--lb); }
   .lb-e { font-size: 10px; line-height: 1; }
 
-  /* Compact has no vertical slack to staple into, so priority rides in the row.
-     Same colours, no rotation or shadow — it is a chip here, not a staple. */
-  .pri {
-    display: grid; place-items: center;
-    min-width: 17px; height: 15px; padding: 0 3px;
-    font-family: var(--display); font-size: 11px; font-weight: 700; line-height: 1;
-    border: 1.5px solid var(--line); border-radius: 4px;
-  }
-  .pri.urgent, .pri.vurgent { background: var(--danger); color: #fff; }
-  .pri.vurgent { letter-spacing: -.04em; }
-  .pri.important { background: var(--accent); color: var(--accent-ink); }
 
   /* A second ring, offset outside the border — the user's own highlight. */
   .card.outlined { outline: 3px solid var(--outline); outline-offset: 2px; }
@@ -558,9 +542,11 @@
   }
   .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
   .card.compact .tag { max-width: 84px; padding: 0 4px; }
-  /* Lifted almost entirely clear of the row: a 28px card has no spare height, and
-     a staple hanging into it would sit on top of the metadata beside it. */
-  .card.compact .badges { top: -10px; right: 8px; }
+  /* A 28px row has no vertical slack for a staple to hang into, so instead of moving
+     the badge, the row gives up the width underneath it. The title (which already
+     ellipsises) yields first, so nothing is ever drawn behind a staple. */
+  .card.compact .badges { top: -9px; right: 8px; }
+  .card.compact.badged .line { padding-right: var(--pw); }
   .card.compact .badge { min-width: 18px; height: 16px; font-size: 11px; }
   .card.compact .has-notes { margin-top: 0; }
   .card.compact .children { padding-left: 18px; }

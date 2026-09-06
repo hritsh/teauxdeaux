@@ -68,9 +68,10 @@ unplace, and any `is_important` update. They must never be able to disagree.
 priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
 Stapled over the card's **top-right** edge; the **list** badge staples bottom-right.
 Because both overhang, the card reserves room for them — a float spacer in the title for
-priority, bottom padding for the list. **In compact neither is stapled**: a 28px row has
-no slack, so both ride inline in the metadata. `verify4.mjs` measures glyph rects to
-prove no badge lands on text.
+priority, bottom padding for the list. **Priority stays stapled in compact**; the row reserves horizontal
+width under it (`--pw`) and the title ellipsises earlier. Only the list badge goes inline
+there. `verify4.mjs` proves no badge lands on text — it measures glyph rects **clamped to
+their clipping box**, because `Range.getClientRects()` ignores `overflow: hidden`.
 
 **Columns pin `min-width: 0`.** A flex item defaults to `min-width: auto` = min-content,
 so one long card would override the fixed basis and stretch the column. This applies to

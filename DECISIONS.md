@@ -358,10 +358,13 @@ and name, tinted with its colour — and the inline tag chip that used to duplic
 gone. The `categoriesByItem` plumbing was deleted rather than left lying around; keeping
 it "in case" would have been exactly the generality the brief forbids.
 
-**Compact staples nothing to the edges.** A badge that overhangs needs vertical slack to
-overhang *into*, and compact deliberately removes all of it — so in a 28px row every
-staple landed on the row beside it. Both priority and the list now ride inline in the
-metadata there. Same information, one row, no collision.
+**Compact keeps the priority staples; only the list goes inline.** A badge that overhangs
+needs vertical slack to overhang *into*, and compact removes all of it. The first attempt
+moved both badges inline, but priority is the fastest read on the board and worth keeping
+in the same place in both modes — so instead of moving the badge, the row gives up the
+width beneath it and the title ellipsises earlier (hover restores it in full). The list
+badge still goes inline in compact, because it hangs off the *bottom* edge and a 28px row
+has none to spare.
 
 **A card must make room for what it hangs off itself.** Once badges overhang, the card
 owes them space: priority floats a spacer at the *start* of the title so only the first
@@ -373,3 +376,12 @@ always intersects a corner badge, so box-level assertions reported fourteen "ove
 that were not visible and would have hidden the one that was. `verify4.mjs` now walks the
 text nodes with a `Range` and compares the rendered line rects — which found exactly one
 real collision, and confirmed zero after the fix.
+
+**A measurement bug that would have caused a real one.** The glyph-level collision check
+still produced false positives in compact: `Range.getClientRects()` returns where text
+*would* be laid out, ignoring `overflow: hidden`, so an ellipsised title appeared to run
+under a badge it was actually clipped well short of. Chasing those would have meant
+"fixing" a layout that was already correct. The check now clamps every text rect to its
+clipping box first — and to prove it still has teeth, deliberately removing the width
+reservation makes it report eight real collisions, and restoring it takes them back to
+zero. A verifier that cannot fail is not a verifier.

@@ -164,8 +164,10 @@ priority floats a spacer at the start of the title so only the first line shorte
 a card carrying a list badge grows a strip of bottom padding for it to hang into. A badge
 that lands on a word is a bug, and there is a check that measures glyph rects to catch it.
 
-**Compact staples nothing.** A 28px row has no slack to hang into, so there both
-priority and the list ride inline in the metadata.
+**Compact keeps the priority staples** — they are the fastest read on the board and
+worth the width. With no vertical slack to hang into, the row gives up horizontal space
+underneath them instead and the title ellipsises earlier (hover restores it in full).
+Only the list badge goes inline there, since a 28px row has no bottom edge to spare.
 
 ## Textures
 
