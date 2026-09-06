@@ -66,7 +66,11 @@ unplace, and any `is_important` update. They must never be able to disagree.
 
 **Priority rendering**: urgent + important → one `‼` badge (this pair is TickTick
 priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
-Badges are positioned over the card's top edge, outside the content box.
+Stapled over the card's **top-right** edge; the **list** badge staples bottom-right.
+Because both overhang, the card reserves room for them — a float spacer in the title for
+priority, bottom padding for the list. **In compact neither is stapled**: a 28px row has
+no slack, so both ride inline in the metadata. `verify4.mjs` measures glyph rects to
+prove no badge lands on text.
 
 **Columns pin `min-width: 0`.** A flex item defaults to `min-width: auto` = min-content,
 so one long card would override the fixed basis and stretch the column. This applies to
@@ -192,7 +196,7 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 151 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 149 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
 browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 21 more
 (Important round-tripping, the All view and its sorts, list reordering and deletion,

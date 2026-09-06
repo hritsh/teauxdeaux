@@ -231,10 +231,7 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   const listColorByItem: Record<string, string> = {};
   const listTextureByItem: Record<string, string> = {};
   const byId = Object.fromEntries(sublists.map(s => [s.id, s]));
-  const catById = Object.fromEntries(categories.map(c => [c.id, c]));
-  // Which categories an item belongs to, via the lists it is filed in. Deduped,
-  // because two lists in the same category should not stamp the card twice.
-  const categoriesByItem: Record<string, { id: string; name: string; color: string | null }[]> = {};
+
   for (const r of db.query(
     // created_at alone is not a total order — two placements written in the same
     // millisecond would tie, and "most recently filed wins" would flake. The
@@ -249,12 +246,6 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     if (sl.emoji) (emojiByItem[r.item_id] ||= []).push(sl.emoji);
     if (sl.color) listColorByItem[r.item_id] = sl.color;
     if (sl.texture) listTextureByItem[r.item_id] = sl.texture;
-
-    const cat = catById[sl.category_id];
-    if (cat) {
-      const seen = (categoriesByItem[r.item_id] ||= []);
-      if (!seen.some(c => c.id === cat.id)) seen.push({ id: cat.id, name: cat.name, color: cat.color });
-    }
   }
 
   // A one-line preview so a card can advertise that it has notes, and show them on
@@ -291,7 +282,6 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     childrenByParent,
     emojiByItem,
     listsByItem,
-    categoriesByItem,
     listColorByItem,
     listTextureByItem,
     appearances,

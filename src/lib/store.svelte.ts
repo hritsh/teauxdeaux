@@ -46,7 +46,6 @@ export interface State {
   childrenByParent: Record<string, string[]>;
   emojiByItem: Record<string, string[]>;
   listsByItem: Record<string, { id: string; name: string; emoji: string | null; color: string | null }[]>;
-  categoriesByItem: Record<string, { id: string; name: string; color: string | null }[]>;
   listColorByItem: Record<string, string>;
   listTextureByItem: Record<string, string>;
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;

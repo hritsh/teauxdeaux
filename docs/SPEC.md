@@ -151,10 +151,15 @@ Card background precedence:
 A **category's** colour tints its tab and its badge in the All view **only**; it never
 reaches cards, because lists already tint those and two levels of tint leaves no signal.
 
-A card also carries a **category badge** stapled over its **bottom-right** edge —
-the same vocabulary as the priority staples, opposite corner, so the two never read as
-one group. It is tinted with the category's colour and deduped, so two lists in one
-category stamp the card once.
+A card also carries a **list badge** stapled over its **bottom-right** edge — the list's
+emoji and name, tinted with the list's colour. Same vocabulary as the priority staples,
+opposite corner, so the two never read as one group.
+
+**Nothing a card draws may land on its own text.** Priority reserves a float at the start
+of the title, so only the first line shortens; a card with a list badge grows a strip of
+bottom padding for it to hang into. There is a browser check that measures *glyph* rects
+rather than container boxes — a full-width title box always intersects a corner badge
+even when no text is near it, so box-level assertions prove nothing here.
 
 **Textures** (`stripes`, `dots`, `grid`, `hatch`, `checks`) are a second, colour-
 independent axis, settable on an item or on a list (where they flow down like colour).
@@ -200,6 +205,11 @@ Two halves split by a **draggable divider** whose position is remembered.
   halves the padding and inter-card gap. Result: **86% more items** per column at an
   unchanged 14px. Shrinking the type was the earlier approach and it was wrong — it
   bought a few pixels and spent legibility, which a planning surface cannot spend.
+
+  **Compact staples nothing to the edges.** A 28px row has no vertical slack to hang a
+  badge into without it landing on the row beside it, so in compact both priority and
+  the list ride inline in the metadata instead — the list as its emoji (or its name if
+  it has none). Same information, one row, no overlap.
 
   What happens to a title that still does not fit is `compact.overflow`:
   - `truncate` (default) — one line with an ellipsis; **hovering expands the card in

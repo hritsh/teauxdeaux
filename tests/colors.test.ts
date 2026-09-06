@@ -166,7 +166,7 @@ describe('textures are a second, colour-independent axis', () => {
 });
 
 describe('lists travel with their items as tags', () => {
-  test('an item carries the list name and emoji, not just the emoji', async () => {
+  test('an item carries the list name and emoji — both go on its badge', async () => {
     const { cat } = await scaffold();
     await call('PATCH', `/api/sublists/${(await call('GET', '/api/categories')).body[0].sublists[0].id}`,
                { emoji: '🧾' });
@@ -264,23 +264,4 @@ describe('trays', () => {
       .toContainEqual(['inbox', 'inbox']);
   });
 
-  test('the category an item belongs to is exposed for its badge', async () => {
-    const { sl } = await scaffold();
-    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
-    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
-    expect(state.body.categoriesByItem[item.id]).toEqual([
-      { id: expect.any(String), name: 'Work', color: 'sky' },
-    ]);
-  });
-
-  test('two lists in one category stamp the card once', async () => {
-    const { cat, sl } = await scaffold();
-    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Second' });
-    const second = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Second');
-    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
-    await call('POST', '/api/placements', { itemId: item.id, containerType: 'sublist', containerId: second.id });
-
-    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
-    expect(state.body.categoriesByItem[item.id]).toHaveLength(1);
-  });
 });

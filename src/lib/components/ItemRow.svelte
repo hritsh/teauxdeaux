@@ -18,7 +18,6 @@
   const children = $derived(item ? store.children(item.id) : []);
   const doneCount = $derived(children.filter(c => c.status === 'done').length);
   const lists = $derived(store.state?.listsByItem[row.itemId] ?? []);
-  const cats = $derived(store.state?.categoriesByItem[row.itemId] ?? []);
   const hasNotes = $derived(!!item?.note_preview);
   const texture = $derived(item?.texture ?? store.state?.listTextureByItem[row.itemId] ?? null);
   const s = $derived(store.settings);
@@ -39,6 +38,7 @@
   let edge = $state<string | null>(null);
   let peek = $state<DOMRect | null>(null);
   let peekTimer: ReturnType<typeof setTimeout>;
+  let listBadgeW = $state(0);
   let justDone = $state(false);
 
   // Precedence: an explicit colour on the item beats the colour it inherits from its
@@ -53,6 +53,11 @@
   });
 
   const dp = $derived(daypart(item?.daypart));
+  // How much room the stapled badges need. A float spacer of this width sits at the
+  // start of the title so only the FIRST line shortens — padding the whole row would
+  // narrow every line for a badge that only overhangs one corner.
+  const priCount = $derived(
+    (item?.is_urgent || item?.is_important ? 1 : 0) + (item?.is_important ? 1 : 0));
   const compact = $derived(s['view.compact'] === 'true');
   // 'truncate' clips with an ellipsis and reveals the whole thing on hover;
   // 'wrap' just lets it flow onto another line.
@@ -133,6 +138,7 @@
     class:ghost={hidden}
     class:pop={justDone}
     class:compact
+    class:listed={s['show.emoji'] === 'true' && lists.length > 0 && depth === 0}
     class:trunc={compact && overflowMode === 'truncate'}
     class:flow={compact && overflowMode === 'wrap'}
     style:--bg={cardBg}
@@ -190,7 +196,10 @@
       {:else}
         <!-- Clicking the title edits it. Clicking anywhere else opens the card.
              Two targets, never confused. -->
-        <button class="title" onclick={startEdit} title="Click to rename">{item.title || 'Untitled'}</button>
+        <button class="title" onclick={startEdit} title="Click to rename">
+          {#if !compact && priCount && s['show.priority'] === 'true'}
+            <span class="pri-gap" style:--pw={`${priCount * 25 + 4}px`} aria-hidden="true"></span>
+          {/if}{item.title || 'Untitled'}</button>
       {/if}
 
       {#if hasNotes}
@@ -212,12 +221,23 @@
             </span>
           {/if}
 
-          {#if s['show.emoji'] === 'true'}
+          <!-- Compact only: with no room to staple a badge to the bottom edge, the
+               list rides here instead. Its emoji stands in for the name when it has one. -->
+          {#if s['show.emoji'] === 'true' && compact}
             {#each lists as l}
               <span class="tag" class:tinted={!!l.color} style:--tg={l.color ? `var(--c-${l.color})` : 'transparent'}>
-                {#if l.emoji}<span class="tag-e">{l.emoji}</span>{/if}{compact && l.emoji ? '' : l.name}
+                {#if l.emoji}<span class="tag-e">{l.emoji}</span>{:else}{l.name}{/if}
               </span>
             {/each}
+          {/if}
+
+          {#if s['show.priority'] === 'true' && compact && (item.is_urgent || item.is_important)}
+            {#if item.is_urgent && item.is_important}
+              <span class="pri vurgent" title="Very urgent">‼</span>
+            {:else if item.is_urgent}
+              <span class="pri urgent" title="Urgent">!</span>
+            {/if}
+            {#if item.is_important}<span class="pri important" title="Important">★</span>{/if}
           {/if}
 
           {#if children.length && s['show.subtask_progress'] === 'true'}
@@ -238,7 +258,7 @@
     <!-- Priority reads from the edge of the card, like a staple through the corner,
          so it is legible without competing with the title. Urgent AND important is
          "very urgent" — the same pair that maps to TickTick priority 5. -->
-    {#if s['show.priority'] === 'true' && (item.is_urgent || item.is_important) && depth === 0}
+    {#if s['show.priority'] === 'true' && (item.is_urgent || item.is_important) && depth === 0 && !compact}
       <span class="badges">
         {#if item.is_urgent && item.is_important}
           <span class="badge vurgent" title="Very urgent">‼</span>
@@ -263,13 +283,17 @@
                           menu = { x: r.left - 150, y: r.bottom + 4 }; }}>⋯</button>
     </div>
 
-    <!-- The category staples to the opposite corner from priority: same vocabulary,
-         different corner, so the two never read as one group. -->
-    {#if s['show.emoji'] === 'true' && cats.length && depth === 0}
-      <span class="cat-badges">
-        {#each cats as c}
-          <span class="cat-badge" class:tinted={!!c.color}
-            style:--cb={c.color ? `var(--c-${c.color})` : 'var(--surface)'}>{c.name}</span>
+    <!-- The list staples to the opposite corner from priority: same vocabulary,
+         different corner, so the two never read as one group. Not in compact — a
+         28px row has no edge to hang it off without hitting the card below, so
+         there the list rides inline in the metadata instead. -->
+    {#if s['show.emoji'] === 'true' && lists.length && depth === 0 && !compact}
+      <span class="list-badges" bind:clientWidth={listBadgeW}>
+        {#each lists as l}
+          <span class="list-badge" class:tinted={!!l.color}
+            style:--lb={l.color ? `var(--c-${l.color})` : 'var(--surface)'}>
+            {#if l.emoji}<span class="lb-e">{l.emoji}</span>{/if}{l.name}
+          </span>
         {/each}
       </span>
     {/if}
@@ -431,13 +455,14 @@
   .badge.vurgent  { background: var(--danger); color: #fff; transform: rotate(-5deg); letter-spacing: -.04em; }
   .badge.important{ background: var(--accent); color: var(--accent-ink); transform: rotate(3deg); }
 
-  .cat-badges {
-    position: absolute; bottom: -9px; right: 10px; z-index: 2;
+  .list-badges {
+    position: absolute; bottom: -9px; right: 10px; z-index: 3;
     display: flex; gap: 4px; max-width: calc(100% - 24px);
   }
-  .cat-badge {
-    font-family: var(--display); font-size: 9.5px; font-weight: 700;
-    letter-spacing: .04em; text-transform: uppercase;
+  .list-badge {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-family: var(--display); font-size: 10px; font-weight: 700;
+    letter-spacing: .02em;
     padding: 1px 6px; border-radius: 5px;
     border: var(--bw) solid var(--line);
     box-shadow: 2px 2px 0 var(--shadow);
@@ -445,8 +470,20 @@
     transform: rotate(-2deg);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .cat-badge.tinted { background: var(--cb); }
-  .card.compact .cat-badges { bottom: -8px; right: 8px; }
+  .list-badge.tinted { background: var(--lb); }
+  .lb-e { font-size: 10px; line-height: 1; }
+
+  /* Compact has no vertical slack to staple into, so priority rides in the row.
+     Same colours, no rotation or shadow — it is a chip here, not a staple. */
+  .pri {
+    display: grid; place-items: center;
+    min-width: 17px; height: 15px; padding: 0 3px;
+    font-family: var(--display); font-size: 11px; font-weight: 700; line-height: 1;
+    border: 1.5px solid var(--line); border-radius: 4px;
+  }
+  .pri.urgent, .pri.vurgent { background: var(--danger); color: #fff; }
+  .pri.vurgent { letter-spacing: -.04em; }
+  .pri.important { background: var(--accent); color: var(--accent-ink); }
 
   /* A second ring, offset outside the border — the user's own highlight. */
   .card.outlined { outline: 3px solid var(--outline); outline-offset: 2px; }
@@ -456,6 +493,8 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
     flex: 1 0 100%;                 /* own line */
     padding-left: 16px; margin-top: 1px;
+    /* keep clear of the list badge stapled to the bottom-right corner */
+    padding-right: var(--reserve, 0px);
   }
   .chip {
     font-family: var(--display); font-size: 11px; font-weight: 700;
@@ -481,8 +520,15 @@
        · clamps the title to one line,
        · halves the padding and the gap between cards.
      Same type, roughly half the height. */
-  .card.compact { padding: 3px 8px; margin-bottom: 12px; }
+  .card.compact { padding: 3px 8px; margin-bottom: 10px; }
   .card.compact .line { align-items: center; gap: 7px; flex-wrap: nowrap; min-width: 0; }
+  /* A float the text flows around, so the stapled badge never lands on a word. */
+  .pri-gap { float: right; width: var(--pw); height: 12px; }
+
+  /* The list badge overhangs the bottom edge, so a card that has one grows a strip of
+     padding for it to hang into. Otherwise it lands on whatever the last row is. */
+  .card.listed:not(.compact) { padding-bottom: 13px; }
+
   .card.compact .title {
     font-size: 14px;                     /* unchanged — this is the point */
     line-height: 1.3;
@@ -512,7 +558,9 @@
   }
   .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
   .card.compact .tag { max-width: 84px; padding: 0 4px; }
-  .card.compact .badges { top: -8px; right: 8px; }
+  /* Lifted almost entirely clear of the row: a 28px card has no spare height, and
+     a staple hanging into it would sit on top of the metadata beside it. */
+  .card.compact .badges { top: -10px; right: 8px; }
   .card.compact .badge { min-width: 18px; height: 16px; font-size: 11px; }
   .card.compact .has-notes { margin-top: 0; }
   .card.compact .children { padding-left: 18px; }

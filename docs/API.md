@@ -16,8 +16,7 @@ The whole board in one request. `days` is capped at 400.
   "items":           { "<id>": { …item, "note_preview": "…" } },  // preview ≤ 400 chars
   "childrenByParent":{ "<parentId>": ["<childId>"] },
   "emojiByItem":     { "<id>": ["📕"] },              // from the lists it is filed in
-  "listsByItem":     { "<id>": [{ "id", "name", "emoji", "color" }] },  // the tag chips
-  "categoriesByItem":{ "<id>": [{ "id", "name", "color" }] },          // the bottom badge
+  "listsByItem":     { "<id>": [{ "id", "name", "emoji", "color" }] },  // the card's list badge
   "listTextureByItem": { "<id>": "stripes" },
   "listColorByItem": { "<id>": "amber" },            // newest filed list wins
   "appearances":     { "<id>": [{ "type": "day", "id": "2026-09-07" }] },

@@ -346,3 +346,30 @@ had been moved once, since before that there was nothing to restore. Restoring a
 initialisation instead of in an effect is the fix; the route is client-only so
 `localStorage` is available there. The browser verifier now prints page errors instead of
 timing out on a selector, which is how this got diagnosed in one run rather than five.
+
+---
+
+## Seventh pass
+
+**The bottom badge is the list, not the category.** The category was the wrong unit: it
+is one level too coarse to identify a card at a glance, and it was already visible in the
+tab bar. The list is what you actually recognise a task by, so it takes the badge — emoji
+and name, tinted with its colour — and the inline tag chip that used to duplicate it is
+gone. The `categoriesByItem` plumbing was deleted rather than left lying around; keeping
+it "in case" would have been exactly the generality the brief forbids.
+
+**Compact staples nothing to the edges.** A badge that overhangs needs vertical slack to
+overhang *into*, and compact deliberately removes all of it — so in a 28px row every
+staple landed on the row beside it. Both priority and the list now ride inline in the
+metadata there. Same information, one row, no collision.
+
+**A card must make room for what it hangs off itself.** Once badges overhang, the card
+owes them space: priority floats a spacer at the *start* of the title so only the first
+line shortens (padding the whole row would narrow every line for a badge that overhangs
+one corner), and a card with a list badge grows a strip of bottom padding.
+
+**The collision check had to measure glyphs, not boxes.** A full-width `.title` box
+always intersects a corner badge, so box-level assertions reported fourteen "overlaps"
+that were not visible and would have hidden the one that was. `verify4.mjs` now walks the
+text nodes with a `Range` and compares the rendered line rects — which found exactly one
+real collision, and confirmed zero after the fix.

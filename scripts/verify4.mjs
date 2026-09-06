@@ -57,24 +57,68 @@ ok('columns keep a fixed width in every mode',
   await set({ 'view.compact': 'false' });
 }
 
-// ── category badge, opposite corner from priority ────────────────────────
+// ── the list badge, opposite corner from priority ────────────────────────
 {
-  const cb = page.locator('.cat-badge').first();
-  ok('cards carry a category badge', await cb.count() > 0, await cb.innerText().catch(() => ''));
-  const box = await cb.boundingBox();
-  const card = await (await cb.evaluateHandle(el => el.closest('.card'))).asElement().boundingBox();
+  const lb = page.locator('.list-badge').first();
+  ok('cards carry a LIST badge', await lb.count() > 0, (await lb.innerText().catch(() => '')).trim());
+  const box = await lb.boundingBox();
+  const card = await (await lb.evaluateHandle(el => el.closest('.card'))).asElement().boundingBox();
   ok('…stapled over the BOTTOM edge', box.y + box.height > card.y + card.height,
      `badge ends ${Math.round(box.y + box.height)}, card ends ${Math.round(card.y + card.height)}`);
 
   // Compare the two badge kinds ON THE SAME CARD, not the first of each in the DOM.
-  const both = page.locator('.card').filter({ has: page.locator('.cat-badge') })
+  const both = page.locator('.card').filter({ has: page.locator('.list-badge') })
                    .filter({ has: page.locator('.badges') }).first();
   if (await both.count()) {
     const top = await both.locator('.badges').boundingBox();
-    const bottom = await both.locator('.cat-badges').boundingBox();
-    ok('priority and category staple to opposite corners', top.y < bottom.y,
-       `priority@${Math.round(top.y)} category@${Math.round(bottom.y)}`);
+    const bottom = await both.locator('.list-badges').boundingBox();
+    ok('priority and list staple to opposite corners', top.y < bottom.y,
+       `priority@${Math.round(top.y)} list@${Math.round(bottom.y)}`);
   }
+}
+
+// ── nothing a card draws may land on top of its own text ─────────────────
+// Measures GLYPHS, not container boxes: a full-width title box always intersects a
+// corner badge even when no text is anywhere near it.
+{
+  const collisions = () => page.evaluate(() => {
+    const hit = (a, c) => !(a.right <= c.left + .5 || a.left >= c.right - .5 ||
+                            a.bottom <= c.top + .5 || a.top >= c.bottom - .5);
+    const textRects = (el) => {
+      const out = [];
+      if (!el) return out;
+      for (const n of el.childNodes) {
+        if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+        const r = document.createRange(); r.selectNodeContents(n);
+        out.push(...r.getClientRects());
+      }
+      return out;
+    };
+    const bad = [];
+    for (const card of document.querySelectorAll('.card')) {
+      const badges = [...card.querySelectorAll(':scope > .badges > *, :scope > .list-badges > *')]
+        .map(e => e.getBoundingClientRect());
+      if (!badges.length) continue;
+      const content = [
+        ...textRects(card.querySelector(':scope > .line > .title')),
+        ...[...card.querySelectorAll(':scope > .line > .meta > *')].map(e => e.getBoundingClientRect()),
+      ];
+      for (const c of content)
+        for (const bx of badges)
+          if (hit(c, bx)) { bad.push(card.querySelector('.title')?.textContent?.trim().slice(0, 22)); break; }
+    }
+    return [...new Set(bad)];
+  });
+
+  await set({ 'view.compact': 'false' });
+  const n = await collisions();
+  ok('no badge lands on a card\'s own text (normal)', n.length === 0, JSON.stringify(n));
+  await set({ 'view.compact': 'true' });
+  const c = await collisions();
+  ok('…nor in compact, where priority and list ride inline instead', c.length === 0, JSON.stringify(c));
+  ok('compact staples nothing to the edges at all',
+     await page.locator('.card.compact .list-badges, .card.compact .badges').count() === 0);
+  await set({ 'view.compact': 'false' });
 }
 
 // ── the floating tray panel ──────────────────────────────────────────────

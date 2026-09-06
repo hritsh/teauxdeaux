@@ -151,6 +151,22 @@ Three levels, and only two of them touch cards:
 - **Category** — tints its **tab and badge only**. Deliberately never reaches cards: if
   both levels tinted them the board would be a wash with no signal left.
 
+## Badges
+
+Two staples, opposite corners, same vocabulary — bordered, hard-shadowed, slightly
+rotated, hanging over the card's edge:
+
+- **top-right** — priority. `!` urgent, `‼` very urgent (urgent *and* important), `★` important.
+- **bottom-right** — the list, with its emoji and name, tinted with the list's colour.
+
+They overhang the card deliberately, which means the card has to make room for them:
+priority floats a spacer at the start of the title so only the first line shortens, and
+a card carrying a list badge grows a strip of bottom padding for it to hang into. A badge
+that lands on a word is a bug, and there is a check that measures glyph rects to catch it.
+
+**Compact staples nothing.** A 28px row has no slack to hang into, so there both
+priority and the list ride inline in the metadata.
+
 ## Textures
 
 A second axis, independent of colour: `stripes`, `dots`, `grid`, `hatch`, `checks`.
