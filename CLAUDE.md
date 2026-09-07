@@ -173,7 +173,8 @@ add a client-specific route.
 ## Skins
 
 `data-skin="notebook"` on the root is a second skin, **orthogonal to `data-theme`**.
-It is mostly token overrides (`--bw`, `--lift`, `--display`, `--tex-ink`, the palette),
+It is mostly token overrides (`--bw`, `--lift`, `--display`, `--tex-ink`, `--pri-unit`,
+the palette),
 so components need no skin branches. The explicit rules at the bottom of `app.css` use
 `!important` on purpose: Svelte's hash class makes component selectors tie with anything
 a skin layer can write, and ties resolve by stylesheet order. Do not try to win those on
@@ -206,7 +207,7 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 149 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 154 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
 browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 21 more
 (Important round-tripping, the All view and its sorts, list reordering and deletion,

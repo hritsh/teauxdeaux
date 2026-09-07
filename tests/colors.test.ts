@@ -195,7 +195,7 @@ describe('notes advertise themselves', () => {
   const doc = (text: string) => JSON.stringify({
     type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 
-  test('an item with notes exposes a plain-text preview', async () => {
+  test('an item with notes exposes a Markdown preview, so lists and links survive', async () => {
     const { body: item } = await call('POST', '/api/items', {
       title: 'x', containerType: 'day', containerId: '2026-09-07',
       notes_doc: doc('the sync design lives here'),
@@ -217,7 +217,7 @@ describe('notes advertise themselves', () => {
       notes_doc: doc('lorem ipsum '.repeat(300)),
     });
     const state = await call('GET', '/api/state?start=2026-09-07&days=1');
-    expect(state.body.items[item.id].note_preview.length).toBeLessThanOrEqual(400);
+    expect(state.body.items[item.id].note_preview.length).toBeLessThanOrEqual(600);
   });
 });
 
@@ -264,4 +264,39 @@ describe('trays', () => {
       .toContainEqual(['inbox', 'inbox']);
   });
 
+});
+
+describe('note previews keep their structure', () => {
+  const doc = (...content: any[]) => JSON.stringify({ type: 'doc', content });
+  const p = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+
+  const preview = async (notes_doc: string) => {
+    const { body } = await call('POST', '/api/items', {
+      title: 'x', containerType: 'day', containerId: '2026-09-07', notes_doc });
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    return state.body.items[body.id].note_preview as string;
+  };
+
+  test('bullets survive as list markers', async () => {
+    const md = await preview(doc({ type: 'bulletList', content: [
+      { type: 'listItem', content: [p('first')] },
+      { type: 'listItem', content: [p('second')] }] }));
+    expect(md).toContain('- first');
+    expect(md).toContain('- second');
+  });
+
+  test('links survive with their target', async () => {
+    const md = await preview(doc({ type: 'paragraph', content: [
+      { type: 'text', text: 'the docs', marks: [{ type: 'link', attrs: { href: 'https://x.dev' } }] }] }));
+    expect(md).toContain('[the docs](https://x.dev)');
+  });
+
+  test('headings and checkboxes survive', async () => {
+    const md = await preview(doc(
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Plan' }] },
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: true }, content: [p('done bit')] }] }));
+    expect(md).toContain('## Plan');
+    expect(md).toContain('- [x] done bit');
+  });
 });

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { newId } from './ids.ts';
 import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode } from './placements.ts';
 import { getSettings } from '../db/index.ts';
-import { toPlainText } from './notes.ts';
+import { toMarkdown } from './notes.ts';
 import { enqueue } from '../sync/queue.ts';
 
 export type Status = 'open' | 'done' | 'wont_do';
@@ -248,11 +248,11 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     if (sl.texture) listTextureByItem[r.item_id] = sl.texture;
   }
 
-  // A one-line preview so a card can advertise that it has notes, and show them on
-  // hover without a round trip.
+  // The preview is Markdown, not flattened text: a note is mostly bullets and links,
+  // and a preview that loses both is a preview of nothing. The peek renders it.
   for (const it of Object.values(items) as any[]) {
-    const text = toPlainText(it.notes_doc);
-    it.note_preview = text ? text.slice(0, 400) : null;
+    const md = toMarkdown(it.notes_doc);
+    it.note_preview = md ? md.slice(0, 600) : null;
   }
 
   const hidden = hiddenPlacementIds(db, {

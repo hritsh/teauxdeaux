@@ -135,17 +135,31 @@ ok('columns keep a fixed width in every mode',
   ok('the skin applies to the document root',
      await page.evaluate(() => document.documentElement.dataset.skin) === 'notebook');
   ok('cards lose their border and shadow',
-     (await style('.card.brut', 'borderTopColor')) === 'rgba(0, 0, 0, 0)'
+     (await style('.card.brut', 'borderTopWidth')) === '0px'
      && !(await style('.card.brut', 'boxShadow') ?? '').includes('2px 2px'));
-  ok('the ground is ruled, not gridded',
-     (await style('.board-grid', 'backgroundImage') ?? '').includes('repeating-linear-gradient'));
+  ok('every row sits on a rule',
+     (await style('.card.brut', 'borderBottomWidth')) === '1px');
+  ok('empty space below the last row stays ruled',
+     (await style('.col', 'backgroundImage') ?? '').includes('repeating-linear-gradient'));
+  ok('headings are centred, weekday over date',
+     (await style('.day .head', 'textAlign')) === 'center'
+     && (await style('.day .weekday', 'position')) === 'static');
+  ok('checkboxes are round', (await style('.box', 'borderRadius')) === '50%');
   ok('priority is a mark, not a filled staple',
      (await style('.badge', 'backgroundColor')) === 'rgba(0, 0, 0, 0)'
      && (await style('.badge', 'transform')) === 'none');
   ok('metadata is plain text', (await style('.tag', 'backgroundColor')) === 'rgba(0, 0, 0, 0)'
      && (await style('.tag', 'borderTopWidth')) === '0px');
-  ok('a card keeps its colour as a margin rule',
-     (await style('.card', 'boxShadow') ?? '').includes('inset'));
+  // The cell shading is the point — a coloured card is still a coloured card here.
+  ok('cell shading survives the skin', await page.evaluate(() => {
+    const tinted = [...document.querySelectorAll('.card')]
+      .find(c => c.style.getPropertyValue('--bg')?.includes('--c-'));
+    if (!tinted) return false;
+    const bg = getComputedStyle(tinted).backgroundColor;
+    return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'rgb(255, 255, 255)';
+  }));
+  ok('and it is high contrast, not washed out',
+     (await page.evaluate(() => getComputedStyle(document.body).color)) === 'rgb(0, 0, 0)');
   ok('it is a separate axis from light/dark — dark notebook still reads',
      await (async () => {
        await page.emulateMedia({ colorScheme: 'dark' });
@@ -215,14 +229,49 @@ ok('columns keep a fixed width in every mode',
      await page.locator('.panel .tab', { hasText: 'Saved for later' }).locator('.x').count() === 0);
 }
 
-// ── the Inbox can join the panel instead ─────────────────────────────────
+// ── panes move between the halves and into the panel ─────────────────────
 {
-  await set({ 'inbox.place': 'floating' });
-  ok('the pinned Inbox column disappears', await page.locator('aside.inbox').count() === 0);
-  const tabs = await page.locator('.panel .tab .n').allInnerTexts();
-  ok('…and becomes a tab instead', tabs.includes('Inbox'), JSON.stringify(tabs));
-  await set({ 'inbox.place': 'pinned' });
-  ok('switching back restores the column', await page.locator('aside.inbox').count() === 1);
+  ok('Inbox starts in the top half and Important in the bottom',
+     await page.locator('.top .pinned.inbox').count() === 1
+     && await page.locator('.bottom .pinned.important').count() === 1);
+
+  // drag Important's heading up into the top half
+  const head = page.locator('.bottom .pinned.important .head');
+  const topHalf = await page.locator('.top').boundingBox();
+  const hb = await head.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2 + 10, hb.y + hb.height / 2 - 10, { steps: 5 });
+  await page.mouse.move(topHalf.x + 400, topHalf.y + 200, { steps: 22 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  ok('a pane can be dragged into the other half',
+     await page.locator('.top .pinned.important').count() === 1
+     && await page.locator('.bottom .pinned.important').count() === 0);
+
+  // and from there into the floating panel's tab strip
+  const h2 = await page.locator('.top .pinned.important .head').boundingBox();
+  const strip = await page.locator('.panel .tabs').boundingBox();
+  await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h2.x + h2.width / 2 + 10, h2.y + h2.height / 2 + 10, { steps: 5 });
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2, { steps: 22 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  ok('…or into the floating panel as a tab',
+     await page.locator('.pinned.important').count() === 0
+     && (await page.locator('.panel .tab .n').allInnerTexts()).includes('Important'));
+
+  await set({ 'pane.important.place': 'bottom' });
+  ok('and put back where it was', await page.locator('.bottom .pinned.important').count() === 1);
+
+  // panes are colourable, which is what sets them apart from ordinary columns
+  await set({ 'pane.inbox.color': 'sky' });
+  ok('a pane can be given its own colour',
+     await page.locator('.pinned.inbox').evaluate(el => el.classList.contains('tinted'))
+     && await page.locator('.pinned.inbox').evaluate(el => getComputedStyle(el).backgroundColor)
+        !== await page.locator('.day').first().evaluate(el => getComputedStyle(el).backgroundColor));
+  await set({ 'pane.inbox.color': '' });
 }
 
 // ── parking a day's task defers it ───────────────────────────────────────

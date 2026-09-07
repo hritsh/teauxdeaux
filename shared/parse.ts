@@ -96,13 +96,13 @@ export function parse(input: string, now: Date = new Date()): ParseResult {
       },
     });
   }
-  for (const m of lower.matchAll(/(?:^|\s)!(urgent|important|u|i|both|\*)\b/g)) {
+  for (const m of lower.matchAll(/(?:^|\s)!(urgent|important|urg|imp|u|i|both|\*)\b/g)) {
     const kind = m[1];
     matches.push({
       start: m.index! + m[0].indexOf('!'), end: m.index! + m[0].length, priority: 100,
       apply: rr => {
-        const urgent = kind === 'urgent' || kind === 'u' || kind === 'both' || kind === '*';
-        const important = kind === 'important' || kind === 'i' || kind === 'both' || kind === '*';
+        const urgent = ['urgent', 'urg', 'u', 'both', '*'].includes(kind);
+        const important = ['important', 'imp', 'i', 'both', '*'].includes(kind);
         if (urgent && !rr.isUrgent) {
           rr.isUrgent = true;
           chip({ kind: 'urgent', label: 'urgent', value: true, source: 'local', text: `!${kind}` });

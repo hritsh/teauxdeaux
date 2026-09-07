@@ -244,9 +244,11 @@ resizable from its top-right corner, collapsible to just the strip, with positio
 size remembered. It **starts collapsed** — a panel that covers the Important column
 before you have asked for it is worse than one extra click.
 
-`inbox.place` decides where the Inbox itself lives: `pinned` keeps its own column beside
-the days (and the panel shows only the other trays), or `floating` folds it into the
-panel as its first tab and gives the width back to the timeline.
+**Inbox and Important are panes**, not trays, but they are placed and coloured the same
+way. Drag a pane by its heading onto the other half or onto the floating panel's tab
+strip; right-click the heading to colour it. `pane.<id>.place` is `top`, `bottom` or
+`floating`, and `pane.<id>.color` tints the pane so it reads as separate from the
+ordinary day and list columns. Trays are colourable too — right-click a tab.
 
 ## 3b. Skins
 
@@ -256,10 +258,15 @@ board works in daylight. Set with `view.skin`, or `n`.
 - **board** (default) — the neobrutalist whiteboard: graph-paper ground, 2px borders,
   hard offset shadows, saturated colour, a display face, priority stapled over the card's
   edge.
-- **notebook** — ruled paper: horizontal rules only, one typeface, hairlines instead of
-  borders, no shadows, muted colour, chrome reduced to text and underlines. A card's
-  colour survives as a **rule down its left margin**; priority becomes a plain `!`, `‼`
-  or `★`; metadata and tags become plain text; textures are off.
+- **notebook** — ruled paper, and **high contrast rather than washed out**: black on
+  white, centred headings with the weekday over the date (today underlined), a rule
+  under every row that continues into the empty space below, round checkboxes, one
+  typeface, no borders or shadows. Priority becomes a plain `!`, `‼` or `★`; metadata
+  and tags become plain text; textures are off; chrome reduces to text with the active
+  tab underlined.
+
+  **Cell shading is kept.** A coloured card is still a coloured card — the shading is
+  information, and it is the one thing carrying colour once the borders are gone.
 
 Nothing is removed between them — every affordance is in the same place, just turned
 down. Most of the skin is token overrides, so components need no skin-specific branches.
@@ -302,7 +309,7 @@ it can run on every keystroke. Used by ⌘K, inline add, the inline tag field, a
 | `this evening`, `tomorrow morning`, `night` | dayparts (an explicit time overrides one) |
 | `#tag` | files under that list, creating it if needed |
 | `@list` | assigns a list |
-| `!urgent` `!u`, `!important` `!i`, `!both` `!*` | priority flags |
+| `!urgent` `!urg` `!u`, `!important` `!imp` `!i`, `!both` `!*` | priority flags |
 
 Everything matched is stripped from the title. Word boundaries are respected, so
 `tmux config` and `tdd the parser` are not dated.
@@ -416,7 +423,8 @@ which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
 | `view.skin` | `board` \| `notebook` | how loud the app is — see below |
 | `view.compact` | bool | denser cards |
 | `compact.overflow` | `truncate` \| `wrap` | what a too-long compact title does |
-| `inbox.place` | `pinned` \| `floating` | Inbox as its own column, or a tab in the panel |
+| `pane.inbox.place` / `pane.important.place` | `top` \| `bottom` \| `floating` | which half a pinned pane sits in, or the floating panel |
+| `pane.inbox.color` / `pane.important.color` | colour token | so a pane reads as separate from ordinary columns |
 | `lists.sort` | `custom` \| `recent` \| `open` | the All view's order |
 | `show.dates` / `show.dayparts` / `show.priority` / `show.emoji` / `show.colors` / `show.subtask_progress` | bool | per-attribute visibility |
 

@@ -86,14 +86,21 @@
           <option value="wrap">wrap onto another line</option>
         </select>
       </div>
-      <div class="opt">
-        <span>Inbox lives</span>
-        <select value={s['inbox.place']}
-          onchange={(e) => store.setSetting('inbox.place', (e.target as HTMLSelectElement).value)}>
-          <option value="pinned">in its own column</option>
-          <option value="floating">as a tab in the floating panel</option>
-        </select>
-      </div>
+      {#each [['inbox', 'Inbox'], ['important', 'Important']] as [id, label]}
+        <div class="opt">
+          <span>{label} pane</span>
+          <select value={s[`pane.${id}.place`]}
+            onchange={(e) => store.setSetting(`pane.${id}.place`, (e.target as HTMLSelectElement).value)}>
+            <option value="top">top half, beside the days</option>
+            <option value="bottom">bottom half, beside the lists</option>
+            <option value="floating">a tab in the floating panel</option>
+          </select>
+        </div>
+      {/each}
+      <p class="explain">
+        Or drag a pane by its heading — onto the other half, or onto the floating
+        panel's tab strip. Right-click a heading to colour it.
+      </p>
       <label class="opt"><span>Compact rows <kbd>c</kbd>
         <span class="dim">— denser cards, more on screen</span></span>
         <input type="checkbox" checked={s['view.compact'] === 'true'} onchange={() => toggle('view.compact')} /></label>

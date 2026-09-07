@@ -161,13 +161,13 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
       if (m === 'POST') {
         const b = await body();
         const id = newId();
-        db.query('INSERT INTO tray (id, name, emoji, built_in, sort_order, created_at) VALUES (?,?,?,?,?,?)')
-          .run(id, b.name ?? 'Tray', b.emoji ?? null, 0, nextOrder(db, 'tray'), Date.now());
+        db.query('INSERT INTO tray (id, name, emoji, color, built_in, sort_order, created_at) VALUES (?,?,?,?,?,?,?)')
+          .run(id, b.name ?? 'Tray', b.emoji ?? null, b.color ?? null, 0, nextOrder(db, 'tray'), Date.now());
         return json({ id }, 201);
       }
       if (m === 'PATCH' && seg[1]) {
         const b = await body();
-        for (const k of ['name', 'emoji'] as const)
+        for (const k of ['name', 'emoji', 'color'] as const)
           if (b[k] !== undefined) db.query(`UPDATE tray SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
         if (b.beforeId !== undefined || b.afterId !== undefined) {
           const key = (id: string | null) =>

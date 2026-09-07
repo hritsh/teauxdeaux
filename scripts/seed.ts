@@ -46,8 +46,20 @@ const T = (title: string, extra: any = {}) => createItem(db, { title, ...extra }
 const spike = T('Run the TickTick spike', {
   is_urgent: 1, is_important: 1,
   notes_doc: JSON.stringify({ type: 'doc', content: [
-    { type: 'paragraph', content: [{ type: 'text', text:
-      'Eight questions. The important ones: does status -1 round-trip for won\u2019t-do, and is nesting parentId or the items[] array?' }] },
+    { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Open questions' }] },
+    { type: 'bulletList', content: [
+      { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text',
+        text: 'does status -1 round-trip for won\u2019t-do?' }] }] },
+      { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text',
+        text: 'nesting: parentId, or the items[] array?' }] }] },
+      { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text',
+        text: 'is there a checkpoint for incremental sync?' }] }] },
+    ] },
+    { type: 'paragraph', content: [
+      { type: 'text', text: 'reference: ' },
+      { type: 'text', text: 'ticktick-py', marks: [{ type: 'link',
+        attrs: { href: 'https://github.com/lazeroffmichael/ticktick-py' } }] },
+    ] },
   ] }),
 });
 place(db, { itemId: spike.id, containerType: 'day', containerId: iso(0) });

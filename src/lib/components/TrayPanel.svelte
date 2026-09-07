@@ -3,16 +3,29 @@
   import { api } from '../api.ts';
   import { focusOnMount } from '../actions.ts';
   import Column from './Column.svelte';
+  import ColorPicker from './ColorPicker.svelte';
+  import { dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 
   /**
    * A floating, movable, resizable panel of holding tabs. The Inbox is one of them
    * (unless it is pinned to its own column); "Saved for later" is the other built-in;
    * any number more can be added, browser-style.
    */
-  const docked = $derived(store.settings['inbox.place'] !== 'floating');
-  const trays = $derived((store.state?.trays ?? []).filter(t => !(docked && t.id === 'inbox')));
-  const active = $derived(trays.find(t => t.id === store.activeTray) ?? trays[0]);
+  // The Inbox appears here only when it has been placed into the panel.
+  const inboxFloating = $derived(store.settings['pane.inbox.place'] === 'floating');
+  const importantFloating = $derived(store.settings['pane.important.place'] === 'floating');
+  const trays = $derived((store.state?.trays ?? []).filter(t => !(t.id === 'inbox' && !inboxFloating)));
 
+  /** Important is a pane, not a tray, but it can live here as a tab all the same. */
+  const tabs = $derived([
+    ...trays.map(t => ({ ...t, pane: null as null | 'inbox' | 'important' })),
+    ...(importantFloating && store.state
+      ? [{ ...store.state.important, id: 'important', name: 'Important', emoji: '⭐',
+           color: store.settings['pane.important.color'] || null, built_in: 1,
+           pane: 'important' as const }]
+      : []),
+  ]);
+  const active = $derived(tabs.find(t => t.id === store.activeTray) ?? tabs[0]);
   const DEFAULT_BOX = { x: 16, y: 16, w: 320, h: 340 };
 
   /**
@@ -35,6 +48,7 @@
   let mode: 'move' | 'resize' | null = null;
   let origin = { px: 0, py: 0, x: 0, y: 0, w: 0, h: 0 };
   let renaming = $state<string | null>(null);
+  let coloring = $state<{ id: string; pane: string | null; value: string | null; x: number; y: number } | null>(null);
   let adding = $state(false);
   let draft = $state('');
 
@@ -77,6 +91,29 @@
     renaming = null;
     if (name.trim()) { await api.patch(`/trays/${id}`, { name: name.trim() }); await store.load({ silent: true }); }
   }
+  /** Dropping a pinned pane on the tab strip moves it in here. */
+  function paneDrop(node: HTMLElement) {
+    return { destroy: dropTargetForElements({
+      element: node,
+      canDrop: ({ source }) => (source.data as any).kind === 'pane',
+      getData: () => ({ paneZone: 'floating' }) as any,
+      onDragEnter: () => node.classList.add('pane-over'),
+      onDragLeave: () => node.classList.remove('pane-over'),
+      onDrop: ({ source }) => {
+        node.classList.remove('pane-over');
+        const pane = (source.data as any).paneId;
+        store.setSetting(`pane.${pane}.place`, 'floating');
+        store.activeTray = pane;
+        collapsed = false;
+      },
+    }) };
+  }
+
+  async function setColor(t: { id: string; pane: string | null }, color: string | null) {
+    if (t.pane) await store.setSetting(`pane.${t.pane}.color`, color ?? '');
+    else { await api.patch(`/trays/${t.id}`, { color }); await store.load({ silent: true }); }
+  }
+
   async function close(id: string, name: string) {
     await api.del(`/trays/${id}`);
     store.activeTray = null;
@@ -87,7 +124,7 @@
 
 <svelte:window onpointermove={drag} onpointerup={release} />
 
-{#if trays.length}
+{#if tabs.length}
   <section
     class="panel brut"
     class:collapsed
@@ -102,11 +139,11 @@
     {/if}
 
     <!-- The strip is both the tab bar and the panel's drag handle. -->
-    <div class="tabs" role="tablist" tabindex="-1" onpointerdown={(e) => {
+    <div class="tabs" role="tablist" tabindex="-1" use:paneDrop onpointerdown={(e) => {
       if ((e.target as HTMLElement).closest('button, input')) return;
       grab('move', e);
     }}>
-      {#each trays as t (t.id)}
+      {#each tabs as t (t.id)}
         {#if renaming === t.id}
           <input class="mini" value={t.name} use:focusOnMount
             onblur={(e) => rename(t.id, (e.target as HTMLInputElement).value)}
@@ -121,12 +158,17 @@
               else { store.activeTray = t.id; collapsed = false; }
               localStorage.setItem('tray-collapsed', String(collapsed));
             }}
-            ondblclick={() => (renaming = t.id)}
-            title="Double-click to rename">
+            ondblclick={() => { if (!t.pane) renaming = t.id; }}
+            oncontextmenu={(e) => { e.preventDefault();
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              coloring = { id: t.id, pane: t.pane, value: t.color, x: r.left, y: r.bottom + 5 }; }}
+            class:tinted={!!t.color}
+            style:--tb={t.color ? `var(--c-${t.color})` : 'transparent'}
+            title="Double-click to rename · right-click for a colour">
             {#if t.emoji}<span class="e">{t.emoji}</span>{/if}
             <span class="n">{t.name}</span>
             <span class="ct">{t.rows.length}</span>
-            {#if !t.built_in}
+            {#if !t.built_in && !t.pane}
               <span class="x" role="button" tabindex="-1" aria-label={`Close ${t.name}`}
                 onclick={(e) => { e.stopPropagation(); close(t.id, t.name); }}
                 onkeydown={() => {}}>×</span>
@@ -152,9 +194,17 @@
     </div>
 
     {#if !collapsed && active}
-      <div class="body"><Column column={active} /></div>
+      <div class="body">
+        <Column column={active} defaults={active.pane === 'important' ? { is_important: true } : {}} />
+      </div>
     {/if}
   </section>
+{/if}
+
+{#if coloring}
+  <ColorPicker x={coloring.x} y={coloring.y} value={coloring.value} title="Tab colour"
+    onpick={(c) => setColor({ id: coloring!.id, pane: coloring!.pane }, c)}
+    onclose={() => (coloring = null)} />
 {/if}
 
 <style>
@@ -197,6 +247,8 @@
     background: var(--surface); color: var(--ink);
     border-color: var(--line); box-shadow: 2px 2px 0 var(--shadow);
   }
+  .tab.tinted { background: var(--tb); color: var(--ink); }
+  :global(.tabs.pane-over) { box-shadow: inset 0 0 0 2px var(--accent); }
   .e { font-size: 11px; }
   .n { max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
   .ct { font-size: 10px; color: var(--ink-faint); }

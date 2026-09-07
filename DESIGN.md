@@ -197,24 +197,28 @@ Measured: **59px → 28px per card, ~7 → ~13 per column, 86% more, at an uncha
 ## The notebook skin
 
 A second skin on an axis orthogonal to light/dark, for when the board is too much. Not a
-reduced feature set — every affordance stays exactly where it was — just the volume
-turned down.
+reduced feature set and **not low contrast** — the point is simplicity, not quietness.
 
 | | board | notebook |
 |---|---|---|
-| ground | graph-paper grid | horizontal rules only |
-| card | 2px border, hard offset shadow, filled colour | no border, no shadow, colour as a **left margin rule** |
-| priority | stapled badge, bordered, rotated | a plain `!` `‼` `★` in colour |
+| ground | graph-paper grid | a rule under every row, continuing past the last one |
+| card | 2px border, hard offset shadow | no border, no shadow, a ruled line beneath |
+| **cell shading** | **kept** | **kept** — it is the only colour left, so it carries more |
+| heading | weekday small, numeral large, left-aligned | centred, weekday bold over the date, today underlined |
+| checkbox | rounded square | circle |
+| priority | stapled badge, bordered, rotated | a plain `!` `‼` `★` |
 | tags & metadata | bordered pills | plain text |
-| chrome | filled tabs, bordered buttons | text with an underline for the active tab |
-| type | Space Grotesk for structure + Inter Tight | one typeface, ordinary weights |
+| chrome | filled tabs, bordered buttons | text, active tab underlined |
+| type | Space Grotesk + Inter Tight | one typeface |
 | textures | on | off |
+| ink | `#15171C` on `#FAFAFB` | **`#000` on `#FFF`** |
 
-`--paper` `#FBFAF5` warm, `--line` `#D9D6CC` hairline, `--accent` `#4B5AA8` muted, and a
-dark variant of each. Card colours become pale washes, which mostly show as that margin
-rule.
+The rules are each card's own bottom border, so they sit exactly under a row however
+tall it is; the empty space below the last card repeats the same rhythm as a background.
+A background grid behind everything cannot line up with variable-height rows, and one
+that *nearly* lines up looks broken.
 
 Almost all of it is token overrides — `--bw: 1px`, `--lift: 0`, `--display: var(--font)`,
-`--tex-ink: transparent` — so components carry no skin-specific branches. Only the
-declarations that fight a literal component value (a rotation, an offset shadow) need an
-explicit rule.
+`--tex-ink: transparent`, `--pri-unit: 15px` — so components carry no skin-specific
+branches. Only the declarations that fight a literal component value need an explicit
+rule.

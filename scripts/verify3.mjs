@@ -205,7 +205,7 @@ await page.waitForSelector('.card');
   await page.waitForTimeout(650);
   const peek = page.locator('.peek');
   ok('hovering reveals the note itself', await peek.count() === 1);
-  const text = await peek.locator('p').innerText().catch(() => '');
+  const text = await peek.locator('.body').innerText().catch(() => '');
   ok('…with the note body in it', text.length > 20, `${text.slice(0, 48)}…`);
   ok('the preview cannot steal the hover that opened it',
      await peek.evaluate(el => getComputedStyle(el).pointerEvents) === 'none');

@@ -140,6 +140,16 @@ describe('explicit tokens', () => {
     expect(p('x !i')).toMatchObject({ isUrgent: false, isImportant: true });
     expect(p('x !both')).toMatchObject({ isUrgent: true, isImportant: true });
   });
+
+  test('!urg and !imp are the shorthands people actually type', () => {
+    expect(p('ship it !urg')).toMatchObject({ isUrgent: true, isImportant: false, title: 'ship it' });
+    expect(p('ship it !imp')).toMatchObject({ isUrgent: false, isImportant: true, title: 'ship it' });
+    expect(p('ship it !urg !imp')).toMatchObject({ isUrgent: true, isImportant: true, title: 'ship it' });
+  });
+
+  test('a word merely starting with the shorthand is not a flag', () => {
+    expect(p('review the !urgently worded email').isUrgent).toBe(false);
+  });
   test('multiple tags', () => {
     expect(p('a #one #two').tags).toEqual(['one', 'two']);
   });

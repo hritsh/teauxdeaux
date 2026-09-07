@@ -140,7 +140,7 @@
     class:pop={justDone}
     class:compact
     class:badged={showsPriority}
-    style:--pw={`${priCount * 25 + 4}px`}
+    style:--pn={priCount}
     class:trunc={compact && overflowMode === 'truncate'}
     class:flow={compact && overflowMode === 'wrap'}
     style:--bg={cardBg}
@@ -479,7 +479,7 @@
     display: inline-flex; align-items: center; gap: 3px;
     background: var(--dp);
     border: 1.5px solid color-mix(in srgb, var(--ink) 30%, transparent);
-    padding: 0 6px 0 4px;
+    padding: 1px 8px 1px 6px;
   }
   /* Night is dark, so its label has to invert. */
   .chip.daypart.night { color: var(--c-night-ink); border-color: var(--c-night); }
@@ -496,8 +496,11 @@
      Same type, roughly half the height. */
   .card.compact { padding: 3px 8px; margin-bottom: 10px; }
   .card.compact .line { align-items: center; gap: 7px; flex-wrap: nowrap; min-width: 0; }
-  /* A float the text flows around, so the stapled badge never lands on a word. */
-  .pri-gap { float: right; width: var(--pw); height: 12px; }
+  /* A float the text flows around, so the stapled badge never lands on a word. Its
+     width is derived from how wide a badge actually is in this skin — the board's
+     staples are boxes, the notebook's are bare glyphs less than half the size, and
+     reserving board-width in the notebook pushed every title onto a second line. */
+  .pri-gap { float: right; width: calc(var(--pn) * var(--pri-unit, 25px) + 4px); height: 12px; }
 
 
   .card.compact .title {
@@ -527,14 +530,16 @@
   .card.flow .meta, .card.trunc:hover .meta, .card.trunc:focus-within .meta {
     flex: 1 0 100%; overflow: visible; flex-wrap: wrap;
   }
-  .card.compact .chip.daypart { padding: 0 3px; gap: 0; }
+  .card.compact .chip.daypart { padding: 1px 5px; gap: 0; }
   .card.compact .tag { max-width: 84px; padding: 1px 4px; }
-  /* A 28px row has no vertical slack for a staple to hang into, so instead of moving
-     the badge, the row gives up the width underneath it. The title (which already
-     ellipsises) yields first, so nothing is ever drawn behind a staple. */
-  .card.compact .badges { top: -9px; right: 8px; }
-  .card.compact.badged .line { padding-right: var(--pw); }
-  .card.compact .badge { min-width: 18px; height: 16px; font-size: 11px; }
+  /* Reserving width under the staple pushed the whole row — tags included — left by
+     up to 54px, so a badged card's tags no longer lined up with its neighbours'.
+     Lifting the badge fully clear of the content box instead costs nothing
+     horizontally: at 13px tall and -10px up it ends exactly where the content begins,
+     and it rises into the 10px gap above rather than onto the card up there. */
+  .card.compact .badges { top: -13px; right: 8px; }
+  .card.compact { --pri-unit: 22px; }
+  .card.compact .badge { min-width: 16px; height: 13px; font-size: 10px; padding: 0 3px; }
   .card.compact .has-notes { margin-top: 0; }
   .card.compact .children { padding-left: 18px; }
   /* A nested subtask is its own component instance and picks up .compact itself, so

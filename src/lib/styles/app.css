@@ -126,15 +126,15 @@
    want "blue-ish" become indistinguishable — and a pattern still reads for anyone who
    cannot separate two hues. Drawn with gradients so there are no image requests, and
    tuned off --ink so each theme gets its own contrast. */
-:root { --tex-ink: color-mix(in srgb, var(--ink) 13%, transparent); }
+:root { --tex-ink: color-mix(in srgb, var(--ink) 7%, transparent); }
 
 .tex-stripes {
   background-image: repeating-linear-gradient(
-    45deg, var(--tex-ink) 0 2px, transparent 2px 9px);
+    45deg, var(--tex-ink) 0 1.5px, transparent 1.5px 10px);
 }
 .tex-dots {
-  background-image: radial-gradient(var(--tex-ink) 1.4px, transparent 1.5px);
-  background-size: 9px 9px;
+  background-image: radial-gradient(var(--tex-ink) 1.2px, transparent 1.3px);
+  background-size: 10px 10px;
 }
 .tex-grid {
   background-image:
@@ -147,12 +147,16 @@
     repeating-linear-gradient( 45deg, var(--tex-ink) 0 1px, transparent 1px 7px),
     repeating-linear-gradient(-45deg, var(--tex-ink) 0 1px, transparent 1px 7px);
 }
+/* Checks used to be half-covered at full strength, which swallowed the text sitting
+   on top of it. Halved again, so it reads as a weave rather than a chequerboard. */
 .tex-checks {
   background-image:
-    linear-gradient(45deg, var(--tex-ink) 25%, transparent 25% 75%, var(--tex-ink) 75%),
-    linear-gradient(45deg, var(--tex-ink) 25%, transparent 25% 75%, var(--tex-ink) 75%);
-  background-size: 12px 12px;
-  background-position: 0 0, 6px 6px;
+    linear-gradient(45deg, color-mix(in srgb, var(--tex-ink) 55%, transparent) 25%,
+                    transparent 25% 75%, color-mix(in srgb, var(--tex-ink) 55%, transparent) 75%),
+    linear-gradient(45deg, color-mix(in srgb, var(--tex-ink) 55%, transparent) 25%,
+                    transparent 25% 75%, color-mix(in srgb, var(--tex-ink) 55%, transparent) 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 7px 7px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -234,66 +238,67 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
    NOTEBOOK SKIN
 
    A second skin, orthogonal to light/dark: `data-skin="notebook"` on the root.
-   The board is loud on purpose — hard borders, offset shadows, saturated colour,
-   a display face. This is the opposite: ruled paper, one typeface, hairlines
-   instead of borders, no shadows, and colour demoted to a margin rule down the
-   left of a card. Nothing is removed; everything is turned down.
+   The board is loud on purpose — hard borders, offset shadows, a display face.
+   This is the opposite, and it is NOT low-contrast: black text on white, ruled
+   lines under every row, centred headings, circular checkboxes. Simple and high
+   contrast, not washed out. Card colours are kept — a shaded cell is information,
+   not decoration.
 
-   Most of it is token overrides, so component CSS needs no notebook-specific
-   branches. The handful of explicit rules below are for things the board draws
-   with literal values (rotation, offset shadows) rather than through a token.
+   Most of it is token overrides, so components need no notebook-specific branches.
+   The rules further down are `!important` on purpose; see the note above them.
    ══════════════════════════════════════════════════════════════════════════ */
 
 :root[data-skin='notebook'] {
-  --paper:    #FBFAF5;      /* warm, like paper rather than a screen */
-  --grid:     #DFE3EC;      /* the rule colour */
-  --surface:  #FBFAF5;      /* cards sit ON the page, not above it */
-  --ink:      #23242A;
-  --ink-soft: #62646E;
-  --ink-faint:#9A9CA6;
-  --line:     #D9D6CC;      /* hairlines, not borders */
+  --paper:    #FFFFFF;
+  --grid:     #E8E8E8;      /* the rule under each row */
+  --surface:  #FFFFFF;
+  --ink:      #000000;      /* full black — this skin is about contrast */
+  --ink-soft: #6B6B6B;
+  --ink-faint:#A6A6A6;
+  --line:     #DCDCDC;
   --shadow:   transparent;
-  --accent:   #4B5AA8;      /* muted, not electric */
-  --accent-ink: #FBFAF5;
-  --danger:   #A8443C;
-  --wont:     #8A8578;
+  --accent:   #000000;      /* structure is black; colour is reserved for user data */
+  --accent-ink: #FFFFFF;
+  --danger:   #E5484D;
+  --wont:     #9A9A9A;
 
-  --bw: 1px;                /* hairlines keep the structure legible */
-  --lift: 0px;              /* nothing is raised off the page */
-  --display: var(--font);   /* one typeface */
+  --bw: 1px;
+  --lift: 0px;
+  --display: var(--font);
   --tex-ink: transparent;   /* textures are a board idea */
+  --row: 30px;
+  --pri-unit: 15px;         /* bare glyphs, not boxes — reserve accordingly */
 
-  /* Colours become pale washes; in notebook they mostly show as a margin rule. */
-  --c-red: #F3DCD9; --c-orange: #F5E4D2; --c-amber: #F6EED2; --c-lime: #E6EFD4;
-  --c-mint: #D9EBDF; --c-sky: #DBE5F1; --c-violet: #E3DEEF; --c-pink: #F2DDE7;
-  --c-night: #3A3B44; --c-night-ink: #FBFAF5;
+  /* Cell shading stays. Slightly stronger than the board's, since there is no
+     border to carry the colour. */
+  --c-red: #FFE0DE; --c-orange: #FFE7CF; --c-amber: #FFF3C4; --c-lime: #E9F5C9;
+  --c-mint: #D3F0DD; --c-sky: #D6E7FA; --c-violet: #E4DBFA; --c-pink: #FBDCEA;
+  --c-night: #2A2A2A; --c-night-ink: #FFFFFF;
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-skin='notebook']:not([data-theme='light']) {
-    --paper: #16161A; --grid: #26272E; --surface: #16161A;
-    --ink: #E6E4DC; --ink-soft: #9A9AA4; --ink-faint: #6A6A74;
-    --line: #33343C; --shadow: transparent; --accent: #98A4E0; --accent-ink: #16161A;
-    --danger: #D98A82; --wont: #8A8578;
-    --c-red: #3A2A28; --c-orange: #3A3128; --c-amber: #383322; --c-lime: #2E3626;
-    --c-mint: #24352C; --c-sky: #25303E; --c-violet: #2F2A3D; --c-pink: #382732;
+    --paper: #0B0B0C; --grid: #232325; --surface: #0B0B0C;
+    --ink: #FFFFFF; --ink-soft: #9C9C9F; --ink-faint: #66666A;
+    --line: #2A2A2D; --shadow: transparent; --accent: #FFFFFF; --accent-ink: #0B0B0C;
+    --danger: #FF6369; --wont: #7A7A7E;
+    --c-red: #4A2523; --c-orange: #4A3324; --c-amber: #463D1C; --c-lime: #35401F;
+    --c-mint: #1E4130; --c-sky: #1E3550; --c-violet: #33285A; --c-pink: #47223A;
   }
 }
 :root[data-skin='notebook'][data-theme='dark'] {
-  --paper: #16161A; --grid: #26272E; --surface: #16161A;
-  --ink: #E6E4DC; --ink-soft: #9A9AA4; --ink-faint: #6A6A74;
-  --line: #33343C; --shadow: transparent; --accent: #98A4E0; --accent-ink: #16161A;
-  --danger: #D98A82; --wont: #8A8578;
-  --c-red: #3A2A28; --c-orange: #3A3128; --c-amber: #383322; --c-lime: #2E3626;
-  --c-mint: #24352C; --c-sky: #25303E; --c-violet: #2F2A3D; --c-pink: #382732;
+  --paper: #0B0B0C; --grid: #232325; --surface: #0B0B0C;
+  --ink: #FFFFFF; --ink-soft: #9C9C9F; --ink-faint: #66666A;
+  --line: #2A2A2D; --shadow: transparent; --accent: #FFFFFF; --accent-ink: #0B0B0C;
+  --danger: #FF6369; --wont: #7A7A7E;
+  --c-red: #4A2523; --c-orange: #4A3324; --c-amber: #463D1C; --c-lime: #35401F;
+  --c-mint: #1E4130; --c-sky: #1E3550; --c-violet: #33285A; --c-pink: #47223A;
 }
 
-/* Ruled paper: horizontal lines only, no graph squares. */
-:root[data-skin='notebook'] .board-grid {
-  background-image: repeating-linear-gradient(
-    to bottom, transparent 0 27px, var(--grid) 27px 28px);
-  background-size: auto;
-}
+/* The page itself is plain. The rules live under the rows, not behind everything —
+   a background grid cannot line up with variable-height rows, and one that nearly
+   lines up looks broken. */
+:root[data-skin='notebook'] .board-grid { background-image: none; }
 
 /* From here down these rules are deliberately `!important`.
    Svelte scopes component selectors by adding a hash class, so a component's
@@ -303,7 +308,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
    component styles beat layered ones. Everything above is a token override and needs
    none of this; only the declarations that fight a literal component value do. */
 
-/* Nothing lifts, nothing presses. */
 :root[data-skin='notebook'] .brut,
 :root[data-skin='notebook'] .brut:hover,
 :root[data-skin='notebook'] .brut:active {
@@ -311,78 +315,141 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   transform: none !important;
 }
 
-/* A card is a line of writing on the page, not an object on a board. Its colour
-   survives as a rule down the margin, which is all the signal it needs here. */
+/* Every item is a ruled line. The rule is the card's own bottom border, so it
+   always sits exactly under the row however tall that row is. */
 :root[data-skin='notebook'] .card {
-  background: transparent !important;
-  border-color: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--grid) !important;
   border-radius: 0 !important;
-  box-shadow: inset 2px 0 0 var(--bg, transparent) !important;
-  padding-left: 10px;
+  box-shadow: none !important;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  min-height: var(--row);
+}
+:root[data-skin='notebook'] .card.sub {
+  border-bottom: 0 !important;
+  padding: 2px 0 2px 4px !important;
+  min-height: 0;
 }
 :root[data-skin='notebook'] .card:hover {
-  background: color-mix(in srgb, var(--ink) 3.5%, transparent) !important;
+  background: color-mix(in srgb, var(--ink) 4%, var(--bg, transparent)) !important;
 }
 :root[data-skin='notebook'] .card.outlined { outline: none !important; }
 :root[data-skin='notebook'] .tex { display: none !important; }
 
-/* Marks, not staples: no box, no rotation, no shadow. */
-:root[data-skin='notebook'] .badges { top: 3px !important; right: 7px !important; }
+/* Empty ruled lines below the last item, so a column reads as paper rather than as
+   a list that stopped. Drawn on the column body, aligned to the same rhythm. */
+:root[data-skin='notebook'] .col {
+  background-image: repeating-linear-gradient(
+    to bottom, transparent 0 calc(var(--row) - 1px), var(--grid) calc(var(--row) - 1px) var(--row));
+  background-position: 0 0;
+}
+:root[data-skin='notebook'] .rows { background: var(--paper); }
+
+/* Round checkboxes, as in a paper list. */
+:root[data-skin='notebook'] .box {
+  border-radius: 50% !important;
+  border-width: 1.5px !important;
+  width: 14px !important; height: 14px !important;
+}
+
+/* Marks, not staples: they sit on the first line of the row rather than over its
+   edge, because there is no edge here to hang off. */
+:root[data-skin='notebook'] .badges { top: 7px !important; right: 9px !important; }
 :root[data-skin='notebook'] .badge {
-  border: 0 !important;
-  box-shadow: none !important;
-  transform: none !important;
-  background: transparent !important;
-  min-width: 0 !important;
-  height: auto !important;
-  padding: 0 2px !important;
-  font-size: 13px !important;
-  font-weight: 600 !important;
+  border: 0 !important; box-shadow: none !important; transform: none !important;
+  background: transparent !important; min-width: 0 !important; height: auto !important;
+  padding: 0 2px !important; font-size: 13px !important; font-weight: 700 !important;
 }
 :root[data-skin='notebook'] .badge.urgent,
 :root[data-skin='notebook'] .badge.vurgent { color: var(--danger) !important; }
-:root[data-skin='notebook'] .badge.important { color: var(--accent) !important; }
+:root[data-skin='notebook'] .badge.important { color: var(--ink) !important; }
 
 /* Metadata is plain text. Nothing in a notebook is in a box. */
 :root[data-skin='notebook'] .tag,
 :root[data-skin='notebook'] .chip {
-  border: 0 !important;
-  background: transparent !important;
-  color: var(--ink-soft) !important;
-  padding: 0 !important;
-  font-weight: 400 !important;
-  font-size: 11.5px !important;
+  border: 0 !important; background: transparent !important;
+  color: var(--ink-soft) !important; padding: 0 !important;
+  font-weight: 400 !important; font-size: 11.5px !important;
 }
 :root[data-skin='notebook'] .chip.time { color: var(--ink) !important; font-weight: 500 !important; }
 :root[data-skin='notebook'] .tags { gap: 8px !important; }
 
-/* Chrome recedes to text. Tabs and header buttons lose their outlines entirely and
-   are distinguished by weight and an underline — a bordered box is exactly the kind
-   of furniture this skin exists to remove. */
+/* Centred headings, weekday over date, exactly as you would rule a page. */
+:root[data-skin='notebook'] .head {
+  height: auto !important;
+  padding: 14px 8px 10px !important;
+  text-align: center;
+  border-bottom: 1px solid var(--line) !important;
+  background: var(--paper) !important;
+  box-shadow: none !important;
+}
+:root[data-skin='notebook'] .weekday,
+:root[data-skin='notebook'] .num,
+:root[data-skin='notebook'] .month,
+:root[data-skin='notebook'] .pin,
+:root[data-skin='notebook'] .count {
+  position: static !important;
+  display: block;
+}
+:root[data-skin='notebook'] .weekday {
+  font-size: 17px !important; font-weight: 700 !important;
+  letter-spacing: -.01em !important; text-transform: none !important;
+  color: var(--ink) !important; line-height: 1.2;
+}
+:root[data-skin='notebook'] .num {
+  display: inline !important;
+  font-size: 12px !important; font-weight: 400 !important; color: var(--ink-soft) !important;
+}
+:root[data-skin='notebook'] .month { display: inline !important; font-size: 12px !important; color: var(--ink-soft) !important; }
+:root[data-skin='notebook'] .day.today .weekday { text-decoration: underline; text-underline-offset: 4px; }
+:root[data-skin='notebook'] .day.today,
+:root[data-skin='notebook'] .day.today .head,
+:root[data-skin='notebook'] .day.weekend,
+:root[data-skin='notebook'] .day.weekend .head { background: var(--paper) !important; }
+:root[data-skin='notebook'] .pin {
+  font-size: 17px !important; font-weight: 700 !important;
+  text-transform: none !important; color: var(--ink) !important;
+}
+:root[data-skin='notebook'] .count {
+  font-size: 12px !important; font-weight: 400 !important; color: var(--ink-soft) !important;
+}
+/* A pane keeps its colour here too — that is the whole point of colouring it — but
+   as a wash rather than a fill, so the ruled rows on top of it stay legible. */
+:root[data-skin='notebook'] .pinned:not(.tinted) { background: var(--paper) !important; }
+:root[data-skin='notebook'] .pinned.tinted {
+  background: color-mix(in srgb, var(--pane) 40%, var(--paper)) !important;
+}
+:root[data-skin='notebook'] .pinned.tinted .head {
+  background: color-mix(in srgb, var(--pane) 60%, var(--paper)) !important;
+}
+
+/* List headers in the bottom half match the day headers. */
+:root[data-skin='notebook'] .list .head {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 12px 8px 8px !important;
+}
+:root[data-skin='notebook'] .list .name {
+  font-size: 15px !important; font-weight: 700 !important; text-align: center;
+}
+
+/* Chrome recedes to text: no outlines, active tab underlined. */
 :root[data-skin='notebook'] .tab,
 :root[data-skin='notebook'] .pill,
 :root[data-skin='notebook'] .nav,
-:root[data-skin='notebook'] .brut-flat {
-  border-color: transparent !important;
-}
+:root[data-skin='notebook'] .brut-flat { border-color: transparent !important; }
 :root[data-skin='notebook'] .tab.tinted {
-  background: transparent !important;
-  color: var(--ink-soft) !important;
+  background: transparent !important; color: var(--ink-soft) !important;
 }
-/* A category's colour survives as a dot rather than a fill. */
 :root[data-skin='notebook'] .tab.tinted::before {
   content: ''; display: inline-block;
   width: 6px; height: 6px; border-radius: 50%;
-  background: var(--cat); margin-right: 5px; vertical-align: baseline;
+  background: var(--cat); margin-right: 5px;
 }
-
-/* Chrome recedes: the active tab is underlined rather than filled. */
 :root[data-skin='notebook'] .tab.on,
 :root[data-skin='notebook'] .pill.on {
-  background: transparent !important;
-  color: var(--ink) !important;
-  box-shadow: inset 0 -2px 0 var(--accent) !important;
-  border-radius: 0 !important;
+  background: transparent !important; color: var(--ink) !important;
+  box-shadow: inset 0 -2px 0 var(--ink) !important; border-radius: 0 !important;
 }
 :root[data-skin='notebook'] .tab:hover,
 :root[data-skin='notebook'] .pill:hover,
@@ -392,18 +459,5 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   color: var(--ink) !important;
 }
 
-/* Today is still the anchor, just quieter — and no longer shouting in colour. */
-:root[data-skin='notebook'] .day.today { background: transparent !important; }
-:root[data-skin='notebook'] .day.today .head {
-  background: var(--surface) !important;
-  box-shadow: inset 0 -2px 0 var(--accent) !important;
-}
-:root[data-skin='notebook'] .day.weekend,
-:root[data-skin='notebook'] .day.weekend .head { background: transparent !important; }
-
 /* One typeface, ordinary weights. */
-:root[data-skin='notebook'] h1 { font-weight: 600; letter-spacing: 0; }
-:root[data-skin='notebook'] .weekday,
-:root[data-skin='notebook'] .pin { font-weight: 500 !important; letter-spacing: .02em; }
-:root[data-skin='notebook'] .num { font-weight: 400 !important; }
-:root[data-skin='notebook'] .day.today .num { font-weight: 500 !important; }
+:root[data-skin='notebook'] h1 { font-weight: 700; letter-spacing: -.01em; }

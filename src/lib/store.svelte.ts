@@ -22,6 +22,7 @@ export interface Tray extends Column {
   id: string;
   name: string;
   emoji: string | null;
+  color: string | null;
   /** Built-in trays can be renamed but not closed — capture must always have a home. */
   built_in: number;
 }

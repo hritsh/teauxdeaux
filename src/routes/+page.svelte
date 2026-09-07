@@ -4,6 +4,7 @@
   import { monitorDrops } from '$lib/dnd.ts';
   import { weekdayShort, dayNumber, monthShort, isToday, isWeekend, isPast, prettyDate, todayISO } from '$lib/dates.ts';
   import Column from '$lib/components/Column.svelte';
+  import Pane from '$lib/components/Pane.svelte';
   import CategoryBar from '$lib/components/CategoryBar.svelte';
   import QuickCapture from '$lib/components/QuickCapture.svelte';
   import DetailPopup from '$lib/components/DetailPopup.svelte';
@@ -11,6 +12,7 @@
   import Toast from '$lib/components/Toast.svelte';
   import Trash from '$lib/components/Trash.svelte';
   import TrayPanel from '$lib/components/TrayPanel.svelte';
+  import { dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 
   let daysEl = $state<HTMLDivElement>();
   let splitPct = $state(58);
@@ -108,6 +110,24 @@
     return [];
   }
 
+  /** Each half is a drop target for a pane header, so panes can be moved between them. */
+  function paneZone(node: HTMLElement, where: 'top' | 'bottom') {
+    return { destroy: dropTargetForElements({
+      element: node,
+      canDrop: ({ source }) => (source.data as any).kind === 'pane',
+      getData: () => ({ paneZone: where }) as any,
+      onDragEnter: () => node.classList.add('pane-over'),
+      onDragLeave: () => node.classList.remove('pane-over'),
+      onDrop: ({ source }) => {
+        node.classList.remove('pane-over');
+        store.setSetting(`pane.${(source.data as any).paneId}.place`, where);
+      },
+    }) };
+  }
+
+  const paneAt = (where: string) =>
+    (['inbox', 'important'] as const).filter(p => (store.settings[`pane.${p}.place`] ?? '') === where);
+
   $effect(() =>
     monitorDrops(({ itemId, containerType, containerId, beforeId, afterId, from }) => {
       store.placeItem(itemId, containerType, containerId, { beforeId, afterId, from });
@@ -194,20 +214,17 @@
 
   {#if store.state}
     <!-- Top: Inbox + the days. Bottom: Important + the categories. -->
-    <section class="top" style:height={`${splitPct}%`}>
-      <!-- The Inbox keeps its own column, or folds into the floating panel as a tab. -->
-      {#if store.settings['inbox.place'] !== 'floating'}
-        {@const inbox = store.state.trays.find(t => t.id === 'inbox')}
-        {#if inbox}
-          <aside class="pinned inbox">
-            <div class="head">
-              <span class="pin">inbox</span>
-              <span class="count">{inbox.rows.length}</span>
-            </div>
-            <div class="body"><Column column={inbox} /></div>
-          </aside>
+    <section class="top" style:height={`${splitPct}%`} use:paneZone={'top'}>
+      <!-- Panes assigned to the top half. Drag a pane's header to move it. -->
+      {#each paneAt('top') as p (p)}
+        {@const col = p === 'inbox'
+          ? store.state.trays.find(t => t.id === 'inbox')
+          : store.state.important}
+        {#if col}
+          <Pane id={p} label={p} column={col}
+            defaults={p === 'important' ? { is_important: true } : {}} />
         {/if}
-      {/if}
+      {/each}
 
       <div class="days" bind:this={daysEl} onscroll={onScroll}>
         {#each store.state.days as day (day.containerId)}
@@ -239,14 +256,16 @@
       <span class="grip"></span>
     </div>
 
-    <section class="bottom">
-      <aside class="pinned important">
-        <div class="head">
-          <span class="pin">important</span>
-          <span class="count">{store.state.important.rows.length}</span>
-        </div>
-        <div class="body"><Column column={store.state.important} defaults={{ is_important: true }} /></div>
-      </aside>
+    <section class="bottom" use:paneZone={'bottom'}>
+      {#each paneAt('bottom') as p (p)}
+        {@const col = p === 'inbox'
+          ? store.state.trays.find(t => t.id === 'inbox')
+          : store.state.important}
+        {#if col}
+          <Pane id={p} label={p} column={col}
+            defaults={p === 'important' ? { is_important: true } : {}} />
+        {/if}
+      {/each}
       <CategoryBar />
     </section>
   {:else if store.loading}
@@ -301,15 +320,6 @@
   .top { flex: 0 0 auto; }
   .bottom { flex: 1 1 auto; }
 
-  .pinned {
-    flex: 0 0 var(--col);
-    min-width: 0;
-    display: flex; flex-direction: column; min-height: 0;
-    border-right: var(--bw) solid var(--line);
-    background: color-mix(in srgb, var(--paper) 82%, var(--ink) 4%);
-  }
-  .pinned .head { background: var(--surface); }
-
   .days {
     flex: 1 1 auto; display: flex; min-width: 0;
     overflow-x: auto; overflow-y: hidden;
@@ -357,18 +367,6 @@
   .day.today .num { font-size: 44px; bottom: 2px; color: var(--accent); }
   .day.today .month { bottom: 9px; left: calc(var(--gutter) + 52px); }
 
-  .pin {
-    position: absolute; bottom: 7px; left: var(--gutter);
-    font-family: var(--display); font-weight: 700; font-size: 15px;
-    letter-spacing: -.01em; text-transform: uppercase; line-height: 1;
-  }
-  .count {
-    position: absolute; top: 7px; right: var(--gutter);
-    font-family: var(--display); font-size: 11px; font-weight: 700; color: var(--ink-faint);
-  }
-  .inbox .pin { color: var(--ink); }
-  .important .pin { color: var(--accent); }
-
   .body { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding-top: 8px; }
 
   /* ── divider ── */
@@ -387,8 +385,10 @@
   }
   .divider:hover .grip, .divider.active .grip { background: var(--accent-ink); }
 
+  /* A half lights up while a pane is being dragged over it. */
+  :global(.pane-over) { box-shadow: inset 0 0 0 2px var(--accent); }
+
   @media (max-width: 760px) {
-    .pinned { flex-basis: 150px; }
     .day { flex-basis: 150px; }
   }
 </style>

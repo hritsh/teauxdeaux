@@ -429,3 +429,47 @@ and is the correct tool for exactly this.
 **Nothing is removed in notebook, only turned down.** A skin that hides features is a
 different app with the same data. Colour still communicates — it just moves from a fill
 to a rule down the margin. Priority still reads — it is a mark instead of a staple.
+
+---
+
+## Ninth pass
+
+**The first notebook skin was quiet when it should have been simple.** Muted ink on warm
+paper reads as *washed out*, not as *calm* — and it threw away the cell shading, which
+was the one thing still carrying information once the borders were gone. The second
+attempt is full black on full white with the shading kept: fewer elements, more contrast,
+which is what "minimal" actually means here.
+
+**The rules are each card's own bottom border, not a background grid.** A grid behind
+everything cannot line up with variable-height rows, and one that *nearly* lines up looks
+broken. Drawing the rule as the row's own border means it always sits exactly under that
+row; the empty space below the last card repeats the rhythm as a background, where there
+is nothing to line up with.
+
+**The priority float had to become skin-aware.** It reserves room so a badge never lands
+on a word, and it was hard-coded to the board's 25px-per-badge boxes. In the notebook a
+badge is a bare glyph less than half that, so every title was being pushed onto a second
+line to make room for space that was not needed. `--pri-unit` now carries the width, and
+each skin sets its own.
+
+**Reserving width under the compact staple was pushing tags off their alignment.** The
+padding applied to the whole row, so a badged card's tags sat up to 54px left of an
+unbadged card's. Lifting the badge fully clear of the content box instead (13px tall at
+-13px, rising into the gap above rather than onto the card up there) costs nothing
+horizontally, and tags now line up at a uniform 10px on every card in both modes.
+
+**Inbox and Important became panes rather than special cases.** They are singletons, so
+their placement and colour live in `setting` rather than a table that can never grow —
+but they are dragged, placed and coloured exactly like a tray, with the two halves and
+the floating tab strip as drop targets. "Important" can now be a tab in the floating
+panel, which is a thing the old hard-coded layout could not express at all.
+
+**The note preview is Markdown, not flattened text.** `toPlainText` collapsed a note to
+one string, which meant the preview of a note that was mostly bullets and links showed
+neither. It now sends Markdown and the peek renders the structure — headings, bullets,
+checkboxes, links, code — with a small parser rather than by pulling the editor into the
+initial bundle.
+
+**Textures were dense enough to swallow text.** `--tex-ink` dropped from 13% to 7%, and
+`checks` — which covered half the surface at full strength — was halved again and
+enlarged, so it reads as a weave rather than a chequerboard.

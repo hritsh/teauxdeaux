@@ -41,9 +41,13 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   // What a compact card does with a title that does not fit:
   // 'truncate' → ellipsis, full text on hover; 'wrap' → flow onto another line.
   'compact.overflow': 'truncate',
-  // Where the Inbox lives: 'pinned' keeps its own column beside the days;
-  // 'floating' folds it into the floating tray panel as one of its tabs.
-  'inbox.place': 'pinned',
+  // Where the two pinned panes live: 'top' beside the days, 'bottom' beside the
+  // categories, or 'floating' as a tab in the floating panel. Each can also carry a
+  // colour, so it reads as separate from the ordinary columns.
+  'pane.inbox.place': 'top',
+  'pane.important.place': 'bottom',
+  'pane.inbox.color': '',
+  'pane.important.color': '',
 };
 
 export function openDb(path?: string): Database {
