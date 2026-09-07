@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../lib/paths.ts';
+import { bakeClockOrder } from '../lib/placements.ts';
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), 'migrations');
 
@@ -18,6 +19,9 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   // stops it consuming attention without erasing the decision.
   'wontdo.show': 'true',
   'parent.completes_children': 'ask', // 'ask' | 'always' | 'never'
+  // How a day column orders itself. 'hand': the clock seats a new card, then the
+  // order is yours and a drag sticks. 'clock': the clock outranks the hand always.
+  'order.timeline': 'hand',           // 'hand' | 'clock'
   'timeline.days': '7',
   'timeline.start': 'today',          // 'today' | 'week'
 
@@ -68,6 +72,7 @@ export function openDb(path?: string): Database {
 
   migrate(db);
   seedSettings(db);
+  backfill(db);
   return db;
 }
 
@@ -85,6 +90,22 @@ function migrate(db: Database) {
       db.query('INSERT INTO migration (name, applied_at) VALUES (?, ?)').run(f, Date.now());
     })();
     if (process.env.NODE_ENV !== 'test') console.log(`  migrated ${f}`);
+  }
+}
+
+/**
+ * Backfills that need real code rather than SQL. Recorded in the same migration
+ * table as the .sql files, so each runs exactly once.
+ */
+function backfill(db: Database) {
+  const steps: [string, (db: Database) => void][] = [['008_bake_clock_order', bakeClockOrder]];
+  for (const [name, run] of steps) {
+    if (db.query('SELECT 1 FROM migration WHERE name = ?').get(name)) continue;
+    db.transaction(() => {
+      run(db);
+      db.query('INSERT INTO migration (name, applied_at) VALUES (?, ?)').run(name, Date.now());
+    })();
+    if (process.env.NODE_ENV !== 'test') console.log(`  backfilled ${name}`);
   }
 }
 

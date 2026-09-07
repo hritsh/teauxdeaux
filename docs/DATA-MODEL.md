@@ -75,11 +75,16 @@ SELECT … FROM ranked r JOIN item i ON i.id = r.item_id
    AND i.deleted_at IS NULL
    AND (<container filter>)            -- applied AFTER ranking
    AND (:mode = 'all' OR r.rn = 1)
- ORDER BY r.container_id, <status>, <clock>, r.sort_order
+ ORDER BY r.container_id, <status>, [<clock> only when order.timeline='clock'], r.sort_order
 ```
 
 Ranking before filtering is the subtle part: filter first and an item whose newest
 placement sits outside the visible window would wrongly promote its stale in-window one.
+
+The clock is absent from that ORDER BY by default. It has already had its say at write
+time: `chronoOrder()` seats a new day placement above the first card rendering later
+than it, and `sort_order` alone renders from then on, so a drag is never overruled. Set
+`order.timeline = 'clock'` and the clock rejoins the ORDER BY, outranking the hand.
 
 ## `category` / `sublist`
 

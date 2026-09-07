@@ -98,11 +98,23 @@ others — which is how the reminder suite fired real notifications for a while.
 **`checkbox_color` is the card's outline colour**, despite the name — it draws a second
 ring outside the border. The column name is legacy; the UI calls it "Outline".
 
-**Ordering inside a column** is `status → clock → manual`. Won't-do always sinks;
-completed sinks when `completed.sink` is on. Timed items sort by the clock, daypart
-items by the middle of their part of the day, and unscheduled items fall in after them
-keeping their hand-ordered `sort_order`. Sublists opt out (`chronological: false`) —
-a list is ordered by hand.
+**Ordering inside a column** is `status → manual`. Won't-do always sinks; completed
+sinks when `completed.sink` is on; everything else is `sort_order`, in every container
+type alike.
+
+**The clock seats a card, the hand keeps it.** A day placement created without an
+explicit position (`chronoOrder()`) lands just above the first card currently rendering
+later than it — its clock, its daypart's midpoint, or the end of the day if it has
+neither. After that the position is the user's: a drag writes `sort_order` and nothing
+overrules it. Changing `due_time` or `daypart` re-seats every day appearance
+(`reslotByClock()`), because stating a time *is* a statement about where it belongs.
+`chronoOrder` scans in **rendered** order, not clock order — once hand and clock
+disagree, picking neighbours out of clock order can hand `keyBetween` a backwards pair.
+
+`order.timeline = 'clock'` restores the old strict behaviour: the clock outranks
+`sort_order` at query time (`clockFirst`), and a drag on a timed card has nothing to
+move. It is a view filter like the redundancy toggle — flipping back reveals the hand
+order intact, because nothing was rewritten.
 
 **Two-level nesting cap**, enforced by database triggers *and* the API. A subtask may
 not have subtasks, and a task with subtasks cannot become one. This matches what
@@ -117,6 +129,7 @@ for sync. Undo is therefore always possible.
 |---|---|---|
 | `redundancy.day` / `redundancy.important` | `all` \| `latest` | independent per surface, **display only** |
 | `completed.sink` | bool | ORDER BY clause, not a mutation |
+| `order.timeline` | `hand` \| `clock` | `hand`: the clock only seats new cards. **display only** |
 | `wontdo.show` | bool | **default true** — won't-do greys and sinks rather than vanishing |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `show.*` | bool | per-attribute visibility |

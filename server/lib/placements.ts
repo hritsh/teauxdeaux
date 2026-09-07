@@ -51,6 +51,65 @@ export function orderBetween(
   return keyBetween(get(beforeId), get(afterId));
 }
 
+/**
+ * Minutes into the day an item reads as: its clock, the middle of its part of the
+ * day, or the very end when it has neither. Used both to seed a new card's position
+ * and (when the strict setting is on) to order a column outright.
+ */
+export const CLOCK_MINUTES = `
+    CASE
+      WHEN i.due_time IS NOT NULL
+        THEN CAST(substr(i.due_time, 1, 2) AS INTEGER) * 60 + CAST(substr(i.due_time, 4, 2) AS INTEGER)
+      WHEN i.daypart = 'morning'   THEN 540
+      WHEN i.daypart = 'afternoon' THEN 840
+      WHEN i.daypart = 'evening'   THEN 1080
+      WHEN i.daypart = 'night'     THEN 1260
+      ELSE 1440
+    END`;
+
+/**
+ * sort_order that drops an item into a day at the spot its clock argues for: just
+ * above the first card currently rendering later than it.
+ *
+ * The clock SEEDS a position; it does not own it. Scanning in rendered (sort_order)
+ * order rather than clock order is what makes that safe — once a card has been
+ * dragged somewhere the clock disagrees with, the two orders diverge, and picking
+ * neighbours out of clock order could hand `keyBetween` a pair that is backwards.
+ */
+export function chronoOrder(db: Database, containerId: string | null, itemId: string): string {
+  const mins =
+    (db.query(`SELECT ${CLOCK_MINUTES} AS m FROM item i WHERE i.id = ?`).get(itemId) as any)?.m ?? 1440;
+  const rows = db
+    .query(
+      `SELECT p.sort_order AS s, ${CLOCK_MINUTES} AS m
+         FROM placement p JOIN item i ON i.id = p.item_id
+        WHERE p.container_type = 'day' AND IFNULL(p.container_id,'') = IFNULL(?,'')
+          AND i.deleted_at IS NULL AND p.item_id <> ?
+        ORDER BY p.sort_order`,
+    )
+    .all(containerId, itemId) as { s: string; m: number }[];
+
+  let i = rows.findIndex(r => r.m > mins);
+  if (i < 0) i = rows.length;
+  return keyBetween(rows[i - 1]?.s ?? null, rows[i]?.s ?? null);
+}
+
+/**
+ * Re-seat every day appearance of an item at its clock position. Called when the
+ * time or daypart changes, because saying "this is at 4pm" is a statement about
+ * where it belongs — unlike every other edit, which leaves the hand order alone.
+ */
+export function reslotByClock(db: Database, itemId: string): void {
+  const rows = db
+    .query("SELECT container_id FROM placement WHERE item_id = ? AND container_type = 'day'")
+    .all(itemId) as { container_id: string | null }[];
+  for (const r of rows)
+    db.query(
+      `UPDATE placement SET sort_order = ?
+        WHERE item_id = ? AND container_type = 'day' AND IFNULL(container_id,'') = IFNULL(?,'')`,
+    ).run(chronoOrder(db, r.container_id, itemId), itemId, r.container_id);
+}
+
 // ── writes ──────────────────────────────────────────────────────────────────
 
 /**
@@ -116,7 +175,11 @@ export function place(
     opts.sortOrder ??
     (opts.beforeId != null || opts.afterId != null
       ? orderBetween(db, opts.containerType, cid, opts.beforeId ?? null, opts.afterId ?? null)
-      : endOf(db, opts.containerType, cid));
+      // No position asked for: a day seats the card by its clock, everything else
+      // appends. A drag always names its position, so this only fires on capture.
+      : opts.containerType === 'day' && cid
+        ? chronoOrder(db, cid, opts.itemId)
+        : endOf(db, opts.containerType, cid));
 
   db.query(
     `INSERT INTO placement (item_id, container_type, container_id, sort_order, created_at)
@@ -202,6 +265,39 @@ export function setImportant(db: Database, itemId: string, important: boolean): 
   }
 }
 
+/**
+ * One-time backfill for boards written before the hand order existed.
+ *
+ * Until now a day was sorted by the clock at query time, so sort_order carried
+ * capture order and nothing else. Now that sort_order is what renders, it has to be
+ * given the arrangement the board was already showing — otherwise upgrading would
+ * shuffle every column for no reason the user asked for.
+ */
+export function bakeClockOrder(db: Database): void {
+  for (const ct of ['day', 'important'] as const) {
+    const rows = db
+      .query(
+        `SELECT p.id, IFNULL(p.container_id,'') AS c
+           FROM placement p JOIN item i ON i.id = p.item_id
+          WHERE p.container_type = ?
+          ORDER BY c, ${CLOCK_MINUTES}, p.sort_order`,
+      )
+      .all(ct) as { id: number; c: string }[];
+
+    const byContainer = new Map<string, number[]>();
+    for (const r of rows) {
+      if (!byContainer.has(r.c)) byContainer.set(r.c, []);
+      byContainer.get(r.c)!.push(r.id);
+    }
+
+    const upd = db.query('UPDATE placement SET sort_order = ? WHERE id = ?');
+    for (const ids of byContainer.values()) {
+      const keys = keysAfter(null, ids.length);
+      ids.forEach((id, i) => upd.run(keys[i], id));
+    }
+  }
+}
+
 // ── the display predicate ───────────────────────────────────────────────────
 
 /**
@@ -225,8 +321,8 @@ export function visiblePlacements(
     includeWontDo?: boolean;
     includeDone?: boolean;
     sinkCompleted?: boolean;
-    /** Set false to order purely by hand (used where the clock is irrelevant). */
-    chronological?: boolean;
+    /** Set true to make the clock outrank the hand order (the strict timeline mode). */
+    clockFirst?: boolean;
   },
 ): (Placement & { item_id: string })[] {
   const mode = opts.mode ?? 'all';
@@ -249,19 +345,11 @@ export function visiblePlacements(
     ? "CASE i.status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END, "
     : "CASE WHEN i.status = 'wont_do' THEN 1 ELSE 0 END, ";
 
-  // A day reads chronologically. Timed items sort by the clock, daypart items by
-  // the middle of their part of the day, and anything unscheduled falls in after
-  // them keeping its manual order.
-  const timeRank = `
-    CASE
-      WHEN i.due_time IS NOT NULL
-        THEN CAST(substr(i.due_time, 1, 2) AS INTEGER) * 60 + CAST(substr(i.due_time, 4, 2) AS INTEGER)
-      WHEN i.daypart = 'morning'   THEN 540
-      WHEN i.daypart = 'afternoon' THEN 840
-      WHEN i.daypart = 'evening'   THEN 1080
-      WHEN i.daypart = 'night'     THEN 1260
-      ELSE 1440
-    END, `;
+  // Ordinarily the hand wins: sort_order alone decides, and the clock has already had
+  // its say by seating the card when it arrived (chronoOrder). Under the strict
+  // setting the clock outranks the hand instead, and a drag cannot move a timed card
+  // out of its slot at all.
+  const timeRank = opts.clockFirst ? `${CLOCK_MINUTES}, ` : '';
 
   return db
     .query(
@@ -281,7 +369,7 @@ export function visiblePlacements(
           ${containerClause}
           ${statusClause}
           AND (${mode === 'latest' ? 'r.rn = 1' : '1'})
-        ORDER BY r.container_id, ${statusRank}${opts.chronological === false ? '' : timeRank}r.sort_order`,
+        ORDER BY r.container_id, ${statusRank}${timeRank}r.sort_order`,
     )
     .all(...params) as any;
 }

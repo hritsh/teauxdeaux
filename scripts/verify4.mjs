@@ -320,6 +320,51 @@ ok('columns keep a fixed width in every mode',
      inTray === 1 && stillOnDay === 0, `tray=${inTray} day=${stillOnDay}`);
 }
 
+// ── the clock seats a card, the hand keeps it ────────────────────────────
+{
+  await set({ 'order.timeline': 'hand' });
+  const mk = (text) => page.evaluate(t => fetch('/api/capture/commit', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }) }), text);
+  await mk('zzz early standup td at 8am');
+  await mk('zzz late retro td at 6pm');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.day.today .card');
+
+  const titles = async () => (await page.locator('.day.today .card .title').allInnerTexts())
+    .map(t => t.trim()).filter(t => t.startsWith('zzz'));
+  const seated = await titles();
+  ok('a new timed card is seated by its clock',
+     seated.indexOf('zzz early standup') < seated.indexOf('zzz late retro'), seated.join(' | '));
+
+  // drag the 6pm card above the 8am one — the clock says no, the hand says yes
+  const src = page.locator('.day.today .card').filter({ hasText: 'zzz late retro' }).first();
+  const dst = page.locator('.day.today .card').filter({ hasText: 'zzz early standup' }).first();
+  const sb = await src.boundingBox();
+  const db_ = await dst.boundingBox();
+  await page.mouse.move(sb.x + sb.width * 0.6, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width * 0.6 + 12, sb.y + sb.height / 2 + 8, { steps: 6 });
+  await page.mouse.move(db_.x + db_.width / 2, db_.y + 3, { steps: 22 });
+  await page.mouse.move(db_.x + db_.width / 2, db_.y + 2, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.day.today .card');
+  const moved = await titles();
+  ok('dragging a timed card above an earlier one sticks across a reload',
+     moved.indexOf('zzz late retro') < moved.indexOf('zzz early standup'), moved.join(' | '));
+
+  await set({ 'order.timeline': 'clock' });
+  const strict = await titles();
+  ok('strict clock mode puts the timetable back',
+     strict.indexOf('zzz early standup') < strict.indexOf('zzz late retro'), strict.join(' | '));
+  await set({ 'order.timeline': 'hand' });
+  const back = await titles();
+  ok('switching back restores the hand order (nothing was rewritten)',
+     back.indexOf('zzz late retro') < back.indexOf('zzz early standup'), back.join(' | '));
+}
+
 await page.screenshot({ path: `${OUT}/panel.png` });
 console.log(errs.length ? '\nCONSOLE ERRORS:\n' + errs.join('\n') : '\nno console errors');
 await b.close();

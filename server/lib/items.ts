@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { newId } from './ids.ts';
-import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode } from './placements.ts';
+import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode, reslotByClock } from './placements.ts';
 import { getSettings } from '../db/index.ts';
 import { toMarkdown } from './notes.ts';
 import { enqueue } from '../sync/queue.ts';
@@ -75,6 +75,9 @@ export function updateItem(db: Database, id: string, patch: Record<string, any>)
   db.query(`UPDATE item SET ${sets}, updated_at = ? WHERE id = ?`).run(...vals, Date.now(), id);
   // Flipping the flag in the popup must add or remove the Important appearance too.
   if ('is_important' in patch) setImportant(db, id, !!patch.is_important);
+  // Setting a time says where the card belongs, so it re-seats itself on the day.
+  // Every other edit leaves the hand order alone.
+  if ('due_time' in patch || 'daypart' in patch) reslotByClock(db, id);
   const item = getItem(db, id);
   if (item) enqueue(db, id, 'update');
   return item;
@@ -162,22 +165,25 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   const impMode = (settings['redundancy.important'] as RedundancyMode) ?? 'all';
   const showWontDo = settings['wontdo.show'] === 'true';
   const sink = settings['completed.sink'] === 'true';
+  // 'hand' lets a drag stick anywhere in the column; 'clock' pins timed cards to
+  // their slot. Either way the clock decides where a new card lands.
+  const clockFirst = settings['order.timeline'] === 'clock';
 
   const dates = dateRange(opts.start, opts.days);
 
   const dayRows = visiblePlacements(db, {
     containerType: 'day', mode: dayMode, containerIds: dates,
-    includeWontDo: showWontDo, sinkCompleted: sink,
+    includeWontDo: showWontDo, sinkCompleted: sink, clockFirst,
   });
   const impRows = visiblePlacements(db, {
     containerType: 'important', mode: impMode,
-    includeWontDo: showWontDo, sinkCompleted: sink,
+    includeWontDo: showWontDo, sinkCompleted: sink, clockFirst,
   });
   // Trays: the Inbox plus any other holding tab. One query serves all of them.
   const trays = db.query('SELECT * FROM tray WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
   const trayRows = visiblePlacements(db, {
     containerType: 'inbox', mode: 'all', containerIds: trays.map(t => t.id),
-    includeWontDo: showWontDo, sinkCompleted: sink, chronological: false,
+    includeWontDo: showWontDo, sinkCompleted: sink,
   });
 
   const categories = db.query('SELECT * FROM category WHERE deleted_at IS NULL ORDER BY sort_order').all() as any[];
@@ -196,7 +202,6 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   const subRows = visiblePlacements(db, {
     containerType: 'sublist', mode: 'all',
     containerIds: sublists.map(s => s.id), includeWontDo: showWontDo, sinkCompleted: sink,
-    chronological: false,   // a list is ordered by hand; the clock is a timeline concern
   });
 
   // Every item referenced anywhere, plus the children of any of them.

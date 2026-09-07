@@ -130,7 +130,7 @@ black in both themes.
 Sorting is `status → time → manual`. Unscheduled items fall *after* timed ones rather
 than keeping an interleaved manual position — a day plan reads chronologically, and
 there is no single ORDER BY that both sorts by time and preserves hand position for
-untimed items. Sublists opt out entirely.
+untimed items. Sublists opt out entirely. *(Reversed in the eleventh pass — see below.)*
 
 **Won't-do stays on the board.** It was hidden behind a filter, which meant marking
 something won't-do made it vanish and felt like deletion. It now greys, keeps its dotted
@@ -496,3 +496,42 @@ want to spot across the board and wrong for one you merely want labelled: a sing
 list floods the board with one hue and colour stops carrying information. `color_scope`
 is per-list — `card` or `tag` — and the emoji, texture and column spine apply either way,
 so a tag-scoped list is still identifiable without dominating.
+
+---
+
+## Eleventh pass — the clock seats a card, the hand keeps it
+
+**Sorting a column by the clock at query time was the wrong half of the trade.** It
+bought "morning before evening" and paid for it with a board you cannot arrange: a drag
+inside a day wrote a `sort_order` that the ORDER BY then ignored, so the card sprang
+back and the app looked broken. Worse, an untimed card could never be lifted above a
+timed one at all, because everything unscheduled was pinned below everything scheduled.
+
+The fix moves the clock from **query time to write time**. A new day placement is seated
+where its clock argues it belongs — just above the first card currently rendering later
+than it — and from then on `sort_order` alone decides. Both properties survive: a day
+still reads chronologically when you have not touched it, and a drag sticks when you
+have. The earlier claim that no single ORDER BY can do both was true and beside the
+point; the answer was to stop asking ORDER BY to do it.
+
+Two details make it hold together:
+
+- **`chronoOrder` scans in rendered order, not clock order.** Once the hand has
+  disagreed with the clock the two orders diverge, and choosing neighbours out of clock
+  order can hand `generateKeyBetween` a pair that is backwards, which throws.
+- **Changing the time re-seats the card** (`reslotByClock`). Every other edit leaves the
+  hand order alone, but setting a time is precisely a claim about when something
+  happens, so it should move. Anything else means a card can display 4pm while sitting
+  in the 9am slot.
+
+**The old behaviour survives as `order.timeline = 'clock'`**, for a day you want read as
+a timetable. It is a view filter in the same sense the redundancy toggle is: it changes
+`ORDER BY`, never a row, so switching back reveals the hand order exactly as it was.
+There is a browser check that asserts precisely that round trip.
+
+**The upgrade backfills rather than reshuffles.** Existing boards carried capture order
+in `sort_order` and got their arrangement from the ORDER BY. Now that `sort_order` is
+what renders, a one-shot backfill (`bakeClockOrder`, recorded in the migration table
+alongside the `.sql` files) writes the arrangement the board was already showing into
+the column. Nobody opens the app to find their week rearranged by an upgrade they did
+not ask for.

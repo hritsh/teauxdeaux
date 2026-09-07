@@ -70,6 +70,19 @@
       <label class="opt"><span>Show won't-do items <kbd>w</kbd> <span class="dim">(they sink and grey out)</span></span>
         <input type="checkbox" checked={s['wontdo.show'] === 'true'} onchange={() => toggle('wontdo.show')} /></label>
       <div class="opt">
+        <span>Order inside a day</span>
+        <select value={s['order.timeline']}
+          onchange={(e) => store.setSetting('order.timeline', (e.target as HTMLSelectElement).value)}>
+          <option value="hand">by hand — the clock only seats new cards</option>
+          <option value="clock">by the clock — timed cards stay put</option>
+        </select>
+      </div>
+      <p class="explain">
+        By hand, a new card still lands at its time, but you can drag it anywhere
+        afterwards and it stays there. By the clock, the timetable wins and a drag on a
+        timed card has nothing to move.
+      </p>
+      <div class="opt">
         <span>Completing a parent</span>
         <select value={s['parent.completes_children']}
           onchange={(e) => store.setSetting('parent.completes_children', (e.target as HTMLSelectElement).value)}>

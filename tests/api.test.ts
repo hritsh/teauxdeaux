@@ -358,6 +358,79 @@ describe('drag semantics: copy across kinds, move within a kind', () => {
   });
 });
 
+describe('the clock seats a card; the hand keeps it', () => {
+  const day = '2026-09-07';
+  const order = async () => {
+    const state = await call('GET', `/api/state?start=${day}&days=1`);
+    return state.body.days[0].rows.map((r: any) => state.body.items[r.itemId].title);
+  };
+  const mk = (title: string, extra: any = {}) =>
+    call('POST', '/api/items', { title, containerType: 'day', containerId: day, ...extra });
+
+  test('a drag sticks even when it contradicts the clock', async () => {
+    const { body: nine } = await mk('nine am', { due_time: '09:00' });
+    const { body: four } = await mk('four pm', { due_time: '16:00' });
+    expect(await order()).toEqual(['nine am', 'four pm']);
+
+    // four pm above nine am — nonsense to a timetable, ordinary to a person
+    await call('POST', '/api/placements', {
+      itemId: four.id, containerType: 'day', containerId: day,
+      beforeId: null, afterId: nine.placements[0].id,
+      from: { containerType: 'day', containerId: day } });
+
+    expect(await order()).toEqual(['four pm', 'nine am']);
+  });
+
+  test('an untimed card can be dragged above a timed one', async () => {
+    const { body: timed } = await mk('nine am', { due_time: '09:00' });
+    const { body: loose } = await mk('whenever');
+    await call('POST', '/api/placements', {
+      itemId: loose.id, containerType: 'day', containerId: day,
+      beforeId: null, afterId: timed.placements[0].id,
+      from: { containerType: 'day', containerId: day } });
+
+    expect(await order()).toEqual(['whenever', 'nine am']);
+  });
+
+  test('changing the time re-seats the card', async () => {
+    await mk('nine am', { due_time: '09:00' });
+    await mk('noon', { due_time: '12:00' });
+    const { body: late } = await mk('five pm', { due_time: '17:00' });
+    expect(await order()).toEqual(['nine am', 'noon', 'five pm']);
+
+    await call('PATCH', `/api/items/${late.id}`, { due_time: '10:00' });
+    expect(await order()).toEqual(['nine am', 'five pm', 'noon']);
+  });
+
+  test('strict mode pins timed cards to the clock, and a drag cannot move them', async () => {
+    await call('PATCH', '/api/settings', { 'order.timeline': 'clock' });
+    const { body: nine } = await mk('nine am', { due_time: '09:00' });
+    const { body: four } = await mk('four pm', { due_time: '16:00' });
+
+    await call('POST', '/api/placements', {
+      itemId: four.id, containerType: 'day', containerId: day,
+      beforeId: null, afterId: nine.placements[0].id,
+      from: { containerType: 'day', containerId: day } });
+
+    expect(await order()).toEqual(['nine am', 'four pm']);
+  });
+
+  test('a hand-ordered column still seats a new card by its clock', async () => {
+    const { body: nine } = await mk('nine am', { due_time: '09:00' });
+    const { body: six } = await mk('six pm', { due_time: '18:00' });
+    // pull six pm to the top by hand
+    await call('POST', '/api/placements', {
+      itemId: six.id, containerType: 'day', containerId: day,
+      beforeId: null, afterId: nine.placements[0].id,
+      from: { containerType: 'day', containerId: day } });
+    expect(await order()).toEqual(['six pm', 'nine am']);
+
+    // noon lands above the first card later than it — six pm — not in clock order
+    await mk('noon', { due_time: '12:00' });
+    expect(await order()).toEqual(['noon', 'six pm', 'nine am']);
+  });
+});
+
 describe('a day reads chronologically', () => {
   test('times sort by the clock, dayparts by their part of the day, untimed last', async () => {
     const day = '2026-09-07';

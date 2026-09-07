@@ -83,15 +83,23 @@ different `container_type`, which is why they all behave consistently for free.
 
 ### Ordering within a column
 
-`status → clock → manual`:
+`status → manual`:
 
 1. Open (0), done (1), won't-do (2). Won't-do always sinks; done sinks when
    `completed.sink` is on.
-2. Timed items by clock; daypart items by the middle of their part of day
-   (morning 09:00, afternoon 14:00, evening 18:00, night 21:00); unscheduled last.
-3. Then the hand-set fractional `sort_order`.
+2. Then the hand-set fractional `sort_order`. Every container type, alike.
 
-Sublists opt out of step 2 — a list is ordered by hand.
+**The clock seats a card; the hand keeps it.** A card arriving on a day without a drop
+position of its own is inserted just above the first card currently rendering later
+than it — by its clock, by the middle of its part of the day (morning 09:00, afternoon
+14:00, evening 18:00, night 21:00), or at the end when it has neither. So an untouched
+day still reads chronologically. From then on the order is yours: drag anything above
+anything, timed or not, and it stays. Editing `due_time` or `daypart` re-seats the card,
+since naming a time is a statement about where it belongs; no other edit moves it.
+
+`order.timeline = 'clock'` restores a strict timetable, where the clock outranks the
+hand and a drag on a timed card has nothing to move. Like the redundancy toggle it only
+changes `ORDER BY` — switch back and the hand order is exactly as you left it.
 
 ### Fields
 
@@ -425,6 +433,7 @@ which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
 |---|---|---|
 | `redundancy.day` / `redundancy.important` | `all` \| `latest` | display filter, per surface |
 | `completed.sink` | bool | completed items sink |
+| `order.timeline` | `hand` \| `clock` | `hand` lets a drag stick; `clock` pins timed cards. Display only |
 | `wontdo.show` | bool (default **true**) | won't-do visible |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `important.red` | bool | important items auto-paint red |
