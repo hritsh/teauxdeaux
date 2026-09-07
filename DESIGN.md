@@ -153,18 +153,22 @@ Three levels, and only two of them touch cards:
 
 ## Badges
 
-**One** staple, top-right: priority. `!` urgent, `‼` very urgent (urgent *and*
-important), `★` important. Bordered, hard-shadowed, slightly rotated, hanging over the
-card's edge.
+Priority sits **inside** the card's top-right corner: `!` urgent, `‼` very urgent
+(urgent *and* important), `★` important. Bordered, flat, not rotated.
+
+They overhung the edge at first, which read well on a wide card and overflowed a narrow
+column — and on the leftmost pane spilled outside the window. An element that hangs off
+its container is only safe when the container has room to spare, and a 214px column
+never does.
 
 The **list** is a tag *inside* the card, right-aligned at the end of the metadata row,
 tinted with the list's colour. It was stapled to the bottom edge first, and that was
 wrong: an overhanging badge needs a strip of padding to hang into, which left every card
 with an empty band under its content.
 
-Priority overhangs deliberately, which means the card makes room for it — a float spacer
-at the start of the title so only the first line shortens. A badge that lands on a word is
-a bug, and there is a check that measures glyph rects to catch it.
+The card still makes room for it — a float spacer at the start of the title, so only the
+first line shortens. A badge that lands on a word, or escapes its card, is a bug, and
+there are checks for both.
 
 **Compact keeps the priority staples** — they are the fastest read on the board and
 worth the width. With no vertical slack to hang into, the row gives up horizontal space

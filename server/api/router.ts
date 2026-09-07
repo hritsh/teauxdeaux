@@ -136,7 +136,7 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
           db.query('UPDATE sublist SET deleted_at = NULL WHERE id = ?').run(seg[1]);
           return json(categoryTree(db));
         }
-        for (const k of ['name', 'emoji', 'color', 'texture'] as const)
+        for (const k of ['name', 'emoji', 'color', 'texture', 'color_scope'] as const)
           if (b[k] !== undefined) db.query(`UPDATE sublist SET ${k} = ? WHERE id = ?`).run(b[k], seg[1]);
         // lists move between categories...
         if (b.categoryId) db.query('UPDATE sublist SET category_id = ? WHERE id = ?').run(b.categoryId, seg[1]);

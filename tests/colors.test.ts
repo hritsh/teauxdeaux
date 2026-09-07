@@ -300,3 +300,64 @@ describe('note previews keep their structure', () => {
     expect(md).toContain('- [x] done bit');
   });
 });
+
+describe("how far a list's colour reaches", () => {
+  test("scope 'card' tints every item filed in the list", async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Loud', color: 'sky' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Loud');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.listColorByItem[item.id]).toBe('sky');
+  });
+
+  test("scope 'tag' colours the tag but leaves the card alone", async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Quiet', color: 'violet' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Quiet');
+    await call('PATCH', `/api/sublists/${sl.id}`, { color_scope: 'tag' });
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    // the card is untinted...
+    expect(state.body.listColorByItem[item.id]).toBeUndefined();
+    // ...but the tag still knows its colour
+    expect(state.body.listsByItem[item.id][0].color).toBe('violet');
+  });
+
+  test('card scope is the default', async () => {
+    const { sl } = await scaffold();
+    const tree = (await call('GET', '/api/categories')).body;
+    expect(tree[0].sublists.find((s: any) => s.id === sl.id).color_scope).toBe('card');
+  });
+
+  test('a tag-scoped list still contributes its emoji and texture', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', {
+      categoryId: cat.id, name: 'Q', color: 'mint', emoji: '🌿', texture: 'dots' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Q');
+    await call('PATCH', `/api/sublists/${sl.id}`, { color_scope: 'tag' });
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+
+    const state = await call('GET', '/api/state?start=2026-09-07&days=1');
+    expect(state.body.emojiByItem[item.id]).toEqual(['🌿']);
+    expect(state.body.listTextureByItem[item.id]).toBe('dots');
+    expect(state.body.listColorByItem[item.id]).toBeUndefined();
+  });
+
+  test('switching scope back re-tints the card', async () => {
+    const { cat } = await scaffold();
+    await call('POST', '/api/sublists', { categoryId: cat.id, name: 'Toggle', color: 'pink' });
+    const sl = (await call('GET', '/api/categories')).body[0].sublists.find((s: any) => s.name === 'Toggle');
+    const { body: item } = await call('POST', '/api/items', { title: 'x', sublistId: sl.id });
+
+    await call('PATCH', `/api/sublists/${sl.id}`, { color_scope: 'tag' });
+    expect((await call('GET', '/api/state?start=2026-09-07&days=1'))
+      .body.listColorByItem[item.id]).toBeUndefined();
+
+    await call('PATCH', `/api/sublists/${sl.id}`, { color_scope: 'card' });
+    expect((await call('GET', '/api/state?start=2026-09-07&days=1'))
+      .body.listColorByItem[item.id]).toBe('pink');
+  });
+});

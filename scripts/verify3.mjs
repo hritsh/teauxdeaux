@@ -51,7 +51,9 @@ await page.waitForSelector('.card');
   const box = await vu.boundingBox();
   const card = await vu.evaluateHandle(el => el.closest('.card'));
   const cb = await (await card.asElement()).boundingBox();
-  ok('badges sit over the card\'s top edge, like a staple', box.y < cb.y,
+  // They used to overhang the card's edge, which overflowed narrow columns.
+  ok('badges sit inside the card, top-right',
+     box.y >= cb.y - .5 && box.x + box.width <= cb.x + cb.width + .5,
      `badge@${Math.round(box.y)} card@${Math.round(cb.y)}`);
 }
 

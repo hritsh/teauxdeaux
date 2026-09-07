@@ -150,6 +150,23 @@ describe('explicit tokens', () => {
   test('a word merely starting with the shorthand is not a flag', () => {
     expect(p('review the !urgently worded email').isUrgent).toBe(false);
   });
+
+  test('urg and imp work without the bang', () => {
+    expect(p('ship it urg')).toMatchObject({ isUrgent: true, isImportant: false, title: 'ship it' });
+    expect(p('ship it imp')).toMatchObject({ isUrgent: false, isImportant: true, title: 'ship it' });
+    expect(p('ship it urg imp')).toMatchObject({ isUrgent: true, isImportant: true, title: 'ship it' });
+  });
+
+  test('but the long forms still need it, since they are ordinary words', () => {
+    expect(p('important meeting with sam')).toMatchObject({ isImportant: false, title: 'important meeting with sam' });
+    expect(p('book urgent care visit')).toMatchObject({ isUrgent: false, title: 'book urgent care visit' });
+  });
+
+  test('a longer word containing the shorthand is left alone', () => {
+    expect(p('impress the client').isImportant).toBe(false);
+    expect(p('urge them to reply').isUrgent).toBe(false);
+    expect(p('fix the imports').isImportant).toBe(false);
+  });
   test('multiple tags', () => {
     expect(p('a #one #two').tags).toEqual(['one', 'two']);
   });

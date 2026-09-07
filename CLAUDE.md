@@ -66,7 +66,8 @@ unplace, and any `is_important` update. They must never be able to disagree.
 
 **Priority rendering**: urgent + important → one `‼` badge (this pair is TickTick
 priority 5, so "very urgent" needed no new field); urgent alone → `!`; important → `★`.
-Stapled over the card's **top-right** edge; the **list** badge staples bottom-right.
+Rendered **inside** the card's top-right corner — never overhanging, since a badge that
+hangs off a 214px column overflows it.
 Because both overhang, the card reserves room for them — a float spacer in the title for
 priority, bottom padding for the list. **Priority stays stapled in compact**; the row reserves horizontal
 width under it (`--pw`) and the title ellipsises earlier. Only the list badge goes inline
@@ -207,7 +208,7 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 154 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 162 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
 browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 21 more
 (Important round-tripping, the All view and its sorts, list reordering and deletion,

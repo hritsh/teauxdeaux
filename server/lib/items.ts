@@ -244,7 +244,8 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
     // The list itself is the tag: name and emoji both travel with the item.
     (listsByItem[r.item_id] ||= []).push({ id: sl.id, name: sl.name, emoji: sl.emoji, color: sl.color });
     if (sl.emoji) (emojiByItem[r.item_id] ||= []).push(sl.emoji);
-    if (sl.color) listColorByItem[r.item_id] = sl.color;
+    // A list whose colour is scoped to the tag does not tint the card.
+    if (sl.color && sl.color_scope !== 'tag') listColorByItem[r.item_id] = sl.color;
     if (sl.texture) listTextureByItem[r.item_id] = sl.texture;
   }
 

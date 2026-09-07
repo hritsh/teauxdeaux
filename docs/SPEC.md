@@ -125,8 +125,9 @@ Two booleans drive everything, and map explicitly to TickTick:
 | ✓ | ✗ | `!` (red) | 1 |
 | ✗ | ✗ | — | 0 |
 
-Badges are **stapled over the card's top-right edge**, outside the content box, so
-priority reads from across the board without competing with the title.
+Badges sit **inside the card's top-right corner**. They used to overhang the edge,
+which looked fine on a wide card and overflowed a narrow column — and on the leftmost
+pane spilled outside the app entirely.
 
 ### Notes on a card
 
@@ -156,9 +157,9 @@ emoji and name, tinted with the list's colour. **Inside** the card rather than s
 its edge: a badge hanging off the bottom needs a strip of padding to hang into, which
 left every card with a visibly empty band under its content. Only priority is stapled.
 
-**Nothing a card draws may land on its own text.** In normal mode priority floats a
-spacer at the *start* of the title, so only the first line shortens; in compact the row
-reserves the width instead.
+**Nothing a card draws may land on its own text, and nothing leaves the card.** Priority
+floats a spacer at the *start* of the title, so only the first line shortens. A browser
+check asserts no badge escapes its card or its column.
 
 **Nothing in a metadata row may break across two lines.** The subtask counter is one
 token (`nowrap`, `flex: 0 0 auto`); when the row is tight the tags give way instead,
@@ -170,6 +171,12 @@ a corner badge even when no text is near it. And it must **clamp those rects to 
 clipping box**, because `Range.getClientRects()` reports where text *would* be, ignoring
 `overflow: hidden`, so an ellipsised title looks like it runs under a badge it is in fact
 clipped well short of.
+
+**How far a list's colour reaches** is per-list (`color_scope`): `card` tints every
+item filed in it, which suits a list you want to spot across the whole board; `tag`
+colours only the tag chip, which suits a list you want labelled but not shouted —
+otherwise one busy list floods the board with a single hue and colour stops meaning
+anything. The list's emoji, texture and column spine apply either way.
 
 **Textures** (`stripes`, `dots`, `grid`, `hatch`, `checks`) are a second, colour-
 independent axis, settable on an item or on a list (where they flow down like colour).
@@ -309,7 +316,8 @@ it can run on every keystroke. Used by ⌘K, inline add, the inline tag field, a
 | `this evening`, `tomorrow morning`, `night` | dayparts (an explicit time overrides one) |
 | `#tag` | files under that list, creating it if needed |
 | `@list` | assigns a list |
-| `!urgent` `!urg` `!u`, `!important` `!imp` `!i`, `!both` `!*` | priority flags |
+| `urg`, `imp` | priority flags — **no bang needed**, neither is an English word |
+| `!urgent` `!important` `!u` `!i` `!both` `!*` | the long forms still need the bang, since "important meeting" and "urgent care" are ordinary phrases |
 
 Everything matched is stripped from the title. Word boundaries are respected, so
 `tmux config` and `tdd the parser` are not dated.

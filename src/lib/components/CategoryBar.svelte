@@ -35,7 +35,8 @@
   let renamingList = $state<string | null>(null);
   let picking = $state<{ id: string; x: number; y: number } | null>(null);
   let coloring = $state<{ kind: 'list' | 'category'; id: string; value: string | null;
-                          texture?: string | null; x: number; y: number } | null>(null);
+                          texture?: string | null; scope?: 'card' | 'tag';
+                          x: number; y: number } | null>(null);
   // Svelte only keeps CSS whose selectors it can see in the markup, so the reorder
   // indicator's edge has to live in state rather than being poked onto the DOM.
   let edges = $state<Record<string, string>>({});
@@ -70,6 +71,10 @@
   }
   async function setTexture(id: string, texture: string | null) {
     await api.patch(`/sublists/${id}`, { texture });
+    await store.load({ silent: true });
+  }
+  async function setScope(id: string, color_scope: 'card' | 'tag') {
+    await api.patch(`/sublists/${id}`, { color_scope });
     await store.load({ silent: true });
   }
   async function deleteList(id: string, name: string) {
@@ -218,7 +223,8 @@
             style:background={sl.color ? `var(--c-${sl.color})` : 'transparent'}
             onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
                               coloring = { kind: 'list', id: sl.id, value: sl.color,
-                                           texture: sl.texture, x: r.left - 70, y: r.bottom + 5 }; }}
+                                           texture: sl.texture, scope: sl.color_scope,
+                                           x: r.left - 70, y: r.bottom + 5 }; }}
           ></button>
           <span class="n">{sortMode === 'open' ? sl.open_count ?? 0 : sl.rows.length}</span>
           <button class="kill" title="Delete this list" aria-label={`Delete ${sl.name}`}
@@ -248,9 +254,11 @@
 
 {#if coloring}
   <ColorPicker x={coloring.x} y={coloring.y} value={coloring.value} texture={coloring.texture}
+    scope={coloring.scope}
     title={coloring.kind === 'list' ? 'List colour' : 'Category badge'}
     onpick={(c) => setColor(coloring!.kind, coloring!.id, c)}
     onpicktexture={coloring.kind === 'list' ? (t) => setTexture(coloring!.id, t) : undefined}
+    onpickscope={coloring.kind === 'list' ? (sc) => setScope(coloring!.id, sc) : undefined}
     onclose={() => (coloring = null)} />
 {/if}
 

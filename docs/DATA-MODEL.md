@@ -84,11 +84,11 @@ placement sits outside the visible window would wrongly promote its stale in-win
 ## `category` / `sublist`
 
 `category(id, name, color, sort_order, created_at, deleted_at)`
-`sublist(id, category_id, name, emoji, color, texture, sort_order, created_at, deleted_at)`
+`sublist(id, category_id, name, emoji, color, color_scope, texture, sort_order, created_at, deleted_at)`
 
 Both soft-delete. `sort_order` is a fractional index, so lists reorder with one row
-write. A sublist **is** the tag concept — there is no separate tag table. Its `color` and
-`texture` flow down to every item filed in it; its `name` and `emoji` travel with those
+write. A sublist **is** the tag concept — there is no separate tag table. `color_scope` decides how far its `color` reaches — `card` tints the items, `tag` colours
+only their tag chip. Its `texture` flows down to every item filed in it; its `name` and `emoji` travel with those
 items as a tag chip.
 
 ## `tray`

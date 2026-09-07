@@ -73,15 +73,35 @@ ok('columns keep a fixed width in every mode',
   ok('…right-aligned on the metadata row', Math.abs(meta.x + meta.width - (tags.x + tags.width)) < 3,
      `row ends ${Math.round(meta.x + meta.width)}, tags end ${Math.round(tags.x + tags.width)}`);
 
-  // priority is still stapled, and still above
+  // Priority is top-right, tags bottom-right, and both stay inside the card.
   const both = page.locator('.card').filter({ has: page.locator('.tag') })
                    .filter({ has: page.locator('.badges') }).first();
   if (await both.count()) {
     const top = await both.locator('.badges').boundingBox();
     const cardBox = await both.boundingBox();
-    ok('priority remains stapled over the top edge', top.y < cardBox.y,
+    ok('priority sits at the top of the card, above the tags',
+       top.y >= cardBox.y - .5 && top.y < tags.y,
        `badge@${Math.round(top.y)} card@${Math.round(cardBox.y)}`);
   }
+
+  // The reported bug: a badge that overhangs spills out of a narrow column, and out
+  // of the app entirely on the leftmost pane.
+  const escaped = await page.evaluate(() => {
+    const out = [];
+    for (const card of document.querySelectorAll('.card')) {
+      const bs = card.querySelector(':scope > .badges');
+      if (!bs) continue;
+      const c = card.getBoundingClientRect(), b = bs.getBoundingClientRect();
+      const col = card.closest('.pinned, .day, .list, .panel');
+      const cr = col?.getBoundingClientRect();
+      if (b.top < c.top - .5 || b.right > c.right + .5 || b.bottom > c.bottom + .5)
+        out.push('card:' + card.querySelector('.title')?.textContent.trim().slice(0, 16));
+      if (cr && (b.right > cr.right + .5 || b.left < cr.left - .5))
+        out.push('column:' + card.querySelector('.title')?.textContent.trim().slice(0, 16));
+    }
+    return [...new Set(out)];
+  });
+  ok('no badge escapes its card or its column', escaped.length === 0, JSON.stringify(escaped));
 }
 
 // ── nothing in a row may break across two lines ──────────────────────────

@@ -33,6 +33,8 @@ export interface Sublist extends Column {
   emoji: string | null;
   /** Flows down to every item filed in this list. */
   color: string | null;
+  /** How far that colour reaches: the whole card, or just the tag chip. */
+  color_scope: 'card' | 'tag';
   texture: string | null;
   /** When something was last filed here — drives the "recently added to" sort. */
   last_added_at: number | null;

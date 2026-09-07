@@ -473,3 +473,26 @@ initial bundle.
 **Textures were dense enough to swallow text.** `--tex-ink` dropped from 13% to 7%, and
 `checks` — which covered half the surface at full strength — was halved again and
 enlarged, so it reads as a weave rather than a chequerboard.
+
+---
+
+## Tenth pass
+
+**Badges came inside the card.** Overhanging looked right on a wide card and overflowed a
+narrow one — and on the leftmost pane a badge hanging off the right edge spilled out of
+the window. An element that hangs off its container is only safe where the container has
+room to spare, and a 214px column never does. Inside the corner it cannot overflow at
+all, and the title float already keeps it off the words. The check now asserts
+containment rather than overhang, in every skin and both densities.
+
+**`urg` and `imp` no longer need the bang; the long forms still do.** Neither `urg` nor
+`imp` is an English word, so a bare match collides with nothing. `urgent` and `important`
+are ordinary words — "important meeting with sam" and "book urgent care visit" must stay
+plain text — so those keep the `!`. Tests pin both halves, including that `impress`,
+`urge` and `imports` are left alone.
+
+**A list's colour now has a scope.** Tinting every card in a list is right for a list you
+want to spot across the board and wrong for one you merely want labelled: a single busy
+list floods the board with one hue and colour stops carrying information. `color_scope`
+is per-list — `card` or `tag` — and the emoji, texture and column spine apply either way,
+so a tag-scoped list is still identifiable without dominating.

@@ -96,24 +96,35 @@ export function parse(input: string, now: Date = new Date()): ParseResult {
       },
     });
   }
-  for (const m of lower.matchAll(/(?:^|\s)!(urgent|important|urg|imp|u|i|both|\*)\b/g)) {
-    const kind = m[1];
+  // Priority flags, in two forms.
+  //
+  //  · With a bang: !urgent !important !urg !imp !u !i !both !*
+  //  · Bare: urg / imp only. Neither is an English word, so there is nothing to
+  //    collide with. The long forms deliberately still need the bang — "important
+  //    meeting" and "urgent care" are ordinary phrases and must not become flags.
+  const flag = (m: RegExpMatchArray, kind: string, offset: number) => {
     matches.push({
-      start: m.index! + m[0].indexOf('!'), end: m.index! + m[0].length, priority: 100,
+      start: m.index! + offset, end: m.index! + m[0].length, priority: 100,
       apply: rr => {
         const urgent = ['urgent', 'urg', 'u', 'both', '*'].includes(kind);
         const important = ['important', 'imp', 'i', 'both', '*'].includes(kind);
         if (urgent && !rr.isUrgent) {
           rr.isUrgent = true;
-          chip({ kind: 'urgent', label: 'urgent', value: true, source: 'local', text: `!${kind}` });
+          chip({ kind: 'urgent', label: 'urgent', value: true, source: 'local', text: m[0].trim() });
         }
         if (important && !rr.isImportant) {
           rr.isImportant = true;
-          chip({ kind: 'important', label: 'important', value: true, source: 'local', text: `!${kind}` });
+          chip({ kind: 'important', label: 'important', value: true, source: 'local', text: m[0].trim() });
         }
       },
     });
-  }
+  };
+
+  for (const m of lower.matchAll(/(?:^|\s)!(urgent|important|urg|imp|u|i|both|\*)(?![\p{L}\p{N}])/gu))
+    flag(m, m[1], m[0].indexOf('!'));
+
+  for (const m of lower.matchAll(/(?:^|\s)(urg|imp)(?![\p{L}\p{N}])/gu))
+    flag(m, m[1], m[0].length - m[1].length);
 
   // ── relative days ────────────────────────────────────────────────────────
   const rel: [RegExp, number, string][] = [

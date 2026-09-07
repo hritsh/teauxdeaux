@@ -333,7 +333,7 @@
     position: relative;
     list-style: none;
     padding: 6px 8px;
-    margin: 0 var(--gutter) 16px;   /* room for the badges stapled over both edges */
+    margin: 0 var(--gutter) 9px;
     border-radius: 5px;
     background: var(--bg);
     cursor: pointer;
@@ -349,8 +349,8 @@
     content: ''; position: absolute; left: -2px; right: -2px; height: 4px;
     background: var(--accent); border-radius: 2px; z-index: 2;
   }
-  .card[data-edge='top']::before { top: -8px; }
-  .card[data-edge='bottom']::after { bottom: -9px; }
+  .card[data-edge='top']::before { top: -6px; }
+  .card[data-edge='bottom']::after { bottom: -6px; }
 
   :global(.card.is-dragging) { opacity: .5; transform: rotate(-1.2deg); }
 
@@ -423,22 +423,23 @@
   .tag.tinted { background: var(--tg); }
   .tag-e { font-size: 10.5px; line-height: 1; }
 
-  /* Staples: they sit over the card's top edge, rotated, so priority reads from the
-     board rather than from inside the text block. */
+  /* Priority sits INSIDE the card's top-right corner. It used to overhang the edge,
+     which looked good on a wide card and overflowed the column on a narrow one — and
+     an overhanging badge on the leftmost pane spilled outside the app entirely. Inside
+     it can never overflow, and the float below keeps it off the words. */
   .badges {
-    position: absolute; top: -9px; right: 10px; z-index: 2;
+    position: absolute; top: 5px; right: 7px; z-index: 3;
     display: flex; gap: 4px;
   }
   .badge {
     display: grid; place-items: center;
-    min-width: 21px; height: 19px; padding: 0 4px;
-    font-family: var(--display); font-size: 13px; font-weight: 700; line-height: 1;
-    border: var(--bw) solid var(--line); border-radius: 5px;
-    box-shadow: 2px 2px 0 var(--shadow);
+    min-width: 19px; height: 17px; padding: 0 4px;
+    font-family: var(--display); font-size: 12px; font-weight: 700; line-height: 1;
+    border: 1.5px solid var(--line); border-radius: 5px;
   }
-  .badge.urgent   { background: var(--danger); color: #fff; transform: rotate(-4deg); }
-  .badge.vurgent  { background: var(--danger); color: #fff; transform: rotate(-5deg); letter-spacing: -.04em; }
-  .badge.important{ background: var(--accent); color: var(--accent-ink); transform: rotate(3deg); }
+  .badge.urgent   { background: var(--danger); color: #fff; }
+  .badge.vurgent  { background: var(--danger); color: #fff; letter-spacing: -.04em; }
+  .badge.important{ background: var(--accent); color: var(--accent-ink); }
 
   /* Secondary metadata is plain text, not another bordered pill. Must not break
      internally — the caret and its count are one token — so when the row is tight it
@@ -532,14 +533,9 @@
   }
   .card.compact .chip.daypart { padding: 1px 5px; gap: 0; }
   .card.compact .tag { max-width: 84px; padding: 1px 4px; }
-  /* Reserving width under the staple pushed the whole row — tags included — left by
-     up to 54px, so a badged card's tags no longer lined up with its neighbours'.
-     Lifting the badge fully clear of the content box instead costs nothing
-     horizontally: at 13px tall and -10px up it ends exactly where the content begins,
-     and it rises into the 10px gap above rather than onto the card up there. */
-  .card.compact .badges { top: -13px; right: 8px; }
+  .card.compact .badges { top: 3px; right: 6px; }
   .card.compact { --pri-unit: 22px; }
-  .card.compact .badge { min-width: 16px; height: 13px; font-size: 10px; padding: 0 3px; }
+  .card.compact .badge { min-width: 16px; height: 14px; font-size: 10px; padding: 0 3px; }
   .card.compact .has-notes { margin-top: 0; }
   .card.compact .children { padding-left: 18px; }
   /* A nested subtask is its own component instance and picks up .compact itself, so

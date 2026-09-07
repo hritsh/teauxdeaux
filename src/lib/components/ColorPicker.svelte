@@ -2,10 +2,13 @@
   import { dismissable } from '../actions.ts';
   import { TEXTURES, texClass } from '../textures.ts';
 
-  let { x, y, value = null, texture = null, title = 'Colour', onpick, onpicktexture, onclose }:
-    { x: number; y: number; value?: string | null; texture?: string | null; title?: string;
+  let { x, y, value = null, texture = null, scope = null, title = 'Colour',
+        onpick, onpicktexture, onpickscope, onclose }:
+    { x: number; y: number; value?: string | null; texture?: string | null;
+      scope?: 'card' | 'tag' | null; title?: string;
       onpick: (c: string | null) => void;
       onpicktexture?: (t: string | null) => void;
+      onpickscope?: (s: 'card' | 'tag') => void;
       onclose: () => void } = $props();
 
   // The same nine tokens everywhere. Each resolves per theme.
@@ -23,6 +26,16 @@
         aria-label={c} title={c} onclick={() => { onpick(c); onclose(); }}></button>
     {/each}
   </div>
+
+  {#if onpickscope}
+    <!-- How far the colour reaches. A list you want to spot across the board should
+         tint its cards; a list you only want labelled should stop at the tag. -->
+    <span class="label sub">Applies to</span>
+    <div class="scope">
+      <button class:on={scope !== 'tag'} onclick={() => onpickscope?.('card')}>the whole card</button>
+      <button class:on={scope === 'tag'} onclick={() => onpickscope?.('tag')}>just the tag</button>
+    </div>
+  {/if}
 
   {#if onpicktexture}
     <!-- A second axis. Two lists that both want blue stay distinguishable, and the
@@ -52,6 +65,14 @@
     letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint); margin-bottom: 6px;
   }
   .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .scope { display: flex; gap: 4px; }
+  .scope button {
+    flex: 1 1 0; padding: 3px 6px; border-radius: 5px;
+    border: 1.5px solid var(--line); background: var(--surface);
+    font-size: 10.5px; font-family: var(--display); font-weight: 500; white-space: nowrap;
+  }
+  .scope button:hover { background: var(--accent); color: var(--accent-ink); }
+  .scope button.on { background: var(--ink); color: var(--paper); }
   .sw {
     width: 26px; height: 26px; border-radius: 6px;
     border: var(--bw) solid var(--line);

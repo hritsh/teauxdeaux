@@ -353,8 +353,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   width: 14px !important; height: 14px !important;
 }
 
-/* Marks, not staples: they sit on the first line of the row rather than over its
-   edge, because there is no edge here to hang off. */
+/* Marks, not badges. */
 :root[data-skin='notebook'] .badges { top: 7px !important; right: 9px !important; }
 :root[data-skin='notebook'] .badge {
   border: 0 !important; box-shadow: none !important; transform: none !important;
