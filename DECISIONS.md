@@ -535,3 +535,40 @@ what renders, a one-shot backfill (`bakeClockOrder`, recorded in the migration t
 alongside the `.sql` files) writes the arrangement the board was already showing into
 the column. Nobody opens the app to find their week rearranged by an upgrade they did
 not ask for.
+
+---
+
+## Twelfth pass — latest-only that does something, and days that turn over
+
+**"Show latest only" was inert.** It ranked placements per `(item, container_type)`,
+which made sense when every drag copied. Once a drag between days started to *move*
+(fourth pass), no item had two day appearances to collapse and Important never has more
+than one, so the toggle hid nothing. What actually repeats on the board is an item on a
+day *and* in Important. So "latest" now ranks the days and Important as one timeline:
+whichever you did last is where it shows. Lists and trays stay separate groups, because
+filing is a different statement from scheduling — that was the brief's reason for
+copying in the first place, and it still holds.
+
+**Unfinished work rolls onto today — as a real move, not a view.** Showing past items in
+today's column without moving them would have made every drag out of "today" lie about
+where it came from, and TickTick would still see the old date. So the placement moves
+and `due_date` follows, as WeekToDo does. What a move would erase — that it is late —
+is kept in `overdue_since`, which is purely for display. It records the *first* day it
+was due, so "late · 3d" stays honest across three mornings of rolling.
+
+Two guards: only items whose *latest* day is past roll (something also on Thursday is
+planned, not late), and the roll runs once per calendar day (`rollover.last`), so if you
+drag a card back onto a past day on purpose it stays there.
+
+**Where the day turns over.** The browser may not set timers (performance rules), so the
+server watches the date on a 30s tick it already pays for, rolls, and broadcasts an SSE
+`day` event. The state load also rolls on demand, which covers a laptop that slept
+through midnight — the tab refreshes on focus and lands on a board that is already
+right. The highlight reads `state.today` rather than asking the clock once at render,
+which is what left Monday highlighted on Tuesday.
+
+**Notebook rules were too faint.** Column lines and heading rules go to `#2B2B2B` (nearly
+ink), row rules to `#C2C2C2` — dark enough to read as ruled paper, still clearly beneath
+the column structure. The late chip is the one chip the notebook does not flatten to
+plain text: it is the only signal that a card is not today's.
+

@@ -74,7 +74,7 @@ SELECT … FROM ranked r JOIN item i ON i.id = r.item_id
  WHERE r.container_type = ?
    AND i.deleted_at IS NULL
    AND (<container filter>)            -- applied AFTER ranking
-   AND (:mode = 'all' OR r.rn = 1)
+   AND (:mode = 'all' OR r.rn = 1)   -- rn partitions by (item, SURFACE): day+important are one
  ORDER BY r.container_id, <status>, [<clock> only when order.timeline='clock'], r.sort_order
 ```
 
@@ -145,3 +145,10 @@ Plain key–value.
    400 characters.
 8. Dragging out of a tray leaves no tray placement; dragging a day into a tray leaves
    no placement for *that* day (and only that day).
+
+## Overdue
+
+`item.overdue_since TEXT` (migration `008`) — the first day an unfinished item was due,
+set when `rollOver()` carries it onto today and kept across repeated rolls. Cleared when
+the item is placed on a different day or its `due_date` is edited. Display only: the
+placement and `due_date` already say where the item is now.

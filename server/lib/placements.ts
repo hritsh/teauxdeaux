@@ -170,6 +170,12 @@ export function place(
         WHERE item_id = ? AND container_type = ? AND IFNULL(container_id,'') = IFNULL(?,'')`,
     ).run(opts.itemId, from.containerType, from.containerId ?? null);
   }
+  // Putting an overdue card on a different day is a decision about it, so it stops
+  // being late. Reordering it within the day it rolled onto is not.
+  if (opts.containerType === 'day' && cid)
+    db.query('UPDATE item SET overdue_since = NULL WHERE id = ? AND overdue_since IS NOT NULL AND IFNULL(due_date,\'\') <> ?')
+      .run(opts.itemId, cid);
+
   const now = opts.at ?? Date.now();
   const sort =
     opts.sortOrder ??
@@ -298,13 +304,25 @@ export function bakeClockOrder(db: Database): void {
   }
 }
 
+/**
+ * What "latest" competes across. The days and the Important column are one timeline —
+ * an item on Tuesday that you then flag Important is the same plan restated, so
+ * "latest only" shows it in whichever you did most recently. Lists and trays are
+ * filing, not planning, and each stays its own group: being filed under Reading never
+ * hides a card from the day it is scheduled on.
+ *
+ * (Ranking per container_type alone made the toggle inert once a drag between days
+ * started to move rather than copy: nothing ever had two day appearances to collapse.)
+ */
+const SURFACE = `CASE WHEN p.container_type IN ('day', 'important') THEN 'timeline' ELSE p.container_type END`;
+
 // ── the display predicate ───────────────────────────────────────────────────
 
 /**
  * The redundancy toggle, expressed once, at query time.
  *
  *   'all'    → every placement renders.
- *   'latest' → only the most recent placement per (item, container_type) renders;
+ *   'latest' → only the most recent placement per (item, SURFACE) renders;
  *              the rest are hidden, not deleted. Flipping back restores them exactly.
  *
  * Ranking happens over ALL placements of that container_type before any container
@@ -356,7 +374,7 @@ export function visiblePlacements(
       `WITH ranked AS (
          SELECT p.*,
                 ROW_NUMBER() OVER (
-                  PARTITION BY p.item_id, p.container_type
+                  PARTITION BY p.item_id, ${SURFACE}
                   ORDER BY p.created_at DESC, p.id DESC
                 ) AS rn
            FROM placement p
@@ -389,11 +407,11 @@ export function hiddenPlacementIds(db: Database, mode: Record<ContainerType, Red
     const rows = db
       .query(
         `WITH ranked AS (
-           SELECT p.id, ROW_NUMBER() OVER (
-             PARTITION BY p.item_id, p.container_type
+           SELECT p.id, p.container_type, ROW_NUMBER() OVER (
+             PARTITION BY p.item_id, ${SURFACE}
              ORDER BY p.created_at DESC, p.id DESC) AS rn
-           FROM placement p WHERE p.container_type = ?
-         ) SELECT id FROM ranked WHERE rn > 1`,
+           FROM placement p
+         ) SELECT id FROM ranked WHERE container_type = ? AND rn > 1`,
       )
       .all(ct) as { id: number }[];
     for (const r of rows) hidden.add(r.id);

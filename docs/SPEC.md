@@ -47,8 +47,10 @@ different `container_type`, which is why they all behave consistently for free.
 
 2. **The redundancy toggle is a view filter, never a mutation.** Set per surface
    (`redundancy.day`, `redundancy.important`) to `all` or `latest`. Under `latest` only
-   the most recent placement per `(item, container_type)` renders; the rest are hidden,
-   never deleted. Flipping back restores them exactly.
+   the most recent placement per item renders, where the days and Important count as
+   one timeline (an item scheduled and then flagged shows only in Important, and vice
+   versa); lists and trays are each their own group. The rest are hidden, never
+   deleted. Flipping back restores them exactly.
 
 3. **Ranking happens before container filtering.** If an item's newest placement falls
    outside the visible date window, `latest` hides its older in-window appearance rather
@@ -80,6 +82,19 @@ different `container_type`, which is why they all behave consistently for free.
 - Won't-do **stays on the board** by default (`wontdo.show`), because a decision you
   made should remain visible, just quiet. It can still be filtered out entirely.
 - Deletion is heavier than won't-do: it always leaves an undo toast.
+
+### Overdue
+
+Unfinished (open) items whose last scheduled day has passed roll onto today, once per
+calendar day, at the top of the column with the longest-late first. The card keeps a
+red rail down its left edge and a `late · Nd` chip (just `late` in compact), from
+`item.overdue_since` — the first day it was due, preserved across repeated rolls.
+Moving it to another day or re-dating it clears the mark; completing it hides it.
+Done and won't-do items stay on their own day. Items also scheduled on a future day
+are planned, not late, and do not roll. `rollover.enabled` turns it off.
+
+The highlighted day is the server's calendar day, re-read on every state load and
+pushed over SSE at midnight, so an open tab moves to the new day on its own.
 
 ### Ordering within a column
 
@@ -433,6 +448,7 @@ which is why the adapter targets V2 exclusively. Auth is the `t` session cookie.
 |---|---|---|
 | `redundancy.day` / `redundancy.important` | `all` \| `latest` | display filter, per surface |
 | `completed.sink` | bool | completed items sink |
+| `rollover.enabled` | bool (default **true**) | unfinished past items roll onto today, marked late |
 | `order.timeline` | `hand` \| `clock` | `hand` lets a drag stick; `clock` pins timed cards. Display only |
 | `wontdo.show` | bool (default **true**) | won't-do visible |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |

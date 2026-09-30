@@ -1,3 +1,4 @@
+import { todayISO, rollOverIfNewDay } from '../lib/rollover.ts';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -36,6 +37,8 @@ export async function handleApi(db: Database, req: Request, url: URL): Promise<R
       const start = url.searchParams.get('start') || todayISO();
       // The timeline extends as you scroll; the ceiling is a runaway guard, not a window.
       const days = Math.min(400, Math.max(1, Number(url.searchParams.get('days') || 35)));
+      // A tab waking from a laptop that slept through midnight lands here first.
+      rollOverIfNewDay(db);
       return json(loadState(db, { start, days }));
     }
 
@@ -475,6 +478,4 @@ function decode(s: string): string {
   }).trim();
 }
 
-export function todayISO(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+export { todayISO };

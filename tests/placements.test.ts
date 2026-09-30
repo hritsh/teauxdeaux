@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { openDb } from '../server/db/index.ts';
-import { place, unplace, visiblePlacements, placementsOf, keyBetween, endOf, setImportant } from '../server/lib/placements.ts';
+import { place, unplace, visiblePlacements, placementsOf, keyBetween, endOf, setImportant, hiddenPlacementIds } from '../server/lib/placements.ts';
 
 let db: Database;
 let clock = 1_700_000_000_000;
@@ -115,18 +115,23 @@ describe('redundancy display predicate', () => {
     expect(visiblePlacements(db, { containerType: 'day', mode: 'latest', containerIds: window })).toHaveLength(0);
   });
 
-  test('the two surfaces are governed independently', () => {
+  test('the days and Important compete as one timeline under latest', () => {
     mkItem('a');
     place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-07', at: tick() });
-    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-08', at: tick() });
     place(db, { itemId: 'a', containerType: 'important', containerId: null, at: tick() });
 
-    // day collapsed, important untouched
-    expect(visiblePlacements(db, { containerType: 'day', mode: 'latest' })).toHaveLength(1);
-    expect(visiblePlacements(db, { containerType: 'important', mode: 'all' })).toHaveLength(1);
-    // important collapsed does not disturb the day appearances
+    // flagged Important after it was scheduled: the day appearance is the stale one
+    expect(visiblePlacements(db, { containerType: 'day', mode: 'latest' })).toHaveLength(0);
     expect(visiblePlacements(db, { containerType: 'important', mode: 'latest' })).toHaveLength(1);
-    expect(visiblePlacements(db, { containerType: 'day', mode: 'all' })).toHaveLength(2);
+    // each surface still obeys only its own setting
+    expect(visiblePlacements(db, { containerType: 'day', mode: 'all' })).toHaveLength(1);
+
+    // re-scheduling makes the day the newest again, and Important is the stale one
+    place(db, { itemId: 'a', containerType: 'day', containerId: '2026-09-08', at: tick(),
+                from: { containerType: 'day', containerId: '2026-09-07' } });
+    expect(visiblePlacements(db, { containerType: 'day', mode: 'latest' })).toHaveLength(1);
+    expect(visiblePlacements(db, { containerType: 'important', mode: 'latest' })).toHaveLength(0);
+    expect(hiddenPlacementIds(db, { important: 'latest' } as any).size).toBe(1);
   });
 
   test('sublist membership survives a day drag under latest-only', () => {

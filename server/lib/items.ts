@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { newId } from './ids.ts';
+import { todayISO } from './rollover.ts';
 import { place, visiblePlacements, hiddenPlacementIds, setImportant, type ContainerType, type RedundancyMode, reslotByClock } from './placements.ts';
 import { getSettings } from '../db/index.ts';
 import { toMarkdown } from './notes.ts';
@@ -78,6 +79,8 @@ export function updateItem(db: Database, id: string, patch: Record<string, any>)
   // Setting a time says where the card belongs, so it re-seats itself on the day.
   // Every other edit leaves the hand order alone.
   if ('due_time' in patch || 'daypart' in patch) reslotByClock(db, id);
+  // Re-dating an overdue item by hand is a decision about it; it is no longer late.
+  if ('due_date' in patch) db.query('UPDATE item SET overdue_since = NULL WHERE id = ?').run(id);
   const item = getItem(db, id);
   if (item) enqueue(db, id, 'update');
   return item;
@@ -284,6 +287,9 @@ export function loadState(db: Database, opts: { start: string; days: number }) {
   return {
     settings,
     range: { start: opts.start, days: opts.days, dates },
+    // The server's calendar day. The client highlights this rather than asking its own
+    // clock once at render, which is what left yesterday highlighted after midnight.
+    today: todayISO(),
     items,
     childrenByParent,
     emojiByItem,

@@ -2,7 +2,7 @@
   import '../lib/styles/app.css';
   import { store, type ContainerType } from '$lib/store.svelte.ts';
   import { monitorDrops } from '$lib/dnd.ts';
-  import { weekdayShort, dayNumber, monthShort, isToday, isWeekend, isPast, prettyDate, todayISO } from '$lib/dates.ts';
+  import { weekdayShort, dayNumber, monthShort, isWeekend, prettyDate } from '$lib/dates.ts';
   import Column from '$lib/components/Column.svelte';
   import Pane from '$lib/components/Pane.svelte';
   import CategoryBar from '$lib/components/CategoryBar.svelte';
@@ -70,7 +70,7 @@
   function scrollToToday(smooth = false) {
     const el = daysEl;
     if (!el || !store.state) return;
-    const i = store.state.range.dates.indexOf(todayISO());
+    const i = store.state.range.dates.indexOf(store.today);
     if (i < 0) return;
     const colW = el.scrollWidth / store.state.range.dates.length;
     el.scrollTo({ left: Math.max(0, i * colW - colW * 0.5), behavior: smooth ? 'smooth' : 'auto' });
@@ -143,6 +143,12 @@
         store.load({ silent: true });
       }
       if (msg.type === 'sync') store.load({ silent: true });
+      // Midnight: the server has rolled unfinished work onto the new day. Reload, and
+      // if the new day has scrolled out of the loaded window, recentre on it.
+      if (msg.type === 'day') {
+        const inWindow = store.state?.range.dates.includes(msg.today);
+        (inWindow ? store.load({ silent: true }) : store.goToday()).then(() => scrollToToday(true));
+      }
     };
     return () => es.close();
   });
@@ -230,9 +236,9 @@
         {#each store.state.days as day (day.containerId)}
           {@const date = day.containerId ?? ''}
           <section class="day"
-            class:today={isToday(date)}
+            class:today={date === store.today}
             class:weekend={isWeekend(date)}
-            class:past={isPast(date)}
+            class:past={date < store.today}
             aria-label={prettyDate(date)}>
             <div class="head">
               <span class="weekday">{weekdayShort(date)}</span>

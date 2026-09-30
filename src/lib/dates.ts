@@ -10,3 +10,9 @@ export const isToday = (iso: string) => isTodayFn(parseISO(iso));
 export const isWeekend = (iso: string) => isWknd(parseISO(iso));
 export const isPast = (iso: string) => iso < todayISO();
 export const prettyDate = (iso: string) => format(parseISO(iso), 'EEE d MMM');
+
+/** How long something has been late, as the card says it: "1d", "3d", "2w". */
+export function lateLabel(since: string, today = todayISO()): string {
+  const d = Math.max(1, Math.round((parseISO(today).getTime() - parseISO(since).getTime()) / 86_400_000));
+  return d < 14 ? `${d}d` : `${Math.floor(d / 7)}w`;
+}

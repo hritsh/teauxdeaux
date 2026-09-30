@@ -10,7 +10,12 @@ const { handleApi, todayISO } = await import('../server/api/router.ts');
 const { loadConfig } = await import('../server/lib/config.ts');
 
 let db: any;
-beforeEach(() => { db = openDb(':memory:'); });
+// Fixtures use fixed dates that are now in the past. Mark today's rollover as done so
+// they stay where they were put; the rollover has its own suite.
+beforeEach(() => {
+  db = openDb(':memory:');
+  db.query("INSERT OR REPLACE INTO setting (key, value) VALUES ('rollover.last', ?)").run(todayISO());
+});
 
 async function call(method: string, path: string, body?: unknown) {
   const url = new URL(`http://localhost:4321${path}`);

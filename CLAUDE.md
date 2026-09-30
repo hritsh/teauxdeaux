@@ -40,7 +40,11 @@ Three rules that everything else depends on:
 2. **The redundancy toggle is a view filter, never a mutation.** `visiblePlacements()`
    applies it at query time. If you ever find yourself deleting a placement to satisfy
    a setting, you have implemented it wrong. Flipping the setting back restores every
-   hidden appearance exactly, because nothing was destroyed.
+   hidden appearance exactly, because nothing was destroyed. **"Latest" competes across
+   the days and Important together** (`SURFACE` in `placements.ts`): they are one plan,
+   so an item scheduled and then flagged shows only where you put it last. Lists and
+   trays are each their own group — filing never hides a card from its day. Ranking per
+   `container_type` alone made the toggle inert once day→day drags started to move.
 3. **Ranking happens before container filtering.** In `visiblePlacements`, `ROW_NUMBER()`
    partitions over *all* placements of that `container_type`, and only then is the
    container filter applied. Filtering first would promote a stale in-window appearance
@@ -116,6 +120,20 @@ disagree, picking neighbours out of clock order can hand `keyBetween` a backward
 move. It is a view filter like the redundancy toggle — flipping back reveals the hand
 order intact, because nothing was rewritten.
 
+**Unfinished work rolls forward** (`lib/rollover.ts`). Once per calendar day, every
+open item whose *latest* day placement is in the past moves onto today — top of the
+column, longest-late first — and `item.overdue_since` records the earliest day it was
+due (kept across repeated rolls). The card shows a red rail and a `late · 3d` chip.
+Putting it on a different day, or re-dating it, clears `overdue_since`; reordering it
+within today does not. It runs from `GET /api/state` (so a laptop that slept through
+midnight catches up on focus) and from a 30s server-side day watcher that broadcasts an
+SSE `day` event. `rollover.last` makes it once-a-day, so a card you deliberately drag
+back onto a past day stays there. Test fixtures that use fixed past dates set
+`rollover.last` to today in `beforeEach`.
+
+**"Today" comes from the server** (`state.today`) and is re-read on every load. Calling
+`isToday()` at render froze the highlight on whatever day the tab was opened.
+
 **Two-level nesting cap**, enforced by database triggers *and* the API. A subtask may
 not have subtasks, and a task with subtasks cannot become one. This matches what
 TickTick can represent, so local structure and phone structure agree.
@@ -130,6 +148,7 @@ for sync. Undo is therefore always possible.
 | `redundancy.day` / `redundancy.important` | `all` \| `latest` | independent per surface, **display only** |
 | `completed.sink` | bool | ORDER BY clause, not a mutation |
 | `order.timeline` | `hand` \| `clock` | `hand`: the clock only seats new cards. **display only** |
+| `rollover.enabled` | bool (default true) | unfinished past items move onto today, marked late |
 | `wontdo.show` | bool | **default true** — won't-do greys and sinks rather than vanishing |
 | `parent.completes_children` | `ask` \| `always` \| `never` | |
 | `show.*` | bool | per-attribute visibility |
@@ -221,9 +240,9 @@ white text gave 1.1:1 contrast. Migration `002` converts any legacy hex.
 
 ## Testing
 
-`bun test` — 162 tests. The placement and parse suites are load-bearing: every drag
+`bun test` — 176 tests. The placement and parse suites are load-bearing: every drag
 behaviour in the app falls out of them. `node scripts/verify2.mjs <outdir>` drives a real
-browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 21 more
+browser and asserts 21 interaction behaviours, `verify3.mjs` a further 33, and `verify4.mjs` 52 more
 (Important round-tripping, the All view and its sorts, list reordering and deletion,
 the drag bin, parsing inside the tag field) (inline rename vs open, copy/move
 drag semantics, won't-do, tag picker, emoji picker, list moves, the divider, infinite

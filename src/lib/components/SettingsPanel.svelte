@@ -69,6 +69,9 @@
         <input type="checkbox" checked={s['completed.sink'] === 'true'} onchange={() => toggle('completed.sink')} /></label>
       <label class="opt"><span>Show won't-do items <kbd>w</kbd> <span class="dim">(they sink and grey out)</span></span>
         <input type="checkbox" checked={s['wontdo.show'] === 'true'} onchange={() => toggle('wontdo.show')} /></label>
+      <label class="opt"><span>Unfinished work rolls onto today
+        <span class="dim">— marked late, with a red rail</span></span>
+        <input type="checkbox" checked={s['rollover.enabled'] !== 'false'} onchange={() => toggle('rollover.enabled')} /></label>
       <div class="opt">
         <span>Order inside a day</span>
         <select value={s['order.timeline']}

@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   // How a day column orders itself. 'hand': the clock seats a new card, then the
   // order is yours and a drag sticks. 'clock': the clock outranks the hand always.
   'order.timeline': 'hand',           // 'hand' | 'clock'
+  // Unfinished items from a past day move onto today, marked overdue (WeekToDo's rule).
+  'rollover.enabled': 'true',
   'timeline.days': '7',
   'timeline.start': 'today',          // 'today' | 'week'
 

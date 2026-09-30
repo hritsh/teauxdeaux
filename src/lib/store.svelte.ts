@@ -8,6 +8,7 @@ export interface Item {
   id: string; title: string; parent_id: string | null; status: Status;
   closed_at: number | null; notes_doc: string | null;
   due_date: string | null; daypart: string | null; due_time: string | null;
+  overdue_since: string | null;
   remind_at: number | null; is_urgent: number; is_important: number;
   bg_color: string | null; checkbox_color: string | null; texture: string | null;
   collapsed: number;
@@ -53,6 +54,7 @@ export interface State {
   listTextureByItem: Record<string, string>;
   appearances: Record<string, { type: ContainerType; id: string | null }[]>;
   hiddenPlacements: number[];
+  today: string;
   important: Column;
   trays: Tray[];
   days: Column[];
@@ -76,6 +78,8 @@ class Store {
   showSettings = $state(false);
 
   get settings() { return this.state?.settings ?? {}; }
+  /** The server's calendar day, refreshed on every load — never read once and kept. */
+  get today() { return this.state?.today ?? todayISO(); }
   get items() { return this.state?.items ?? {}; }
 
   item(id: string): Item | undefined { return this.state?.items[id]; }

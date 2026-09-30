@@ -8,6 +8,7 @@
   import QuickEdit from './QuickEdit.svelte';
   import { formatTime } from '$shared/parse.ts';
   import { daypart } from '../daypart.ts';
+  import { prettyDate, lateLabel } from '../dates.ts';
   import { texClass } from '../textures.ts';
   import NotePeek from './NotePeek.svelte';
 
@@ -52,6 +53,9 @@
   });
 
   const dp = $derived(daypart(item?.daypart));
+  // Rolled forward from a day that has passed. Only open work is late; once it is
+  // done or dropped, when it was due stops mattering.
+  const overdue = $derived(item?.status === 'open' && !!item?.overdue_since);
   // How much room the stapled badges need. A float spacer of this width sits at the
   // start of the title so only the FIRST line shortens — padding the whole row would
   // narrow every line for a badge that only overhangs one corner.
@@ -140,6 +144,7 @@
     class:pop={justDone}
     class:compact
     class:badged={showsPriority}
+    class:overdue
     style:--pn={priCount}
     class:trunc={compact && overflowMode === 'truncate'}
     class:flow={compact && overflowMode === 'wrap'}
@@ -173,6 +178,8 @@
     {#if s['show.colors'] === 'true' && texture}
       <span class="tex {texClass(texture)}" aria-hidden="true"></span>
     {/if}
+
+    {#if overdue}<span class="late-rail" aria-hidden="true"></span>{/if}
 
     <div class="line">
       <Checkbox
@@ -212,8 +219,13 @@
         </span>
       {/if}
 
-    {#if s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || lists.length}
+    {#if overdue || s['show.dates'] === 'true' && item.due_time || item.daypart || children.length || lists.length}
         <div class="meta">
+          {#if overdue}
+            <span class="chip late" title={`Overdue — due ${prettyDate(item.overdue_since!)}`}>
+              {compact ? 'late' : `late · ${lateLabel(item.overdue_since!, store.today)}`}
+            </span>
+          {/if}
           {#if s['show.dates'] === 'true' && item.due_time}
             <span class="chip time">{formatTime(item.due_time)}</span>
           {:else if s['show.dayparts'] === 'true' && dp}
@@ -475,6 +487,19 @@
     font-family: var(--display); font-size: 11px; font-weight: 700;
     color: var(--ink); padding: 1px 5px; border-radius: 4px;
     background: color-mix(in srgb, var(--ink) 10%, transparent);
+  }
+  /* Overdue: a red rail down the left edge and a chip saying since when. Loud enough
+     to find at a glance on a full day, but it does not recolour the card, which still
+     belongs to its list. */
+  .late-rail {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 4px; z-index: 1;
+    background: var(--danger); border-radius: 5px 0 0 5px; pointer-events: none;
+  }
+  .card.overdue { padding-left: 11px; }
+  .chip.late {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 13%, transparent);
+    white-space: nowrap;
   }
   .chip.daypart {
     display: inline-flex; align-items: center; gap: 3px;

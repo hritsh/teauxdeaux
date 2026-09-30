@@ -365,6 +365,40 @@ ok('columns keep a fixed width in every mode',
      back.indexOf('zzz late retro') < back.indexOf('zzz early standup'), back.join(' | '));
 }
 
+// ── latest-only, the day rolling over, and overdue ───────────────────────
+{
+  const api = (m, path, body) => page.evaluate(([m, path, body]) => fetch('/api' + path, { method: m,
+    headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(r => r.status === 204 ? null : r.json()), [m, path, body]);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const now = new Date(), yest = new Date(now); yest.setDate(now.getDate() - 1);
+
+  // scheduled today, then flagged Important: under latest-only it shows once
+  const it = await api('POST', '/items', { title: 'zzz twice', containerType: 'day', containerId: iso(now) });
+  await api('POST', '/placements', { itemId: it.id, containerType: 'important' });
+  await set({ 'redundancy.day': 'all', 'redundancy.important': 'all' });
+  const both = await page.locator('.card', { hasText: 'zzz twice' }).count();
+  await set({ 'redundancy.day': 'latest', 'redundancy.important': 'latest' });
+  const inDay = await page.locator('.day .card', { hasText: 'zzz twice' }).count();
+  const inImp = await page.locator('.pinned.important .card', { hasText: 'zzz twice' }).count();
+  ok('latest-only shows an item once across the days and Important',
+     both === 2 && inDay === 0 && inImp === 1, `all=${both} day=${inDay} important=${inImp}`);
+  await set({ 'redundancy.day': 'all', 'redundancy.important': 'all' });
+
+  // an unfinished item left on yesterday rolls onto today, marked late
+  await api('POST', '/items', { title: 'zzz left behind', containerType: 'day', containerId: iso(yest) });
+  await set({ 'rollover.last': '' });
+  const rolled = page.locator('.day.today .card.overdue', { hasText: 'zzz left behind' });
+  ok('yesterday\'s unfinished item is on today, marked overdue',
+     await rolled.count() === 1
+     && await page.locator('.day:not(.today) .card', { hasText: 'zzz left behind' }).count() === 0);
+  ok('…with a rail and a late chip', await rolled.locator('.late-rail').count() === 1
+     && (await rolled.locator('.chip.late').innerText()).startsWith('late'));
+  ok('exactly one day is highlighted, and it is today',
+     await page.locator('.day.today').count() === 1
+     && (await page.locator('.day.today').getAttribute('aria-label')).includes(String(now.getDate())));
+}
+
 await page.screenshot({ path: `${OUT}/panel.png` });
 console.log(errs.length ? '\nCONSOLE ERRORS:\n' + errs.join('\n') : '\nno console errors');
 await b.close();

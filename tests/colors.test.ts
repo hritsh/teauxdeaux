@@ -5,10 +5,16 @@ import { join } from 'node:path';
 
 process.env.TEAUXDEAUX_DIR = mkdtempSync(join(tmpdir(), 'tdx-col-'));
 const { openDb } = await import('../server/db/index.ts');
+const { todayISO } = await import('../server/lib/rollover.ts');
 const { handleApi } = await import('../server/api/router.ts');
 
 let db: any;
-beforeEach(() => { db = openDb(':memory:'); });
+// Fixtures use fixed dates that are now in the past. Mark today's rollover as done so
+// they stay where they were put; the rollover has its own suite.
+beforeEach(() => {
+  db = openDb(':memory:');
+  db.query("INSERT OR REPLACE INTO setting (key, value) VALUES ('rollover.last', ?)").run(todayISO());
+});
 
 async function call(method: string, path: string, body?: unknown) {
   const url = new URL(`http://localhost:4321${path}`);

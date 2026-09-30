@@ -8,6 +8,7 @@ import { start as startReminders } from './reminders/scheduler.ts';
 import { drain } from './sync/queue.ts';
 import { clientCount, broadcast } from './lib/events.ts';
 import { log } from './lib/log.ts';
+import { todayISO, rollOverIfNewDay } from './lib/rollover.ts';
 import * as tt from './ticktick/adapter.ts';
 
 const cfg = loadConfig();
@@ -48,6 +49,18 @@ const server = Bun.serve({
 });
 
 startReminders(db);
+
+// The day watcher. When the calendar turns over, carry unfinished work onto the new
+// day and tell every open tab, so the highlight and the overdue cards move without a
+// reload. A string compare every 30s; the browser itself schedules nothing.
+rollOverIfNewDay(db);
+let day = todayISO();
+setInterval(() => {
+  if (todayISO() === day) return;
+  day = todayISO();
+  const moved = rollOverIfNewDay(db);
+  broadcast({ type: 'day', today: day, rolled: moved });
+}, 30_000);
 
 // Sync polling lives on the server, and pauses entirely when no tab is connected.
 if (syncEnabled()) {
