@@ -46,7 +46,7 @@ Three rules that everything else depends on:
    trays are each their own group — filing never hides a card from its day. Ranking per
    `container_type` alone made the toggle inert once day→day drags started to move.
 3. **Ranking happens before container filtering.** In `visiblePlacements`, `ROW_NUMBER()`
-   partitions over *all* placements of that `container_type`, and only then is the
+   partitions over *all* placements of that surface, and only then is the
    container filter applied. Filtering first would promote a stale in-window appearance
    when the newest one lives outside the visible date range. There is a test for this.
 
