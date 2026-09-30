@@ -12,6 +12,21 @@ import { todayISO, rollOverIfNewDay } from './lib/rollover.ts';
 import * as tt from './ticktick/adapter.ts';
 
 const cfg = loadConfig();
+
+// Refuse to start while another server holds the port, and do it BEFORE opening the
+// database. Otherwise the new process migrates the schema, dies on EADDRINUSE, and the
+// old one carries on serving stale code — which looks exactly like a fix not working.
+const holder = Bun.spawnSync(['lsof', '-ti', `tcp:${cfg.server.port}`, '-sTCP:LISTEN']).stdout.toString().trim();
+if (holder) {
+  console.error(`
+  port ${cfg.server.port} is already taken (pid ${holder.split('\n').join(', ')}) — probably an older teauxdeaux.
+  stop it, then start again:
+
+    kill ${holder.split('\n').join(' ')} && bun run start
+`);
+  process.exit(1);
+}
+
 const db = openDb();
 const BUILD = join(import.meta.dir, '..', 'build');
 const DEV = process.env.NODE_ENV !== 'production' && !existsSync(BUILD);
