@@ -9,6 +9,7 @@
     "build": "vite build",
     "start": "bun server/index.ts",
     "test": "bun test",
+    "build:pages": "bun pages/build.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
@@ -17,6 +18,7 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "@types/bun": "^1.2.0",
     "playwright": "^1.63.0",
+    "sql.js": "1.13.0",
     "svelte": "^5.20.0",
     "svelte-check": "^4.1.4",
     "typescript": "^5.7.3",

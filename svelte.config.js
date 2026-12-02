@@ -8,5 +8,7 @@ export default {
     // files and owns every piece of data.
     adapter: adapter({ fallback: 'index.html', strict: false }),
     alias: { $shared: './shared' },
+    // Empty on main. The pages build serves from /teauxdeaux/ on github.io.
+    paths: { base: process.env.BASE_PATH ?? '' },
   },
 };
