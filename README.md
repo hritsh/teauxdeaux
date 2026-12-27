@@ -1,10 +1,8 @@
 # teauxdeaux
 
-A local-first daily planning surface. A TeuxDeux-shaped timeline with real categories,
-lists, subtasks, notes and quick capture — and, once credentials exist, TickTick sync so
-dated things reach your phone.
+a daily planner that runs on my own machine. i liked [teuxdeux](https://teuxdeux.com)'s layout but wanted lists, subtasks and notes in it, so this has a timeline of days on top, categories underneath, and you drag things between them.
 
-One user, one machine, one pinned tab.
+everything sits in one sqlite file. it's made for one person on one machine.
 
 ![the board](docs/board.png)
 
@@ -41,39 +39,11 @@ Two halves, split by a divider you can drag. **Inbox** top-left beside the days;
 ways.
 
 Click a card's **title** to rename it in place; click **anywhere else** to open it. Hover
-for inline tag / won't-do / more. Drag to move — within a kind of container it moves,
+for inline tag / won't-do / more. Drag to move, within a kind of container it moves,
 across kinds it copies. Drag anything onto the bin that appears to delete it.
 
 `⌘K` capture · `t` today · `[` `]` scroll · `d` theme · `n` notebook skin · `c` compact ·
 `w` won't-do · `,` settings · `↵` open · `⇧↵` subtask · `⌘⌫` delete
-
-## Documentation
-
-| | |
-|---|---|
-| [`docs/SPEC.md`](docs/SPEC.md) | **every feature and behaviour**, precisely enough to rebuild from |
-| [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | schema, the display predicate, invariants |
-| [`docs/API.md`](docs/API.md) | the HTTP API |
-| [`DESIGN.md`](DESIGN.md) | palette, type, motion, the visual system |
-| [`DECISIONS.md`](DECISIONS.md) | one paragraph per non-obvious choice, and why |
-| [`CLAUDE.md`](CLAUDE.md) | conventions and the rules that must not be broken |
-
-## State of play
-
-Built and verified: Inbox and Important, an indefinitely scrolling timeline, three task
-states plus soft delete, drag with copy/move semantics, subtasks, categories and lists
-with emoji and colour, inline everything, detail popup, notes editor, reminders, ⌘K with
-both parse stages, `/api/ingest` + Raycast, light and dark themes, a **notebook skin**
-for when the board is too loud, and compact mode.
-
-The AI pass is wired and working but **off** — the local parse handles what you type,
-instantly and for free. Set `provider = "openai-compatible"` in the config to enable it.
-
-**Not verified: TickTick.** Phase 0 could not run without credentials. Start at
-[`spikes/README.md`](spikes/README.md).
-
-Not built, deliberately: Eisenhower, Kanban, Stats. They are Phase 2; the schema already
-carries the fields they need.
 
 ## Tests
 
