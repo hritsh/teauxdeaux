@@ -1,0 +1,145 @@
+//! Markdown for reading: tables, code and footnotes from the component library, Mermaid
+//! and TeX drawn natively. Documents are untrusted, so raw HTML is text and the only
+//! images shown are the ones already saved on this machine.
+
+use crate::theme::Ink;
+use gpui_kit::{prelude::FluentBuilder, component::text::{markdown_ast as mdast, MarkdownExtensions, MarkdownNode, TextView, TextViewStyle}, *};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex}};
+use tdx_core::reader::{blob_dir, valid_blob};
+
+type Drawn = Result<(Arc<Image>, f32, f32), String>;
+/// Rendering a diagram takes milliseconds but runs on every reparse; keep the results.
+static CACHE: LazyLock<Mutex<HashMap<[u8; 32], Drawn>>> = LazyLock::new(Default::default);
+
+fn cached(kind: &str, src: &str, dark: bool, f: impl FnOnce() -> Result<String, String>) -> Drawn {
+    let key: [u8; 32] = Sha256::digest(format!("{kind}{dark}\0{src}")).into();
+    if let Some(d) = CACHE.lock().unwrap().get(&key) {
+        return d.clone();
+    }
+    let out = f().map(|svg| {
+        let (w, h) = size(&svg);
+        (Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())), w, h)
+    });
+    CACHE.lock().unwrap().insert(key, out.clone());
+    out
+}
+
+fn size(svg: &str) -> (f32, f32) {
+    let head = &svg[..svg.find('>').unwrap_or(0)];
+    let attr = |k: &str| head.split(&format!(" {k}=\"")).nth(1).and_then(|s| s.split('"').next()).map(String::from);
+    if let Some(v) = attr("viewBox") {
+        let n: Vec<f32> = v.split([' ', ',']).filter_map(|x| x.parse().ok()).collect();
+        if n.len() == 4 {
+            return (n[2], n[3]);
+        }
+    }
+    let num = |k| attr(k).and_then(|v| v.trim_end_matches("px").parse().ok()).unwrap_or(300.);
+    (num("width"), num("height"))
+}
+
+fn mermaid(src: &str) -> Drawn {
+    // Diagrams are drawn on their own white card, so one rendering serves both themes.
+    cached("mermaid", src, false, || {
+        std::panic::catch_unwind(|| merman::Renderer::new().render_outlined_svg(src).map(|s| s.into_svg()).map_err(|e| e.to_string()))
+            .unwrap_or_else(|_| Err("the renderer gave up on this diagram".into()))
+    })
+}
+
+fn tex(src: &str, display: bool, dark: bool) -> Drawn {
+    cached(if display { "tex" } else { "itex" }, src, dark, || {
+        let nodes = ratex_parser::parse(src).map_err(|e| format!("{e:?}"))?;
+        let list = ratex_layout::to_display_list(&ratex_layout::layout(&nodes, &Default::default()));
+        let mut o = ratex_svg::SvgOptions::default();
+        o.font_size = if display { 20. } else { 15. };
+        o.padding = 1.;
+        let svg = ratex_svg::render_to_svg(&list, &o);
+        Ok(if dark { svg.replace("rgba(0,0,0,1)", "#ffffff").replace("#000000", "#ffffff").replace("rgb(0,0,0)", "#ffffff") } else { svg })
+    })
+}
+
+struct Block {
+    drawn: Drawn,
+    source: String,
+    card: bool,
+}
+
+fn block(n: &MarkdownNode, k: Ink) -> AnyElement {
+    let Some(b) = n.data::<Block>() else { return div().into_any_element() };
+    match &b.drawn {
+        Ok((i, w, h)) => {
+            let scale = (680. / w).min(1.);
+            div()
+                .my_2()
+                .when(b.card, |d| d.p_3().bg(white()).border_1().border_color(k.ink))
+                .child(img(i.clone()).w(px(w * scale)).h(px(h * scale)))
+                .into_any_element()
+        }
+        // The source is still the content: show it rather than an empty box.
+        Err(e) => div()
+            .my_2()
+            .p_2()
+            .border_1()
+            .border_color(k.rule)
+            .font_family("Menlo")
+            .text_xs()
+            .child(div().text_color(k.red).child(format!("could not draw this: {}", e.lines().next().unwrap_or(""))))
+            .child(b.source.clone())
+            .into_any_element(),
+    }
+}
+
+pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
+    let dark = k.dark;
+    let ext = MarkdownExtensions::default()
+        .raw_html(false)
+        .parser_revision(1 + dark as u64)
+        .block_parser(move |n, _| match n {
+            mdast::Node::Code(c) if c.lang.as_deref() == Some("mermaid") => {
+                Some(MarkdownNode::new("figure", Block { drawn: mermaid(&c.value), source: c.value.clone(), card: true }).text(c.value.clone()).markdown(format!("```mermaid\n{}\n```", c.value)))
+            }
+            mdast::Node::Math(m) => Some(MarkdownNode::new("figure", Block { drawn: tex(&m.value, true, dark), source: m.value.clone(), card: false }).text(m.value.clone()).markdown(format!("$$\n{}\n$$", m.value))),
+            _ => None,
+        })
+        .block_renderer("figure", move |n, _, _| block(n, k))
+        .block_surface("lost", move |_, _| div().my_2().p_2().border_1().border_dashed().border_color(k.faint).text_color(k.soft).text_sm())
+        .plugin(InlineTex { dark });
+    TextView::markdown(id, md.to_string())
+        .selectable(true)
+        .markdown_extensions(ext)
+        .style(TextViewStyle::default().paragraph_gap(rems(0.7)))
+        .image_source(|src| {
+            // Anything not saved locally stays a dead link: opening a note must not phone home.
+            let ok = valid_blob(src.as_ref());
+            ImageSource::from(if ok { blob_dir().join(src.as_ref()) } else { std::path::PathBuf::from("/dev/null") })
+        })
+        .on_link_click(|url, _, _, cx| {
+            if url.starts_with("https://") || url.starts_with("http://") {
+                cx.open_url(url);
+            }
+        })
+}
+
+struct InlineTex {
+    dark: bool,
+}
+
+impl component::text::MarkdownPlugin for InlineTex {
+    fn name(&self) -> &str {
+        "itex"
+    }
+    fn parse(&self, node: &mdast::Node, _: &component::text::MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let mdast::Node::InlineMath(m) = node else { return None };
+        // "$5 to $10" parses as maths; prices are far more common than formulas here.
+        if m.value.starts_with(char::is_whitespace) || m.value.ends_with(char::is_whitespace) || m.value.starts_with(|c: char| c.is_ascii_digit()) && m.value.contains(' ') {
+            return Some(MarkdownNode::new("itex", ()).text(format!("${}$", m.value)));
+        }
+        Some(MarkdownNode::new("itex", Block { drawn: tex(&m.value, false, self.dark), source: m.value.clone(), card: false }).text(m.value.clone()).markdown(format!("${}$", m.value)))
+    }
+    fn render(&self, node: &MarkdownNode, _: &mut Window, _: &mut App) -> impl IntoElement {
+        match node.data::<Block>().map(|b| &b.drawn) {
+            Some(Ok((i, w, h))) => img(i.clone()).w(px(*w)).h(px(*h)).into_any_element(),
+            _ => div().child(node.as_text().to_string()).into_any_element(),
+        }
+    }
+}

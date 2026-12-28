@@ -8,3 +8,17 @@ tdx-core = { path = "../core" }
 gpui-kit = "1"
 anyhow = "1"
 serde_json = "1"
+ratex-svg = { version = "0.1", features = ["standalone", "embed-fonts"] }
+ratex-parser = "0.1"
+ratex-layout = "0.1"
+
+merman = { version = "0.14", features = ["outlined-svg", "parity-svg", "system-fonts"] }
+chrono = "0.4"
+async-channel = "2"
+imagesize = "0.14"
+sha2 = "0.10"
+iana-time-zone = "0.1"
+
+[features]
+# Lets a test run drive the real window. Debug builds only.
+driver = ["gpui-kit/driver"]

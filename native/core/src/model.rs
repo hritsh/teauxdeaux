@@ -274,6 +274,21 @@ impl Board {
             || item.parent_id.as_ref().and_then(|p| self.items.get(p)).is_some_and(|p| self.is_private(p))
     }
 
+    pub fn hide_private(&mut self) {
+        let gone: Vec<String> = self.items.values().filter(|i| self.is_private(i)).map(|i| i.id.clone()).collect();
+        for id in gone {
+            self.items.remove(&id);
+        }
+        let items = &self.items;
+        self.places.retain(|p| items.contains_key(&p.item_id));
+        self.children.retain(|k, _| items.contains_key(k));
+        self.children.values_mut().for_each(|v| v.retain(|c| items.contains_key(c)));
+        self.lists.retain(|l| !l.private);
+        if self.running.as_ref().is_some_and(|r| !items.contains_key(&r.0)) {
+            self.running = None;
+        }
+    }
+
     /// The card's own colour, else the first list that colours whole cards.
     pub fn color(&self, item: &Item) -> Option<String> {
         item.color.clone().or_else(|| self.tags(&item.id).iter().find(|l| !l.tag_scope && l.color.is_some())?.color.clone())
@@ -933,6 +948,20 @@ mod tests {
         assert_eq!(s.get("capture", "c1", "text").unwrap(), json!(t));
         s.undo().unwrap();
         assert!(Board::load(&s).unwrap().items.is_empty(), "one undo removes the whole capture");
+    }
+
+    #[test]
+    fn hidden_items_leave_no_dangling_references() {
+        let mut s = s();
+        let a = add(&mut s, "secret");
+        s.add_child(&a, "child").unwrap();
+        s.start_timer(&a).unwrap();
+        add(&mut s, "open");
+        s.edit(&a, "private", &[("private", json!(1))]).unwrap();
+        let mut b = Board::load(&s).unwrap();
+        b.hide_private();
+        assert_eq!(b.items.len(), 1);
+        assert!(b.running.is_none() && b.children.is_empty() && b.cards(TRAY, INBOX).len() == 1);
     }
 
     #[test]

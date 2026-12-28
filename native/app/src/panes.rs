@@ -1,0 +1,174 @@
+//! Kanban, the Eisenhower matrix, and the shelf of things to read and look into.
+
+use crate::{app::*, board::chicago, docview, theme::*};
+use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
+use tdx_core::{model::*, reader};
+
+impl Tdx {
+    pub fn render_kanban(&mut self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let today = self.today.clone();
+        div()
+            .size_full()
+            .flex()
+            .children(STAGES.iter().map(|(id, name)| {
+                let items = self.b.column(id, &today);
+                let ms: i64 = items.iter().map(|i| self.b.focus_ms(&i.id)).sum();
+                div()
+                    .flex_1()
+                    .min_w(px(150.))
+                    .h_full()
+                    .border_r_1()
+                    .border_color(k.rule)
+                    .flex()
+                    .flex_col()
+                    .when(*id == "doing", |d| d.flex_grow(1.5).border_l_1().border_color(k.ink))
+                    .child(
+                        div().px_2().pt_2().pb_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(if *id == "doing" { k.ink } else { k.rule }).child(chicago(*name).text_size(px(13.))).child(
+                            div().text_size(px(12.)).text_color(k.soft).child(match (items.len(), ms / 60_000) {
+                                (0, _) => String::new(),
+                                (n, 0) => n.to_string(),
+                                (n, _) => format!("{n} · {} focused", clock(ms)),
+                            }),
+                        ),
+                    )
+                    .child(self.column(STAGE, id, k, cx))
+            }))
+            .into_any_element()
+    }
+
+    pub fn render_matrix(&mut self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let cell = |q: usize, name: &'static str, hint: &'static str, cx: &mut Context<Self>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .h_full()
+                .border_r_1()
+                .border_b_1()
+                .border_color(k.ink)
+                .flex()
+                .flex_col()
+                .child(div().px_2().pt_2().pb_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(k.rule).child(chicago(name).text_size(px(13.))).child(div().text_size(px(12.)).text_color(k.soft).child(hint)))
+                .child(self.column(QUAD, &q.to_string(), k, cx))
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().flex().child(cell(0, "Now", "urgent and important", cx)).child(cell(1, "Plan it", "important, not urgent", cx)))
+            .child(div().flex_1().min_h_0().flex().child(cell(2, "Quick, or hand it off", "urgent, not important", cx)).child(cell(3, "Probably not", "neither", cx)))
+            .into_any_element()
+    }
+
+    pub fn render_shelf(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let items: Vec<Item> = self.shelf().into_iter().cloned().collect();
+        let sel = self.doc.clone().and_then(|d| self.b.item(&d).cloned()).or_else(|| items.first().cloned());
+        let adding = matches!(&self.edit, Some(Edit::Add { ctype, .. }) if ctype == SHELF);
+        let mut rows: Vec<AnyElement> = vec![];
+        let mut last = "";
+        for i in &items {
+            if i.kind != last {
+                last = &i.kind;
+                let name = match last { "doc" => "To read", "research" => "Research", "idea" => "Ideas", _ => "Notes" };
+                rows.push(div().px_2().pt_3().pb_1().border_b_1().border_color(k.rule).child(chicago(name)).into_any_element());
+            }
+            let on = sel.as_ref().is_some_and(|s| s.id == i.id);
+            let id = i.id.clone();
+            let read = i.read_at.is_some() && i.kind == "doc";
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("shelf-{}", i.id)))
+                    .px_2()
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(k.rule)
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(k.ink).text_color(k.paper))
+                    .when(!on, |d| d.hover(|d| d.bg(k.hover)).when(read, |d| d.text_color(k.soft)))
+                    .child(div().child(if i.title.is_empty() { "Untitled".into() } else { i.title.clone() }))
+                    .when(i.kind == "doc", |d| d.child(div().text_size(px(11.5)).text_color(if on { k.paper } else { k.soft }).child(format!("{} min", (reader::words(&i.body) / 230).max(1)))))
+                    .on_click(cx.listener(move |t, _, window, cx| {
+                        t.save_detail(cx);
+                        window.focus(&t.focus, cx);
+                        t.select(SHELF, "", Some(id.clone()), cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .id("shelf-list")
+                    .w(px(270.))
+                    .flex_none()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(k.rule)
+                    .when(adding, |d| d.child(div().px_2().py_1().border_b_1().border_color(k.ink).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
+                    .when(items.is_empty() && !adding, |d| d.child(div().p_3().text_color(k.soft).child("Nothing here yet. Copy a ChatGPT answer and press ⌘V, or drop a Markdown file on the board.")))
+                    .children(rows),
+            )
+            .child(match sel {
+                Some(i) => self.render_doc(&i, k, window, cx).into_any_element(),
+                None => div().flex_1().into_any_element(),
+            })
+            .into_any_element()
+    }
+
+    fn render_doc(&self, i: &Item, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = i.id.clone();
+        let raw: Option<String> = self.store.conn.query_row("SELECT text FROM capture WHERE id=(SELECT capture_id FROM item WHERE id=?1)", [&i.id], |r| r.get(0)).ok();
+        let button = |name: &'static str, cmd: &'static str, cx: &mut Context<Self>| {
+            let id = i.id.clone();
+            div().id(name).px_2().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(name)).on_click(cx.listener(move |t, _, window, cx| {
+                t.cur = Cur { ctype: SHELF.into(), cid: String::new(), item: Some(id.clone()) };
+                match cmd {
+                    "task" => {
+                        t.act(cx, |s| s.batch("make it a task", |s| {
+                            s.edit(&id, "", &[("kind", serde_json::json!("task"))])?;
+                            s.place(&id, TRAY, INBOX, None)
+                        }));
+                        t.say("Now a task, in the inbox", cx);
+                    }
+                    "notes" => t.edit_notes(&id, window, cx),
+                    c => t.run(c, window, cx),
+                }
+            }))
+        };
+        div()
+            .id(SharedString::from(format!("doc-{id}")))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .max_w(px(740.))
+                    .mx_auto()
+                    .px_6()
+                    .py_5()
+                    .child(div().font_family(CHICAGO).text_size(px(20.)).line_height(px(26.)).child(i.title.clone()))
+                    .child(
+                        div().mt_2().mb_4().flex().flex_wrap().gap_2()
+                            .child(button("Notes", "notes", cx))
+                            .when(i.kind != "doc", |d| d.child(button("Make it a task", "task", cx)))
+                            .when(i.kind == "research", |d| d.child(button(if self.b.running.as_ref().is_some_and(|r| r.0 == i.id) { "Stop timer" } else { "Start timer" }, "timer", cx)))
+                            .child(button("Done with it", "done", cx))
+                            .child(button("Copy Markdown", "export", cx)),
+                    )
+                    .child(div().text_size(px(15.)).line_height(px(23.)).child(docview::view(SharedString::from(format!("md-{id}")), without_title(&i.body, &i.title), k)))
+                    .children(raw.filter(|r| r.trim() != i.title).map(|r| div().mt_6().pt_2().border_t_1().border_color(k.rule).text_color(k.soft).child(chicago("As you said it")).child(r))),
+            )
+    }
+}
+
+/// Most documents open with their own title, which is already above them.
+fn without_title<'a>(md: &'a str, title: &str) -> &'a str {
+    match md.split_once('\n') {
+        Some((first, rest)) if first.starts_with('#') && first.trim_start_matches(['#', ' ']).trim() == title => rest,
+        _ => md,
+    }
+}

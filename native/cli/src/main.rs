@@ -66,6 +66,17 @@ impl Args {
     }
 }
 
+static PRIVATE_HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Agents (`--as pi`) never see private items, whichever command they use.
+fn load(s: &Store) -> Result<Board> {
+    let mut b = Board::load(s)?;
+    if PRIVATE_HIDDEN.get() == Some(&true) {
+        b.hide_private();
+    }
+    Ok(b)
+}
+
 fn stdin() -> Result<String> {
     let mut s = String::new();
     std::io::stdin().take(20 << 20).read_to_string(&mut s)?;
@@ -194,6 +205,7 @@ fn run() -> Result<()> {
         s.actor = who.into();
     }
     let before = s.seq()?;
+    PRIVATE_HIDDEN.set(a.opt("as").is_some_and(|w| w != "me")).ok();
     let out = act(&mut s, &a, cmd)?;
     match out {
         Value::String(t) if !a.json => println!("{t}"),
@@ -214,16 +226,16 @@ fn run() -> Result<()> {
 fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
     let words = a.rest(1);
     let show = |s: &Store, id: &str| -> Result<Value> {
-        let b = Board::load(s)?;
+        let b = load(s)?;
         let i = b.item(id).context("gone")?;
         Ok(if a.json { row(&b, i) } else { json!(line(&b, i)) })
     };
     // Commands of the form `<verb> <task words>`.
-    let one = |s: &Store| -> Result<String> { resolve(&Board::load(s)?, &words) };
+    let one = |s: &Store| -> Result<String> { resolve(&load(s)?, &words) };
     // Commands of the form `<verb> <task> <argument>`: quote the task when it has spaces.
     let two = |s: &Store| -> Result<(String, String)> {
         let q = a.pos.get(1).context("which task?")?;
-        Ok((resolve(&Board::load(s)?, q)?, a.rest(2)))
+        Ok((resolve(&load(s)?, q)?, a.rest(2)))
     };
     Ok(match cmd {
         "add" => {
@@ -245,13 +257,13 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
                 Some(j) => s.capture_as(&id, text.trim(), src, &pieces(j)?)?,
                 None => s.capture(&id, text.trim(), src, now_local())?,
             };
-            let b = Board::load(s)?;
+            let b = load(s)?;
             let v: Vec<&Item> = ids.iter().filter_map(|i| b.item(i)).collect();
             if a.json { json!({"id": id, "items": v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()}) } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
         }
         "now" => {
             s.rollover(&today())?;
-            let b = Board::load(s)?;
+            let b = load(s)?;
             let t = today();
             let left = b.cards(DAY, &t).iter().filter(|p| b.items[&p.item_id].open()).count();
             match b.now(&t) {
@@ -271,17 +283,17 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             if cmd == "list" {
                 s.rollover(&today())?;
             }
-            let b = Board::load(s)?;
+            let b = load(s)?;
             let v = if cmd == "find" { search(&b, &words) } else { view(&b, words.trim())? };
             if a.json { json!(v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()) } else if v.is_empty() { json!("nothing here") } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
         }
         "lists" => {
-            let b = Board::load(s)?;
+            let b = load(s)?;
             json!(b.lists.iter().map(|l| format!("{}{}", l.emoji.clone().map(|e| e + " ").unwrap_or_default(), l.name)).collect::<Vec<_>>().join("\n"))
         }
         "show" => {
             let id = one(s)?;
-            let b = Board::load(s)?;
+            let b = load(s)?;
             let i = b.item(&id).unwrap();
             if a.json {
                 let mut v = row(&b, i);
@@ -314,7 +326,7 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
         }
         "stop" => match s.stop_timer()? {
             Some(id) => {
-                let b = Board::load(s)?;
+                let b = load(s)?;
                 json!(format!("stopped: {} ({})", b.item(&id).map_or("?", |i| &i.title), clock(b.focus_ms(&id))))
             }
             None => json!("no timer running"),
