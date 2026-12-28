@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{io::Read, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
-use tdx_core::{hub::{PAGE, SyncReq, SyncRes}, model::now_local, poke, reader, store::{Store, data_dir, new_id}, ticktick};
+use tdx_core::{hub::{PAGE, SyncReq, SyncRes}, poke, reader, store::{Store, data_dir, new_id}, ticktick};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 struct Shared {
@@ -30,6 +30,7 @@ fn token() -> Result<String> {
         return Ok(t.trim().into());
     }
     std::fs::create_dir_all(data_dir())?;
+    std::fs::set_permissions(data_dir(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).ok();
     let mut raw = [0u8; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut raw)?;
     let t: String = raw.iter().map(|b| format!("{b:02x}")).collect();
@@ -184,7 +185,8 @@ fn capture(sh: &Shared, body: &[u8]) -> Result<Value> {
     let id = v["id"].as_str().filter(|i| i.len() <= 80 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(String::from).unwrap_or_else(new_id);
     let source = v["source"].as_str().unwrap_or("hub");
     let mut st = sh.store.lock().unwrap();
-    let ids = st.capture(&id, text, source, now_local())?;
+    let now = st.now_there();
+    let ids = st.capture(&id, text, source, now)?;
     let items = ids
         .iter()
         .map(|i| Ok(json!({"id": i, "kind": st.get("item", i, "kind")?, "title": st.get("item", i, "title")?, "date": st.get("item", i, "due_date")?, "time": st.get("item", i, "due_time")?})))

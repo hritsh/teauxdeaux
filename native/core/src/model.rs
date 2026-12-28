@@ -393,6 +393,13 @@ pub fn late_days(since: &str, today: &str) -> i64 {
 }
 
 impl Store {
+    /// The clock where the person is: the app records the Mac's zone, so a hub sitting in
+    /// another city still knows which day "tomorrow" is.
+    pub fn now_there(&self) -> NaiveDateTime {
+        let tz = self.get("pref", "tz", "value").ok().and_then(|v| v.as_str()?.parse::<chrono_tz::Tz>().ok());
+        tz.map_or_else(now_local, |z| chrono::Utc::now().with_timezone(&z).naive_local())
+    }
+
     fn str(&self, t: &str, id: &str, c: &str) -> Result<Option<String>> {
         Ok(self.get(t, id, c)?.as_str().map(String::from))
     }
@@ -661,6 +668,38 @@ impl Store {
         })
     }
 
+    /// Swap a capture's pieces for a better split. Refuses once any piece has been edited, moved,
+    /// finished or removed, so a slow model can never undo something done by hand.
+    pub fn resplit(&mut self, cap: &str, pieces: &[split::Piece]) -> Result<Option<Vec<String>>> {
+        let old: Vec<(String, bool)> = self
+            .conn
+            .prepare(
+                "SELECT i.id, i.deleted_at IS NULL AND i.status='open' AND i.updated_at - i.created_at < 1000
+                   AND NOT EXISTS(SELECT 1 FROM item c WHERE c.parent_id=i.id)
+                   AND NOT EXISTS(SELECT 1 FROM time_entry t WHERE t.item_id=i.id)
+                   AND NOT EXISTS(SELECT 1 FROM placement p WHERE p.item_id=i.id AND p.created_at - i.created_at > 1000)
+                 FROM item i WHERE i.capture_id=?1 ORDER BY i.id",
+            )?
+            .query_map([cap], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if old.is_empty() || pieces.is_empty() || old.iter().any(|(id, ok)| !ok || id.starts_with(&format!("{cap}-m"))) {
+            return Ok(None);
+        }
+        let source = self.str("item", &old[0].0, "source")?.unwrap_or_default();
+        self.batch("split again", |s| {
+            for (id, _) in &old {
+                s.delete(id)?;
+            }
+            let mut ids = vec![];
+            for (n, p) in pieces.iter().enumerate() {
+                let id = format!("{cap}-m{n:02}");
+                s.add_as(&id, p.kind, &p.parsed, &source, Some(cap))?;
+                ids.push(id);
+            }
+            Ok(Some(ids))
+        })
+    }
+
     pub fn add_child(&mut self, parent: &str, title: &str) -> Result<String> {
         self.batch("add subtask", |s| {
             if s.str("item", parent, "parent_id")?.is_some() {
@@ -858,6 +897,22 @@ mod tests {
     fn at(s: &Store, c: &str, id: &str) -> Vec<String> {
         let b = Board::load(s).unwrap();
         b.cards(c, id).iter().map(|p| b.items[&p.item_id].title.clone()).collect()
+    }
+
+    #[test]
+    fn resplit_only_touches_untouched_captures() {
+        let mut s = s();
+        let better = [split::Piece { kind: "task", parsed: Parsed { title: "one".into(), ..Default::default() } }, split::Piece { kind: "idea", parsed: Parsed { title: "two".into(), ..Default::default() } }];
+        let now = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        s.capture("c1", "one long blob", "t", now).unwrap();
+        assert_eq!(s.resplit("c1", &better).unwrap().unwrap().len(), 2);
+        assert_eq!(at(&s, TRAY, INBOX), ["one", "two"]);
+        assert!(s.resplit("c1", &better).unwrap().is_none(), "a retry changes nothing");
+        assert!(s.capture("c1", "one long blob", "t", now).is_ok());
+        assert_eq!(at(&s, TRAY, INBOX), ["one", "two"], "a repeated capture adds nothing");
+        let id = s.capture("c2", "another blob", "t", now).unwrap()[0].clone();
+        s.set_status(&id, "done").unwrap();
+        assert!(s.resplit("c2", &better).unwrap().is_none());
     }
 
     #[test]

@@ -5,14 +5,17 @@ mod serve;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::io::Read;
-use tdx_core::{hub::Hub, model::*, parse::{self, Parsed}, poke, reader, split::Piece, store::{Store, data_dir, new_id}, v1};
+use tdx_core::{hub::Hub, model::*, parse::{self, Parsed}, poke, reader, split::{self, Piece}, store::{Store, data_dir, new_id}, v1};
 
 const HELP: &str = "tdx — teauxdeaux from the terminal
 
   add <text>                 one task: \"call mum tm 4pm #personal !imp\"
   capture [text|-]           split a ramble into tasks, notes and ideas
+  resplit <capture> --pieces J   replace an untouched capture's pieces
       --source <name> --id <retry-id> --pieces <json>
   now                        what to do now (and the running timer)
+  go [task]                  bring the app up, on one item if named
+  running                    just the title on the timer, or nothing
   list [today|tomorrow|week|late|inbox|important|doing|ideas|research|docs|all|<date>|<list>]
   find <words>               search titles and notes
   show <task>                one item in full, as Markdown
@@ -183,6 +186,8 @@ fn view<'a>(b: &'a Board, what: &str) -> Result<Vec<&'a Item>> {
 }
 
 fn main() {
+    // Die quietly when piped into `head`, like any other Unix tool.
+    unsafe { libc::signal(libc::SIGPIPE, if std::env::args().nth(1).as_deref() == Some("serve") { libc::SIG_IGN } else { libc::SIG_DFL }) };
     if let Err(e) = run() {
         eprintln!("tdx: {e:#}");
         std::process::exit(1);
@@ -201,6 +206,12 @@ fn run() -> Result<()> {
     }
     let mut s = Store::open_default()?;
     s.ensure_defaults()?;
+    if std::env::var_os("TZ").is_none()
+        && let Some(z) = s.get("pref", "tz", "value")?.as_str()
+    {
+        // Still single-threaded, so this is sound. See `Store::now_there`.
+        unsafe { std::env::set_var("TZ", z) };
+    }
     if let Some(who) = a.opt("as") {
         s.actor = who.into();
     }
@@ -259,7 +270,31 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             };
             let b = load(s)?;
             let v: Vec<&Item> = ids.iter().filter_map(|i| b.item(i)).collect();
-            if a.json { json!({"id": id, "items": v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()}) } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+            if a.json { json!({"id": id, "hard": a.opt("pieces").is_none() && split::wants_model(text.trim(), &split::split(text.trim(), now_local())), "items": v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()}) } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+        }
+        "running" => {
+            let b = load(s)?;
+            json!(b.running.as_ref().and_then(|r| b.item(&r.0)).map(|i| i.title.clone()).unwrap_or_default())
+        }
+        "go" => {
+            let msg = if words.is_empty() { "show".into() } else { format!("open {}", one(s)?) };
+            for n in 0..40 {
+                if poke::tell_app(&msg) {
+                    return Ok(Value::Null);
+                }
+                if n == 0 {
+                    std::process::Command::new("/usr/bin/open").args(["-a", "teauxdeaux"]).status().ok();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            bail!("the app did not open")
+        }
+        "resplit" => {
+            let id = a.pos.get(1).context("which capture?")?;
+            match s.resplit(id, &pieces(a.opt("pieces").context("--pieces is needed")?)?)? {
+                Some(ids) => json!(format!("split into {}", ids.len())),
+                None => json!("left alone: already changed by hand"),
+            }
         }
         "now" => {
             s.rollover(&today())?;

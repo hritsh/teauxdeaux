@@ -8080,6 +8080,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
+ "libc",
  "serde_json",
  "tdx-core",
  "tiny_http",
