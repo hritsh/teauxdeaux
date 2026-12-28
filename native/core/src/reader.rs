@@ -124,6 +124,28 @@ pub fn from_html(html: &str) -> Result<String> {
     Ok(conv.convert(html)?)
 }
 
+/// The clipboard as Markdown. Plain text wins when it already is Markdown (the Copy button);
+/// a copied page is better read from its HTML, which still has tables, code and images.
+#[cfg(target_os = "macos")]
+pub fn clipboard() -> Result<String> {
+    use std::process::Command;
+    let text = String::from_utf8_lossy(&Command::new("pbpaste").env("LC_ALL", "en_US.UTF-8").output()?.stdout).into_owned();
+    if text.contains("```") || text.lines().any(|l| l.starts_with("# ") || l.starts_with("## ") || l.starts_with("| ")) {
+        return Ok(text);
+    }
+    // AppleScript prints rich data as «data HTML3C68…».
+    let raw = Command::new("osascript").args(["-e", "the clipboard as «class HTML»"]).output()?.stdout;
+    let raw = String::from_utf8_lossy(&raw);
+    if let Some(hex) = raw.split("HTML").nth(1).map(|h| h.trim_end().trim_end_matches('»')) {
+        let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
+        let md = from_html(&String::from_utf8_lossy(&bytes))?;
+        if md.trim().len() * 2 > text.trim().len() {
+            return Ok(md);
+        }
+    }
+    Ok(text)
+}
+
 pub fn title_of(md: &str) -> String {
     let line = md
         .lines()

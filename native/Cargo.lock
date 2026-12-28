@@ -6804,6 +6804,8 @@ name = "tdx"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
+ "chrono-tz",
  "serde_json",
  "tdx-core",
  "tiny_http",

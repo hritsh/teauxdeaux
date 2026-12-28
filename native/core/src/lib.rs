@@ -2,6 +2,7 @@ pub mod frac;
 pub mod hub;
 pub mod model;
 pub mod parse;
+pub mod poke;
 pub mod reader;
 pub mod split;
 pub mod store;

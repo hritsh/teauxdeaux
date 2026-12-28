@@ -1,1 +1,490 @@
-fn main(){}
+//! `tdx`: everything the app can do to your data, for scripts, Raymarch, Hermes and Pi.
+
+mod serve;
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use std::io::Read;
+use tdx_core::{hub::Hub, model::*, parse::{self, Parsed}, poke, reader, split::Piece, store::{Store, data_dir, new_id}, v1};
+
+const HELP: &str = "tdx — teauxdeaux from the terminal
+
+  add <text>                 one task: \"call mum tm 4pm #personal !imp\"
+  capture [text|-]           split a ramble into tasks, notes and ideas
+      --source <name> --id <retry-id> --pieces <json>
+  now                        what to do now (and the running timer)
+  list [today|tomorrow|week|late|inbox|important|doing|ideas|research|docs|all|<date>|<list>]
+  find <words>               search titles and notes
+  show <task>                one item in full, as Markdown
+  done|open|drop <task>      complete, reopen, won't do
+  start <task> | stop        focus timer; start also moves it to Doing
+  stage <task> <later|next|doing|waiting>
+  when <task> <date|none>    \"when essay friday 3pm\"
+  flag <task> <urgent|important|both|none>
+  tag <task> <list>
+  rename <task> <title>      note <task> <text to append>
+  sub <task> <title>         add a subtask
+  delete <task>
+  pad [text]                 print the scratchpad, or append a line
+  import <file.md|-|clip>    save a document to read later
+  undo | redo | history
+  lists | search is `find`
+  sync | hub <url>           sync now; point this Mac at the hub (token on stdin)
+  import-v1 [db]             copy the old database in (read-only, repeatable)
+  backup <file>              consistent copy of the database
+  serve [port]               run the hub
+  ticktick                   run one TickTick sync here and report
+
+<task> is an id, or words from the title of an open task. Add --json for JSON,
+--as <name> to label who made the change in the undo history.";
+
+struct Args {
+    pos: Vec<String>,
+    json: bool,
+    opts: Vec<(String, String)>,
+}
+
+impl Args {
+    fn parse() -> Self {
+        let mut a = Args { pos: vec![], json: false, opts: vec![] };
+        let mut it = std::env::args().skip(1);
+        while let Some(x) = it.next() {
+            match x.as_str() {
+                "--json" => a.json = true,
+                "--source" | "--id" | "--pieces" | "--as" | "--title" => a.opts.push((x[2..].into(), it.next().unwrap_or_default())),
+                "--" => a.pos.extend(it.by_ref()),
+                _ => a.pos.push(x),
+            }
+        }
+        a
+    }
+    fn opt(&self, k: &str) -> Option<&str> {
+        self.opts.iter().find(|o| o.0 == k).map(|o| o.1.as_str())
+    }
+    fn rest(&self, n: usize) -> String {
+        self.pos.get(n..).unwrap_or(&[]).join(" ")
+    }
+}
+
+fn stdin() -> Result<String> {
+    let mut s = String::new();
+    std::io::stdin().take(20 << 20).read_to_string(&mut s)?;
+    Ok(s)
+}
+
+/// An id, else the best title match among open items. Ambiguity is an error, not a guess.
+fn resolve(b: &Board, q: &str) -> Result<String> {
+    if b.items.contains_key(q) {
+        return Ok(q.into());
+    }
+    let q = q.to_lowercase();
+    if q.trim().is_empty() {
+        bail!("which task?");
+    }
+    let all = |open: bool| {
+        let mut v: Vec<&Item> = b.items.values().filter(|i| i.open() == open && q.split_whitespace().all(|w| i.title.to_lowercase().contains(w))).collect();
+        if let Some(x) = v.iter().find(|i| i.title.to_lowercase() == q) {
+            v = vec![x];
+        }
+        v
+    };
+    let mut hits = all(true);
+    if hits.is_empty() {
+        hits = all(false);
+        hits.sort_by_key(|i| std::cmp::Reverse(i.closed_at));
+        hits.truncate(1);
+    }
+    match hits.as_slice() {
+        [] => bail!("nothing matches \"{q}\""),
+        [i] => Ok(i.id.clone()),
+        many => bail!("\"{q}\" matches {}:\n{}", many.len(), many.iter().take(8).map(|i| format!("  {}  {}", i.id, i.title)).collect::<Vec<_>>().join("\n")),
+    }
+}
+
+fn row(b: &Board, i: &Item) -> Value {
+    json!({
+        "id": i.id, "kind": i.kind, "title": i.title, "status": i.status, "date": i.due_date, "time": i.due_time, "daypart": i.daypart,
+        "deadline": i.deadline, "urgent": i.urgent, "important": i.important, "stage": b.stage(i, &today()),
+        "lists": b.tags(&i.id).iter().map(|l| l.name.clone()).collect::<Vec<_>>(), "late_since": i.overdue_since,
+        "focus_minutes": b.focus_ms(&i.id) / 60_000, "has_notes": !i.body.is_empty(),
+        "subtasks": b.children.get(&i.id).map(|k| k.iter().map(|c| json!({"id": c, "title": b.items[c].title, "status": b.items[c].status})).collect::<Vec<_>>()),
+    })
+}
+
+fn line(b: &Board, i: &Item) -> String {
+    let t = today();
+    let mark = match (i.kind.as_str(), i.status.as_str()) {
+        ("task", "open") => "○",
+        ("task", "done") => "●",
+        ("task", _) => "–",
+        ("idea", _) => "✦",
+        ("research", _) => "?",
+        _ => "·",
+    };
+    let mut meta = vec![];
+    if let Some(s) = &i.overdue_since {
+        meta.push(format!("late {}d", late_days(s, &t)));
+    }
+    if let Some(d) = i.due_date.as_deref().filter(|d| *d != t) {
+        meta.push(short_date(d, &t));
+    }
+    if let Some(x) = &i.due_time {
+        meta.push(parse::format_time(x));
+    } else if let Some(p) = &i.daypart {
+        meta.push(p.clone());
+    }
+    meta.extend(b.tags(&i.id).iter().map(|l| format!("#{}", l.name)));
+    format!("{mark} {}{}{}", i.title, if i.badge().is_empty() { String::new() } else { format!(" {}", i.badge()) }, if meta.is_empty() { String::new() } else { format!("  [{}]", meta.join(" · ")) })
+}
+
+fn view<'a>(b: &'a Board, what: &str) -> Result<Vec<&'a Item>> {
+    let t = today();
+    let on = |c: &str, id: &str| b.cards(c, id).iter().map(|p| &b.items[&p.item_id]).collect::<Vec<_>>();
+    let kind = |k: &str| {
+        let mut v: Vec<&Item> = b.items.values().filter(|i| i.kind == k && i.open()).collect();
+        v.sort_by_key(|i| std::cmp::Reverse(i.created_at));
+        v
+    };
+    let day = |n: i64| (now_local().date() + chrono::Duration::days(n)).to_string();
+    Ok(match what {
+        "" | "today" => on(DAY, &t),
+        "tomorrow" => on(DAY, &day(1)),
+        "week" => (0..7).flat_map(|n| on(DAY, &day(n))).collect(),
+        "late" => on(DAY, &t).into_iter().filter(|i| i.open() && i.overdue_since.is_some()).collect(),
+        "inbox" => on(TRAY, INBOX),
+        "important" => on(IMPORTANT, ""),
+        "doing" | "next" | "waiting" | "later" => b.column(what, &t),
+        "ideas" => kind("idea"),
+        "research" => kind("research"),
+        "docs" => kind("doc"),
+        "all" => {
+            let mut v: Vec<&Item> = b.items.values().filter(|i| i.is_task() && i.open() && i.parent_id.is_none()).collect();
+            v.sort_by_key(|i| (i.due_date.clone().unwrap_or("9".into()), i.minute(), i.created_at));
+            v
+        }
+        d if d.parse::<chrono::NaiveDate>().is_ok() => on(DAY, d),
+        l => {
+            let l = l.trim_start_matches('#').to_lowercase();
+            let Some(x) = b.lists.iter().find(|x| x.name.to_lowercase() == l) else { bail!("no view or list called \"{l}\"") };
+            on(LIST, &x.id)
+        }
+    })
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("tdx: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let a = Args::parse();
+    let cmd = a.pos.first().map(String::as_str).unwrap_or("help");
+    if matches!(cmd, "help" | "-h" | "--help") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if cmd == "serve" {
+        return serve::run(a.pos.get(1).map(|p| p.parse()).transpose()?.unwrap_or(7879));
+    }
+    let mut s = Store::open_default()?;
+    s.ensure_defaults()?;
+    if let Some(who) = a.opt("as") {
+        s.actor = who.into();
+    }
+    let before = s.seq()?;
+    let out = act(&mut s, &a, cmd)?;
+    match out {
+        Value::String(t) if !a.json => println!("{t}"),
+        Value::Null if !a.json => {}
+        v => println!("{}", if a.json { v.to_string() } else { serde_json::to_string_pretty(&v)? }),
+    }
+    if s.seq()? != before && cmd != "sync" {
+        poke::poke();
+        // Reach the hub without making the caller wait for the network.
+        if Hub::configured().is_some() && !poke::tell_app("sync") {
+            use std::process::{Command, Stdio};
+            Command::new(std::env::current_exe()?).args(["sync"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        }
+    }
+    Ok(())
+}
+
+fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
+    let words = a.rest(1);
+    let show = |s: &Store, id: &str| -> Result<Value> {
+        let b = Board::load(s)?;
+        let i = b.item(id).context("gone")?;
+        Ok(if a.json { row(&b, i) } else { json!(line(&b, i)) })
+    };
+    // Commands of the form `<verb> <task words>`.
+    let one = |s: &Store| -> Result<String> { resolve(&Board::load(s)?, &words) };
+    // Commands of the form `<verb> <task> <argument>`: quote the task when it has spaces.
+    let two = |s: &Store| -> Result<(String, String)> {
+        let q = a.pos.get(1).context("which task?")?;
+        Ok((resolve(&Board::load(s)?, q)?, a.rest(2)))
+    };
+    Ok(match cmd {
+        "add" => {
+            let p = parse::parse(&words, now_local());
+            if p.title.is_empty() {
+                bail!("nothing to add");
+            }
+            let id = s.add("task", &p, a.opt("source").unwrap_or("cli"))?;
+            show(s, &id)?
+        }
+        "capture" => {
+            let text = if words.is_empty() || words == "-" { stdin()? } else { words.clone() };
+            if text.trim().is_empty() {
+                bail!("nothing to capture");
+            }
+            let id = a.opt("id").map(String::from).unwrap_or_else(new_id);
+            let src = a.opt("source").unwrap_or("cli");
+            let ids = match a.opt("pieces") {
+                Some(j) => s.capture_as(&id, text.trim(), src, &pieces(j)?)?,
+                None => s.capture(&id, text.trim(), src, now_local())?,
+            };
+            let b = Board::load(s)?;
+            let v: Vec<&Item> = ids.iter().filter_map(|i| b.item(i)).collect();
+            if a.json { json!({"id": id, "items": v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()}) } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+        }
+        "now" => {
+            s.rollover(&today())?;
+            let b = Board::load(s)?;
+            let t = today();
+            let left = b.cards(DAY, &t).iter().filter(|p| b.items[&p.item_id].open()).count();
+            match b.now(&t) {
+                Some(i) => {
+                    let run = b.running.as_ref().is_some_and(|r| r.0 == i.id);
+                    if a.json {
+                        json!({"title": i.title, "id": i.id, "running": run, "since": b.running.as_ref().map(|r| r.1), "focus_ms": b.focus_ms(&i.id), "left": left, "inbox": b.cards(TRAY, INBOX).len()})
+                    } else {
+                        json!(format!("{}{}{}", if run { "▶ " } else { "" }, i.title, if run { format!("  {}", clock(b.focus_ms(&i.id))) } else { String::new() }))
+                    }
+                }
+                None if a.json => json!({"title": null, "running": false, "left": 0, "inbox": b.cards(TRAY, INBOX).len()}),
+                None => json!("nothing left today"),
+            }
+        }
+        "list" | "find" => {
+            if cmd == "list" {
+                s.rollover(&today())?;
+            }
+            let b = Board::load(s)?;
+            let v = if cmd == "find" { search(&b, &words) } else { view(&b, words.trim())? };
+            if a.json { json!(v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()) } else if v.is_empty() { json!("nothing here") } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+        }
+        "lists" => {
+            let b = Board::load(s)?;
+            json!(b.lists.iter().map(|l| format!("{}{}", l.emoji.clone().map(|e| e + " ").unwrap_or_default(), l.name)).collect::<Vec<_>>().join("\n"))
+        }
+        "show" => {
+            let id = one(s)?;
+            let b = Board::load(s)?;
+            let i = b.item(&id).unwrap();
+            if a.json {
+                let mut v = row(&b, i);
+                v["body"] = json!(i.body);
+                v["source"] = json!(i.source);
+                v["raw_capture"] = s.conn.query_row("SELECT text FROM capture WHERE id=(SELECT capture_id FROM item WHERE id=?1)", [&id], |r| r.get::<_, String>(0)).map(Value::from).unwrap_or(Value::Null);
+                v
+            } else {
+                json!(reader::export(i))
+            }
+        }
+        "done" | "open" | "drop" => {
+            let id = one(s)?;
+            s.set_status(&id, match cmd { "done" => "done", "open" => "open", _ => "wont_do" })?;
+            show(s, &id)?
+        }
+        "delete" => {
+            let id = one(s)?;
+            let v = show(s, &id)?;
+            s.delete(&id)?;
+            if a.json { v } else { json!(format!("deleted: {}  (tdx undo brings it back)", v.as_str().unwrap_or(""))) }
+        }
+        "start" => {
+            let id = one(s)?;
+            s.batch("start", |s| {
+                s.set_stage(&id, "doing", None)?;
+                s.start_timer(&id)
+            })?;
+            show(s, &id)?
+        }
+        "stop" => match s.stop_timer()? {
+            Some(id) => {
+                let b = Board::load(s)?;
+                json!(format!("stopped: {} ({})", b.item(&id).map_or("?", |i| &i.title), clock(b.focus_ms(&id))))
+            }
+            None => json!("no timer running"),
+        },
+        "stage" => {
+            let (id, st) = two(s)?;
+            s.set_stage(&id, &st, None)?;
+            show(s, &id)?
+        }
+        "when" => {
+            let (id, w) = two(s)?;
+            if ["none", "never", "clear"].contains(&w.as_str()) {
+                s.schedule(&id, None, None, None)?;
+            } else {
+                let p = parse::parse(&w, now_local());
+                let date = w.parse::<chrono::NaiveDate>().ok().or(p.date).with_context(|| format!("\"{w}\" is not a date I know"))?;
+                s.schedule(&id, Some(&date.to_string()), p.time.as_deref(), p.daypart.as_deref())?;
+            }
+            show(s, &id)?
+        }
+        "flag" => {
+            let (id, f) = two(s)?;
+            let (u, i) = match f.as_str() {
+                "urgent" => (true, false),
+                "important" => (false, true),
+                "both" => (true, true),
+                "none" => (false, false),
+                _ => bail!("urgent, important, both or none"),
+            };
+            s.set_flags(&id, u, i)?;
+            show(s, &id)?
+        }
+        "tag" => {
+            let (id, t) = two(s)?;
+            s.tag(&id, &t)?;
+            show(s, &id)?
+        }
+        "rename" => {
+            let (id, t) = two(s)?;
+            if t.trim().is_empty() {
+                bail!("a task needs a title");
+            }
+            s.edit(&id, "rename", &[("title", json!(t.trim()))])?;
+            show(s, &id)?
+        }
+        "note" => {
+            let (id, t) = two(s)?;
+            let old = s.get("item", &id, "body")?.as_str().unwrap_or("").to_string();
+            s.edit(&id, "note", &[("body", json!(if old.is_empty() { t } else { format!("{old}\n\n{t}") }))])?;
+            show(s, &id)?
+        }
+        "sub" => {
+            let (id, t) = two(s)?;
+            s.add_child(&id, t.trim())?;
+            show(s, &id)?
+        }
+        "pad" => {
+            if words.is_empty() {
+                return Ok(json!(s.pad()?));
+            }
+            let old = s.pad()?;
+            s.set_pad(&format!("{}{}{words}\n", old, if old.is_empty() || old.ends_with('\n') { "" } else { "\n" }))?;
+            Value::Null
+        }
+        "import" => {
+            let (md, base) = match words.as_str() {
+                "" => bail!("a file, - for stdin, or clip for the clipboard"),
+                "-" => (stdin()?, None),
+                "clip" => (reader::clipboard()?, None),
+                f => {
+                    let p = std::path::absolute(f)?;
+                    let t = std::fs::read_to_string(&p).with_context(|| format!("reading {f}"))?;
+                    (if f.ends_with(".html") { reader::from_html(&t)? } else { t }, p.parent().map(|p| p.to_path_buf()))
+                }
+            };
+            let r = reader::import(s, &md, a.opt("title"), base.as_deref(), None)?;
+            if a.json {
+                json!({"id": r.id, "title": r.title, "words": r.words, "lost_diagrams": r.lost_diagrams, "missing_images": r.missing_images})
+            } else {
+                let mut m = format!("saved: {} ({} words)", r.title, r.words);
+                if r.lost_diagrams > 0 {
+                    m += &format!("\n{} diagram(s) were already lost in the copy; ChatGPT's Copy button keeps them", r.lost_diagrams);
+                }
+                if r.missing_images > 0 {
+                    m += &format!("\n{} image(s) could not be saved", r.missing_images);
+                }
+                json!(m)
+            }
+        }
+        "undo" => json!(s.undo()?.map_or("nothing to undo".into(), |l| format!("undid: {l}"))),
+        "redo" => json!(s.redo()?.map_or("nothing to redo".into(), |l| format!("redid: {l}"))),
+        "history" => json!(s.history(20)?.iter().map(|h| format!("{}  {}  {}", chrono::DateTime::from_timestamp_millis(h.at).unwrap_or_default().with_timezone(&chrono::Local).format("%d %b %H:%M"), h.actor, h.label)).collect::<Vec<_>>().join("\n")),
+        "import-v1" => {
+            let p = if words.is_empty() { v1::default_path() } else { words.clone().into() };
+            let r = v1::import(s, &p)?;
+            json!(format!("copied {} items, {} placements, {} lists; {} were already here", r.items, r.placements, r.lists, r.skipped))
+        }
+        "backup" => {
+            if words.is_empty() {
+                bail!("where to?");
+            }
+            s.backup(std::path::Path::new(&words))?;
+            json!(format!("saved {words}"))
+        }
+        "hub" => {
+            use std::os::unix::fs::OpenOptionsExt;
+            if !words.starts_with("http") {
+                bail!("tdx hub https://… (token on stdin)");
+            }
+            let t = stdin()?;
+            let h = Hub::new(&words, &t);
+            let r = h.sync(s).context("not saved: could not sync with it")?;
+            std::fs::write(data_dir().join("hub.url"), &words)?;
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(data_dir().join("hub.token"))?;
+            std::io::Write::write_all(&mut f, t.trim().as_bytes())?;
+            json!(format!("connected; sent {}, received {}", r.sent, r.received))
+        }
+        "sync" => {
+            let h = Hub::configured().context("no hub set; see `tdx hub`")?;
+            let r = h.sync(s)?;
+            if r.received > 0 {
+                poke::poke();
+            }
+            json!(format!("sent {}, received {}", r.sent, r.received))
+        }
+        "ticktick" => {
+            let t = std::fs::read_to_string(data_dir().join("ticktick.token")).context("no TickTick token on this machine")?;
+            let r = serve::tick(s, &t);
+            tdx_core::ticktick::last_error(s, &r);
+            json!(r?)
+        }
+        _ => bail!("unknown command \"{cmd}\"; try `tdx help`"),
+    })
+}
+
+fn search<'a>(b: &'a Board, q: &str) -> Vec<&'a Item> {
+    let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
+    let mut v: Vec<(usize, &Item)> = b
+        .items
+        .values()
+        .filter_map(|i| {
+            let (t, y) = (i.title.to_lowercase(), i.body.to_lowercase());
+            words.iter().all(|w| t.contains(w) || y.contains(w)).then(|| (words.iter().filter(|w| t.contains(*w)).count(), i))
+        })
+        .collect();
+    v.sort_by_key(|(n, i)| (std::cmp::Reverse(*n), !i.open(), std::cmp::Reverse(i.updated_at)));
+    v.into_iter().map(|x| x.1).take(40).collect()
+}
+
+/// An agent that split the ramble itself hands over the result; dates still go through
+/// our parser, so "friday" means the same thing everywhere.
+fn pieces(j: &str) -> Result<Vec<Piece>> {
+    let v: Vec<Value> = serde_json::from_str(j).context("--pieces wants a JSON array")?;
+    v.iter()
+        .map(|p| {
+            let title = p["title"].as_str().context("every piece needs a title")?.trim();
+            let kind = ["task", "note", "idea", "research", "link"].into_iter().find(|k| p["kind"].as_str().unwrap_or("task") == *k).context("kind is task, note, idea, research or link")?;
+            let when = parse::parse(p["when"].as_str().unwrap_or(""), now_local());
+            Ok(Piece {
+                kind,
+                parsed: Parsed {
+                    title: title.into(),
+                    date: p["when"].as_str().and_then(|w| w.parse().ok()).or(when.date),
+                    time: when.time,
+                    daypart: when.daypart,
+                    tags: p["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect(),
+                    urgent: p["urgent"] == json!(true),
+                    important: p["important"] == json!(true),
+                },
+            })
+        })
+        .collect()
+}
