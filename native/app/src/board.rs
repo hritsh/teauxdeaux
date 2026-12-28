@@ -305,21 +305,23 @@ impl Tdx {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .when(here, |d| d.border_l_2().border_color(k.ink))
             .children(ids.into_iter().filter_map(|id| self.b.item(&id).cloned()).filter(|i| ctype != DAY || self.b.placed(&i.id, DAY).is_none_or(|p| p.span < 2)).map(|i| {
                 let (cid, id) = (cid.to_string(), i.id.clone());
                 let c = self.card(&i, ctype, &cid, k, cx);
-                c.drag_over::<Card>(move |d, _, _, _| d.border_t_2().border_color(k.ink))
+                c.flex_none().drag_over::<Card>(move |d, _, _, _| d.border_t_2().border_color(k.ink))
                     .on_drop(cx.listener(move |t, c: &Card, window, cx| {
                         cx.stop_propagation();
                         t.dropped(c, ctype, &cid, Some(&id), window, cx)
                     }))
                     .when(ctype == DAY, |d| d.child(self.stretch_handle(&i.id, k, cx)))
             }))
-            .when(adding, |d| d.child(div().px_2().py(px(4.)).border_b_1().border_color(k.ink).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
+            .when(adding, |d| d.child(div().flex_none().px_2().py(px(4.)).border_b_1().border_color(k.ink).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
             .child(
                 // Empty paper: click to write on it.
-                div().id("rest").w_full().min_h(px(44.)).flex_1().cursor_text().on_click(cx.listener(move |t, _, window, cx| {
+                div().id("rest").w_full().min_h(px(44.)).flex_grow(1.).flex_shrink_0().cursor_text().on_click(cx.listener(move |t, _, window, cx| {
                     t.select(ctype, &c0, None, cx);
                     if t.edit.is_none() && c0 != "done" {
                         t.begin(Edit::Add { ctype: ctype.into(), cid: c0.clone() }, "", window, cx)

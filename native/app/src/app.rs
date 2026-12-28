@@ -191,7 +191,12 @@ impl Tdx {
         cx.spawn(async move |t, cx| {
             while let Ok(l) = pi_rx.recv().await {
                 let r = t.update(cx, |t, cx| {
+                    let changed = matches!(&l, Line::Event(_, v) if v["type"] == "tool_execution_end" && v["toolName"] == "change");
                     t.pi.event(l);
+                    if changed {
+                        t.reload(cx);
+                        t.sync();
+                    }
                     t.pi_scroll.scroll_to_bottom();
                     cx.notify();
                 });
