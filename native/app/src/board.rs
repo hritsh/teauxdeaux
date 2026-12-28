@@ -43,6 +43,7 @@ impl Render for Tdx {
             }))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| t.pull_move(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -621,6 +622,9 @@ impl Tdx {
                         t.open(&id2, window, cx)
                     }
                 }))
+                // This card hides the board from the mouse, so it has to pass resizing on itself.
+                .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| t.pull_move(e, cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
                 .on_drag(drag, |c, _, _, cx| cx.new(|_| Ghost { title: c.title.clone() }))
                 .child({
                     let id = i.id.clone();

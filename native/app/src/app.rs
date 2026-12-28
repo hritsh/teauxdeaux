@@ -1046,6 +1046,11 @@ impl Tdx {
 
     // ---- paste and import -------------------------------------------------------------------
 
+    /// Just under a day's rows, so something pasted never hides a task.
+    fn clear_y(&self, day: &str) -> f32 {
+        (self.b.cards(DAY, day).iter().filter(|p| !p.free).count() + 2) as f32 * 27.
+    }
+
     fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(c) = cx.read_from_clipboard() else { return };
         for e in c.entries() {
@@ -1053,11 +1058,13 @@ impl Tdx {
                 ClipboardEntry::Image(i) => {
                     let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
                     let bytes = i.bytes().to_vec();
-                    return self.add_image(&bytes, "Pasted image", &day, 16., 60., cx);
+                    let y = self.clear_y(&day);
+                    return self.add_image(&bytes, "Pasted image", &day, 16., y, cx);
                 }
                 ClipboardEntry::ExternalPaths(p) => {
                     let (paths, day) = (p.paths().to_vec(), self.today.clone());
-                    return self.add_files(paths, &day, 16., 60., cx);
+                    let y = self.clear_y(&day);
+                    return self.add_files(paths, &day, 16., y, cx);
                 }
                 _ => {}
             }
