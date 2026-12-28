@@ -1,0 +1,966 @@
+//! Items, where they sit, and every rule about moving them. Identity is separate from
+//! placement: the same item can sit on a day, in a list and in Important at once.
+
+use crate::{frac, parse::{self, Parsed}, split, store::{Store, new_id, now_ms}};
+use anyhow::{Result, bail};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
+use rusqlite::Row;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+pub const DAY: &str = "day";
+pub const LIST: &str = "list";
+pub const IMPORTANT: &str = "important";
+pub const TRAY: &str = "tray";
+pub const INBOX: &str = "inbox";
+pub const COLORS: [&str; 7] = ["amber", "sky", "mint", "violet", "pink", "orange", "lime"];
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub parent_id: Option<String>,
+    pub status: String,
+    pub closed_at: Option<i64>,
+    pub stage: Option<String>,
+    pub stage_ord: Option<String>,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+    pub daypart: Option<String>,
+    pub deadline: Option<String>,
+    pub estimate: Option<i64>,
+    pub urgent: bool,
+    pub important: bool,
+    pub color: Option<String>,
+    pub remind_at: Option<i64>,
+    pub overdue_since: Option<String>,
+    pub source: Option<String>,
+    pub source_url: Option<String>,
+    pub image: Option<String>,
+    pub private: bool,
+    pub read_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Item {
+    pub fn open(&self) -> bool {
+        self.status == "open"
+    }
+    pub fn is_task(&self) -> bool {
+        self.kind == "task"
+    }
+    pub fn minute(&self) -> u32 {
+        minute(self.due_time.as_deref(), self.daypart.as_deref())
+    }
+    pub fn badge(&self) -> &'static str {
+        match (self.urgent, self.important) {
+            (true, true) => "‼",
+            (true, false) => "!",
+            (false, true) => "★",
+            _ => "",
+        }
+    }
+}
+
+/// Where a card sits on the clock: a time, else its daypart, else after everything.
+pub fn minute(time: Option<&str>, part: Option<&str>) -> u32 {
+    if let Some((h, m)) = time.and_then(|t| t.split_once(':')) {
+        return h.parse::<u32>().unwrap_or(24) * 60 + m.parse::<u32>().unwrap_or(0);
+    }
+    match part {
+        Some("morning") => 540,
+        Some("afternoon") => 840,
+        Some("evening") => 1080,
+        Some("night") => 1260,
+        _ => 1440,
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Placement {
+    pub id: String,
+    pub item_id: String,
+    pub ctype: String,
+    pub cid: String,
+    pub ord: String,
+    pub span: i64,
+    pub free: bool,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct List {
+    pub id: String,
+    pub category_id: Option<String>,
+    pub name: String,
+    pub emoji: Option<String>,
+    pub ord: String,
+    pub color: Option<String>,
+    pub tag_scope: bool,
+    pub private: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
+    pub emoji: Option<String>,
+    pub ord: String,
+}
+
+/// Everything the UI draws, loaded in one go. A few thousand rows load in milliseconds,
+/// so the app re-reads after each change instead of patching a second copy of the truth.
+#[derive(Debug, Clone, Default)]
+pub struct Board {
+    pub items: HashMap<String, Item>,
+    pub places: Vec<Placement>,
+    pub lists: Vec<List>,
+    pub categories: Vec<Named>,
+    pub trays: Vec<Named>,
+    pub children: HashMap<String, Vec<String>>,
+    /// Finished focus time per item in ms, and the entry running now.
+    pub focus: HashMap<String, i64>,
+    pub running: Option<(String, i64)>,
+}
+
+fn flag(r: &Row, c: &str) -> rusqlite::Result<bool> {
+    Ok(r.get::<_, Option<i64>>(c)?.unwrap_or(0) != 0)
+}
+fn text(r: &Row, c: &str) -> rusqlite::Result<String> {
+    Ok(r.get::<_, Option<String>>(c)?.unwrap_or_default())
+}
+fn num(r: &Row, c: &str) -> rusqlite::Result<f64> {
+    Ok(match r.get_ref(c)? {
+        rusqlite::types::ValueRef::Integer(i) => i as f64,
+        rusqlite::types::ValueRef::Real(f) => f,
+        _ => 0.0,
+    })
+}
+
+fn item_row(r: &Row) -> rusqlite::Result<Item> {
+    Ok(Item {
+        id: r.get("id")?,
+        kind: r.get::<_, Option<String>>("kind")?.unwrap_or_else(|| "task".into()),
+        title: text(r, "title")?,
+        body: text(r, "body")?,
+        parent_id: r.get("parent_id")?,
+        status: r.get::<_, Option<String>>("status")?.unwrap_or_else(|| "open".into()),
+        closed_at: r.get("closed_at")?,
+        stage: r.get("stage")?,
+        stage_ord: r.get("stage_ord")?,
+        due_date: r.get("due_date")?,
+        due_time: r.get("due_time")?,
+        daypart: r.get("daypart")?,
+        deadline: r.get("deadline")?,
+        estimate: r.get("estimate")?,
+        urgent: flag(r, "urgent")?,
+        important: flag(r, "important")?,
+        color: r.get("color")?,
+        remind_at: r.get("remind_at")?,
+        overdue_since: r.get("overdue_since")?,
+        source: r.get("source")?,
+        source_url: r.get("source_url")?,
+        image: r.get("image")?,
+        private: flag(r, "private")?,
+        read_at: r.get("read_at")?,
+        created_at: r.get::<_, Option<i64>>("created_at")?.unwrap_or(0),
+        updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),
+    })
+}
+
+fn place_row(r: &Row) -> rusqlite::Result<Placement> {
+    Ok(Placement {
+        id: r.get("id")?,
+        item_id: text(r, "item_id")?,
+        ctype: text(r, "ctype")?,
+        cid: text(r, "cid")?,
+        ord: text(r, "ord")?,
+        span: r.get::<_, Option<i64>>("span")?.unwrap_or(1).max(1),
+        free: flag(r, "free")?,
+        x: num(r, "x")?,
+        y: num(r, "y")?,
+        w: num(r, "w")?,
+        h: num(r, "h")?,
+    })
+}
+
+impl Board {
+    pub fn load(s: &Store) -> Result<Self> {
+        let c = &s.conn;
+        let mut b = Board::default();
+        for i in c.prepare_cached("SELECT * FROM item WHERE deleted_at IS NULL")?.query_map([], item_row)? {
+            let i = i?;
+            if let Some(p) = &i.parent_id {
+                b.children.entry(p.clone()).or_default().push(i.id.clone());
+            }
+            b.items.insert(i.id.clone(), i);
+        }
+        let items = &b.items;
+        for kids in b.children.values_mut() {
+            kids.sort_by(|x, y| (items[x].created_at, x).cmp(&(items[y].created_at, y)));
+        }
+        b.places = c
+            .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL ORDER BY ord, id")?
+            .query_map([], place_row)?
+            .collect::<Result<_, _>>()?;
+        b.places.retain(|p| items.contains_key(&p.item_id));
+        b.lists = c
+            .prepare_cached("SELECT * FROM list WHERE deleted_at IS NULL ORDER BY ord, id")?
+            .query_map([], |r| {
+                Ok(List {
+                    id: r.get("id")?,
+                    category_id: r.get("category_id")?,
+                    name: text(r, "name")?,
+                    emoji: r.get("emoji")?,
+                    ord: text(r, "ord")?,
+                    color: r.get("color")?,
+                    tag_scope: text(r, "color_scope")? == "tag",
+                    private: flag(r, "private")?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        for (t, out) in [("category", &mut b.categories), ("tray", &mut b.trays)] {
+            let emoji = if t == "tray" { "emoji" } else { "NULL AS emoji" };
+            *out = c
+                .prepare_cached(&format!("SELECT id,name,{emoji},ord FROM {t} WHERE deleted_at IS NULL ORDER BY ord, id"))?
+                .query_map([], |r| Ok(Named { id: r.get(0)?, name: text(r, "name")?, emoji: r.get(2)?, ord: text(r, "ord")? }))?
+                .collect::<Result<_, _>>()?;
+        }
+        for row in c
+            .prepare_cached("SELECT item_id,sum(ended_at-started_at) FROM time_entry WHERE deleted_at IS NULL AND ended_at IS NOT NULL AND who IS NOT 'agent' GROUP BY item_id")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        {
+            let (id, ms) = row?;
+            b.focus.insert(id, ms);
+        }
+        b.running = running(s)?.map(|(_, item, at)| (item, at));
+        Ok(b)
+    }
+
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.items.get(id)
+    }
+
+    /// Cards of one container in display order: hand order, then done, then won't-do.
+    pub fn cards(&self, ctype: &str, cid: &str) -> Vec<&Placement> {
+        let mut v: Vec<&Placement> =
+            self.places.iter().filter(|p| p.ctype == ctype && p.cid == cid && !p.free).collect();
+        v.sort_by_key(|p| match self.items[&p.item_id].status.as_str() {
+            "open" => 0,
+            "done" => 1,
+            _ => 2,
+        });
+        v
+    }
+
+    pub fn free_cards(&self, day: &str) -> Vec<&Placement> {
+        self.places.iter().filter(|p| p.ctype == DAY && p.cid == day && p.free).collect()
+    }
+
+    pub fn tags(&self, item: &str) -> Vec<&List> {
+        self.lists.iter().filter(|l| self.places.iter().any(|p| p.ctype == LIST && p.cid == l.id && p.item_id == item)).collect()
+    }
+
+    pub fn is_private(&self, item: &Item) -> bool {
+        item.private
+            || self.tags(&item.id).iter().any(|l| l.private)
+            || item.parent_id.as_ref().and_then(|p| self.items.get(p)).is_some_and(|p| self.is_private(p))
+    }
+
+    /// The card's own colour, else the first list that colours whole cards.
+    pub fn color(&self, item: &Item) -> Option<String> {
+        item.color.clone().or_else(|| self.tags(&item.id).iter().find(|l| !l.tag_scope && l.color.is_some())?.color.clone())
+    }
+
+    pub fn placed(&self, item: &str, ctype: &str) -> Option<&Placement> {
+        self.places.iter().find(|p| p.item_id == item && p.ctype == ctype)
+    }
+
+    pub fn focus_ms(&self, item: &str) -> i64 {
+        let live = self.running.as_ref().filter(|r| r.0 == item).map_or(0, |r| now_ms() - r.1);
+        self.focus.get(item).copied().unwrap_or(0) + live.max(0)
+    }
+
+    /// Board column for an item. Nobody has to file anything: "next" fills itself with what
+    /// is due, late or flagged, and a hand-placed stage always wins.
+    pub fn stage(&self, i: &Item, today: &str) -> &'static str {
+        if !i.open() {
+            return "done";
+        }
+        match i.stage.as_deref() {
+            Some("doing") => "doing",
+            Some("waiting") => "waiting",
+            Some("next") => "next",
+            Some("later") => "later",
+            _ if i.due_date.as_deref().is_some_and(|d| d <= today) || i.urgent || i.important => "next",
+            _ => "later",
+        }
+    }
+
+    pub fn column(&self, stage: &str, today: &str) -> Vec<&Item> {
+        let week = now_ms() - 7 * 86_400_000;
+        let mut v: Vec<&Item> = self
+            .items
+            .values()
+            .filter(|i| i.is_task() && i.parent_id.is_none() && self.stage(i, today) == stage)
+            .filter(|i| stage != "done" || i.closed_at.is_some_and(|t| t > week))
+            .collect();
+        if stage == "done" {
+            v.sort_by_key(|i| (std::cmp::Reverse(i.closed_at), i.id.clone()));
+        } else {
+            v.sort_by_key(|i| {
+                // Hand-ordered first, then late/dated, then flagged, newest last.
+                (i.stage_ord.is_none(), i.stage_ord.clone(), i.due_date.clone().unwrap_or("9".into()), i.minute(), !i.urgent, !i.important, i.created_at, i.id.clone())
+            });
+        }
+        v
+    }
+
+    /// Eisenhower quadrant: 0 do, 1 plan, 2 quick, 3 drop.
+    pub fn quadrant(&self, q: usize) -> Vec<&Item> {
+        let (u, i) = [(true, true), (false, true), (true, false), (false, false)][q];
+        let mut v: Vec<&Item> = self
+            .items
+            .values()
+            .filter(|x| x.is_task() && x.open() && x.parent_id.is_none() && x.urgent == u && x.important == i)
+            .collect();
+        v.sort_by_key(|x| (x.due_date.clone().unwrap_or("9".into()), x.minute(), x.created_at, x.id.clone()));
+        v
+    }
+
+    /// The one thing to look at: what is running, else today's first open card, else late, else flagged.
+    pub fn now(&self, today: &str) -> Option<&Item> {
+        if let Some((id, _)) = &self.running {
+            return self.items.get(id);
+        }
+        let open = |p: &&Placement| self.items[&p.item_id].open() && self.items[&p.item_id].is_task();
+        self.column("doing", today)
+            .first()
+            .copied()
+            .or_else(|| self.cards(DAY, today).into_iter().find(open).map(|p| &self.items[&p.item_id]))
+            .or_else(|| self.cards(IMPORTANT, "").into_iter().find(open).map(|p| &self.items[&p.item_id]))
+    }
+}
+
+fn running(s: &Store) -> Result<Option<(String, String, i64)>> {
+    use rusqlite::OptionalExtension;
+    Ok(s.conn
+        .prepare_cached("SELECT id,item_id,started_at FROM time_entry WHERE ended_at IS NULL AND deleted_at IS NULL AND who IS NOT 'agent' ORDER BY started_at DESC LIMIT 1")?
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?)
+}
+
+pub fn today() -> String {
+    Local::now().date_naive().to_string()
+}
+
+pub fn now_local() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+pub fn place_id(item: &str, ctype: &str, cid: &str) -> String {
+    format!("{item}|{ctype}|{cid}")
+}
+
+/// "late · 3d" for a card carried over from an earlier day.
+pub fn late_days(since: &str, today: &str) -> i64 {
+    match (since.parse::<NaiveDate>(), today.parse::<NaiveDate>()) {
+        (Ok(a), Ok(b)) => (b - a).num_days(),
+        _ => 0,
+    }
+}
+
+impl Store {
+    fn str(&self, t: &str, id: &str, c: &str) -> Result<Option<String>> {
+        Ok(self.get(t, id, c)?.as_str().map(String::from))
+    }
+
+    fn touch(&mut self, id: &str, cols: &[(&str, Value)]) -> Result<()> {
+        if !self.exists("item", id)? {
+            bail!("no item {id}");
+        }
+        let mut cols = cols.to_vec();
+        cols.push(("updated_at", json!(now_ms())));
+        self.write("item", id, &cols)
+    }
+
+    /// Edit plain fields. Fields with side effects have their own methods below.
+    pub fn edit(&mut self, id: &str, label: &str, cols: &[(&str, Value)]) -> Result<()> {
+        self.batch(label, |s| s.touch(id, cols))
+    }
+
+    pub fn ensure_defaults(&mut self) -> Result<()> {
+        self.batch("", |s| {
+            if !s.exists("tray", INBOX)? {
+                s.write("tray", INBOX, &[("name", json!("Inbox")), ("emoji", json!("📥")), ("ord", json!("a0")), ("built_in", json!(1))])?;
+                s.write("tray", "later", &[("name", json!("Saved for later")), ("emoji", json!("🔖")), ("ord", json!("a1")), ("built_in", json!(1))])?;
+            }
+            Ok(())
+        })
+    }
+
+    fn live(&self, ctype: &str, cid: &str) -> Result<Vec<Placement>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL AND ctype=?1 AND cid=?2 ORDER BY ord, id")?
+            .query_map([ctype, cid], place_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    fn of_item(&self, item: &str) -> Result<Vec<Placement>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL AND item_id=?1")?
+            .query_map([item], place_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    fn lift(&mut self, p: &str) -> Result<()> {
+        self.write("placement", p, &[("deleted_at", json!(now_ms()))])
+    }
+
+    /// Put `item` in a container, before another card (or last). One appearance per
+    /// container; a day is exclusive and owns `due_date`; Important owns `important`.
+    pub fn place(&mut self, item: &str, ctype: &str, cid: &str, before: Option<&str>) -> Result<()> {
+        self.batch("move", |s| {
+            let peers: Vec<_> = s.live(ctype, cid)?.into_iter().filter(|p| p.item_id != item).collect();
+            let at = before.and_then(|b| peers.iter().position(|p| p.item_id == b)).unwrap_or(peers.len());
+            let ord = frac::between(
+                at.checked_sub(1).map(|i| peers[i].ord.as_str()),
+                peers.get(at).map(|p| p.ord.as_str()),
+            );
+            let id = place_id(item, ctype, cid);
+            let mut keep = vec![("item_id", json!(item)), ("ctype", json!(ctype)), ("cid", json!(cid)), ("ord", json!(ord)), ("created_at", json!(now_ms())), ("deleted_at", Value::Null)];
+            if ctype == DAY {
+                for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == DAY && p.cid != cid) {
+                    // A stretched or free card keeps its shape when it changes day.
+                    keep.extend([("span", json!(p.span)), ("free", json!(p.free)), ("x", json!(p.x)), ("y", json!(p.y)), ("w", json!(p.w)), ("h", json!(p.h))]);
+                    s.lift(&p.id)?;
+                }
+                let since = s.str("item", item, "overdue_since")?;
+                let mut cols = vec![("due_date", json!(cid))];
+                if since.is_some() && cid >= today().as_str() {
+                    cols.push(("overdue_since", Value::Null));
+                }
+                s.touch(item, &cols)?;
+            }
+            if ctype == IMPORTANT {
+                s.touch(item, &[("important", json!(1))])?;
+            }
+            s.write("placement", &id, &keep)
+        })
+    }
+
+    pub fn unplace(&mut self, item: &str, ctype: &str, cid: &str) -> Result<()> {
+        self.batch("remove", |s| {
+            s.lift(&place_id(item, ctype, cid))?;
+            match ctype {
+                DAY => s.touch(item, &[("due_date", Value::Null), ("due_time", Value::Null), ("daypart", Value::Null), ("overdue_since", Value::Null)])?,
+                IMPORTANT => s.touch(item, &[("important", json!(0))])?,
+                _ => {}
+            }
+            s.never_homeless(item)
+        })
+    }
+
+    /// An open top-level item with no placement would be invisible, so it lands in the inbox.
+    fn never_homeless(&mut self, item: &str) -> Result<()> {
+        if self.of_item(item)?.is_empty() && self.str("item", item, "parent_id")?.is_none() {
+            self.place(item, TRAY, INBOX, None)?;
+        }
+        Ok(())
+    }
+
+    /// A drag, with v1's rules: copy across kinds, move within one kind, and leaving a tray
+    /// (or going from a day to a tray) always moves.
+    pub fn drop_on(&mut self, item: &str, from: Option<(&str, &str)>, to: (&str, &str), before: Option<&str>) -> Result<()> {
+        self.batch("move", |s| {
+            s.place(item, to.0, to.1, before)?;
+            if let Some((ft, fc)) = from
+                && (ft, fc) != to
+                && (ft == to.0 || ft == TRAY || (ft == DAY && to.0 == TRAY))
+                && ft != IMPORTANT
+            {
+                s.lift(&place_id(item, ft, fc))?;
+                if ft == DAY && to.0 != DAY {
+                    s.touch(item, &[("due_date", Value::Null), ("due_time", Value::Null), ("daypart", Value::Null), ("overdue_since", Value::Null)])?;
+                }
+            }
+            if to.0 == DAY {
+                // Scheduling something is triaging it.
+                for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == TRAY) {
+                    s.lift(&p.id)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Set or clear the scheduled day. Seats by the clock once; after that the hand decides.
+    pub fn schedule(&mut self, item: &str, date: Option<&str>, time: Option<&str>, part: Option<&str>) -> Result<()> {
+        self.batch("schedule", |s| {
+            let Some(date) = date else {
+                for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == DAY) {
+                    s.unplace(item, DAY, &p.cid)?;
+                }
+                return Ok(());
+            };
+            if date.parse::<NaiveDate>().is_err() {
+                bail!("not a date: {date}");
+            }
+            s.touch(item, &[("due_time", json!(time)), ("daypart", json!(part))])?;
+            let me = minute(time, part);
+            let mut before = None;
+            if me < 1440 {
+                for p in s.live(DAY, date)?.into_iter().filter(|p| p.item_id != item) {
+                    let (t, d) = (s.str("item", &p.item_id, "due_time")?, s.str("item", &p.item_id, "daypart")?);
+                    if minute(t.as_deref(), d.as_deref()) > me {
+                        before = Some(p.item_id);
+                        break;
+                    }
+                }
+            }
+            s.drop_on(item, None, (DAY, date), before.as_deref())
+        })
+    }
+
+    pub fn set_span(&mut self, item: &str, day: &str, span: i64) -> Result<()> {
+        self.batch("stretch", |s| s.write("placement", &place_id(item, DAY, day), &[("span", json!(span.clamp(1, 60)))]))
+    }
+
+    /// Lift a day card off the grid (or back on), at a position relative to its day.
+    pub fn set_free(&mut self, item: &str, day: &str, rect: Option<(f64, f64, f64, f64)>) -> Result<()> {
+        self.batch("move", |s| {
+            let id = place_id(item, DAY, day);
+            match rect {
+                Some((x, y, w, h)) => s.write("placement", &id, &[("free", json!(1)), ("x", json!(x)), ("y", json!(y)), ("w", json!(w)), ("h", json!(h))]),
+                None => s.write("placement", &id, &[("free", json!(0))]),
+            }
+        })
+    }
+
+    pub fn set_flags(&mut self, item: &str, urgent: bool, important: bool) -> Result<()> {
+        self.batch("priority", |s| {
+            s.touch(item, &[("urgent", json!(urgent)), ("important", json!(important))])?;
+            let placed = s.of_item(item)?.iter().any(|p| p.ctype == IMPORTANT);
+            if important && !placed {
+                s.place(item, IMPORTANT, "", None)?;
+            } else if !important && placed {
+                s.lift(&place_id(item, IMPORTANT, ""))?;
+                s.never_homeless(item)?;
+            }
+            Ok(())
+        })
+    }
+
+    // ---- lists are tags ---------------------------------------------------------------
+
+    pub fn list_named(&mut self, name: &str) -> Result<String> {
+        let norm = |s: &str| s.to_lowercase().replace([' ', '_'], "-");
+        let want = norm(name.trim_start_matches(['#', '@']).trim());
+        if want.is_empty() {
+            bail!("empty list name");
+        }
+        let mut st = self.conn.prepare_cached("SELECT id,name,ord FROM list WHERE deleted_at IS NULL ORDER BY ord")?;
+        let all: Vec<(String, String, String)> =
+            st.query_map([], |r| Ok((r.get(0)?, text(r, "name")?, text(r, "ord")?)))?.collect::<Result<_, _>>()?;
+        drop(st);
+        if let Some((id, ..)) = all.iter().find(|(_, n, _)| norm(n) == want) {
+            return Ok(id.clone());
+        }
+        // Same name on two offline machines gives the same id, so they merge.
+        let id = format!("l-{want}");
+        let ord = frac::between(all.last().map(|l| l.2.as_str()), None);
+        self.write("list", &id, &[("name", json!(name.trim_start_matches(['#', '@']).trim())), ("ord", json!(ord)), ("created_at", json!(now_ms())), ("deleted_at", Value::Null)])?;
+        Ok(id)
+    }
+
+    pub fn tag(&mut self, item: &str, name: &str) -> Result<()> {
+        self.batch(&format!("tag #{name}"), |s| {
+            let l = s.list_named(name)?;
+            s.place(item, LIST, &l, None)
+        })
+    }
+
+    // ---- creating ---------------------------------------------------------------------
+
+    pub fn add(&mut self, kind: &str, p: &Parsed, source: &str) -> Result<String> {
+        self.batch("add", |s| s.add_as(&new_id(), kind, p, source, None))
+    }
+
+    fn add_as(&mut self, id: &str, kind: &str, p: &Parsed, source: &str, capture: Option<&str>) -> Result<String> {
+        let now = now_ms();
+        self.write("item", id, &[
+            ("kind", json!(kind)), ("title", json!(p.title)), ("status", json!("open")), ("urgent", json!(p.urgent)),
+            ("source", json!(source)), ("capture_id", json!(capture)), ("created_at", json!(now)), ("updated_at", json!(now)),
+        ])?;
+        if p.important {
+            self.place(id, IMPORTANT, "", None)?;
+        }
+        for t in &p.tags {
+            self.tag(id, t)?;
+        }
+        match p.date {
+            Some(d) => self.schedule(id, Some(&d.to_string()), p.time.as_deref(), p.daypart.as_deref())?,
+            None => self.place(id, TRAY, INBOX, None)?,
+        }
+        Ok(id.into())
+    }
+
+    /// Everything said to the watch, Hermes, Raymarch or the CLI comes through here.
+    /// `cap` makes retries harmless; the raw words are stored before anything is guessed.
+    pub fn capture(&mut self, cap: &str, text: &str, source: &str, now: NaiveDateTime) -> Result<Vec<String>> {
+        let pieces = split::split(text, now);
+        self.capture_as(cap, text, source, &pieces)
+    }
+
+    pub fn capture_as(&mut self, cap: &str, text: &str, source: &str, pieces: &[split::Piece]) -> Result<Vec<String>> {
+        self.batch("capture", |s| {
+            if s.exists("capture", cap)? {
+                return Ok(s
+                    .conn
+                    .prepare("SELECT id FROM item WHERE capture_id=?1 ORDER BY id")?
+                    .query_map([cap], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?);
+            }
+            s.write("capture", cap, &[("text", json!(text)), ("source", json!(source)), ("at", json!(now_ms()))])?;
+            let mut ids = vec![];
+            for (n, p) in pieces.iter().enumerate() {
+                let id = format!("{cap}-{n:02}");
+                s.add_as(&id, p.kind, &p.parsed, source, Some(cap))?;
+                if p.kind == "link"
+                    && let Some(u) = p.parsed.title.split_whitespace().find(|w| w.starts_with("http"))
+                {
+                    s.touch(&id, &[("source_url", json!(u))])?;
+                }
+                ids.push(id);
+            }
+            Ok(ids)
+        })
+    }
+
+    pub fn add_child(&mut self, parent: &str, title: &str) -> Result<String> {
+        self.batch("add subtask", |s| {
+            if s.str("item", parent, "parent_id")?.is_some() {
+                bail!("subtasks stay one level deep");
+            }
+            let id = new_id();
+            let now = now_ms();
+            s.write("item", &id, &[("kind", json!("task")), ("title", json!(title)), ("status", json!("open")), ("parent_id", json!(parent)), ("created_at", json!(now)), ("updated_at", json!(now))])?;
+            Ok(id)
+        })
+    }
+
+    // ---- lifecycle ----------------------------------------------------------------------
+
+    pub fn set_status(&mut self, item: &str, status: &str) -> Result<()> {
+        if !["open", "done", "wont_do"].contains(&status) {
+            bail!("unknown status {status}");
+        }
+        let label = match status { "done" => "complete", "open" => "reopen", _ => "won't do" };
+        self.batch(label, |s| {
+            let now = now_ms();
+            let closed = if status == "open" { Value::Null } else { json!(now) };
+            let kids: Vec<String> = s
+                .conn
+                .prepare_cached("SELECT id FROM item WHERE parent_id=?1 AND deleted_at IS NULL AND status='open'")?
+                .query_map([item], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut all = vec![item.to_string()];
+            if status != "open" {
+                all.extend(kids);
+            }
+            for id in all {
+                s.touch(&id, &[("status", json!(status)), ("closed_at", closed.clone())])?;
+                if status != "open" && running(s)?.is_some_and(|r| r.1 == id) {
+                    s.stop_timer()?;
+                }
+            }
+            if status != "open" && s.str("item", item, "stage")?.as_deref() == Some("doing") {
+                s.log_stage(item, "done")?;
+                s.touch(item, &[("stage", Value::Null), ("stage_ord", Value::Null)])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete(&mut self, item: &str) -> Result<()> {
+        self.batch("delete", |s| {
+            if running(s)?.is_some_and(|r| r.1 == item) {
+                s.stop_timer()?;
+            }
+            s.touch(item, &[("deleted_at", json!(now_ms()))])
+        })
+    }
+
+    fn log_stage(&mut self, item: &str, stage: &str) -> Result<()> {
+        self.write("stage_log", &new_id(), &[("item_id", json!(item)), ("stage", json!(stage)), ("at", json!(now_ms()))])
+    }
+
+    /// Move across the kanban. Entering Doing starts the focus timer; leaving it stops it.
+    /// The stage log keeps elapsed time, which is a different number from focused time.
+    pub fn set_stage(&mut self, item: &str, stage: &str, before: Option<&str>) -> Result<()> {
+        self.batch("move", |s| {
+            let was = s.str("item", item, "stage")?;
+            if stage == "done" {
+                return s.set_status(item, "done");
+            }
+            if !["later", "next", "doing", "waiting"].contains(&stage) {
+                bail!("unknown stage {stage}");
+            }
+            if s.str("item", item, "status")?.as_deref() != Some("open") {
+                s.set_status(item, "open")?;
+            }
+            let mut st = s.conn.prepare_cached("SELECT id,stage_ord FROM item WHERE stage=?1 AND id<>?2 AND deleted_at IS NULL AND stage_ord IS NOT NULL ORDER BY stage_ord,id")?;
+            let peers: Vec<(String, String)> = st.query_map([stage, item], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            drop(st);
+            let at = before.and_then(|b| peers.iter().position(|p| p.0 == b)).unwrap_or(peers.len());
+            let ord = frac::between(at.checked_sub(1).map(|i| peers[i].1.as_str()), peers.get(at).map(|p| p.1.as_str()));
+            s.touch(item, &[("stage", json!(stage)), ("stage_ord", json!(ord))])?;
+            if was.as_deref() != Some(stage) {
+                s.log_stage(item, stage)?;
+                if stage == "doing" {
+                    s.start_timer(item)?;
+                } else if running(s)?.is_some_and(|r| r.1 == item) {
+                    s.stop_timer()?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// One thing at a time: starting a timer stops the previous one.
+    pub fn start_timer(&mut self, item: &str) -> Result<()> {
+        self.batch("start timer", |s| {
+            if !s.exists("item", item)? {
+                bail!("no item {item}");
+            }
+            if running(s)?.is_some_and(|r| r.1 == item) {
+                return Ok(());
+            }
+            s.stop_timer()?;
+            s.write("time_entry", &new_id(), &[("item_id", json!(item)), ("who", json!("me")), ("started_at", json!(now_ms()))])
+        })
+    }
+
+    pub fn stop_timer(&mut self) -> Result<Option<String>> {
+        self.batch("stop timer", |s| {
+            let mut last = None;
+            // Two offline machines can each have started one; close them all.
+            while let Some((id, item, _)) = running(s)? {
+                s.write("time_entry", &id, &[("ended_at", json!(now_ms()))])?;
+                last = Some(item);
+            }
+            Ok(last)
+        })
+    }
+
+    /// Once a day, carry unfinished day cards to the top of today, oldest first. A card
+    /// stretched across days is only late once its last day has passed.
+    pub fn rollover(&mut self, today: &str) -> Result<usize> {
+        if self.meta("rollover").as_deref().is_some_and(|d| d >= today) {
+            return Ok(0);
+        }
+        let day: NaiveDate = today.parse()?;
+        self.batch("", |s| {
+            let b = Board::load(s)?;
+            let mut late: Vec<&Placement> = b
+                .places
+                .iter()
+                .filter(|p| p.ctype == DAY && b.items[&p.item_id].open() && b.items[&p.item_id].is_task())
+                .filter(|p| p.cid.parse::<NaiveDate>().is_ok_and(|d| d + chrono::Duration::days(p.span - 1) < day))
+                .collect();
+            late.sort_by(|x, y| (&x.cid, &x.ord).cmp(&(&y.cid, &y.ord)));
+            let first = b.places.iter().find(|p| p.ctype == DAY && p.cid == today).map(|p| p.item_id.clone());
+            for p in &late {
+                let since = b.items[&p.item_id].overdue_since.clone().unwrap_or(p.cid.clone());
+                s.place(&p.item_id, DAY, today, first.as_deref())?;
+                s.touch(&p.item_id, &[("overdue_since", json!(since)), ("due_time", Value::Null), ("daypart", Value::Null)])?;
+                s.write("placement", &place_id(&p.item_id, DAY, today), &[("span", json!(1)), ("free", json!(0))])?;
+            }
+            s.set_meta("rollover", today)?;
+            Ok(late.len())
+        })
+    }
+
+    // ---- scratchpad ---------------------------------------------------------------------
+
+    pub fn pad(&self) -> Result<String> {
+        Ok(self.str("pad", "main", "body")?.unwrap_or_default())
+    }
+
+    pub fn set_pad(&mut self, body: &str) -> Result<()> {
+        self.batch("", |s| s.write("pad", "main", &[("body", json!(body)), ("updated_at", json!(now_ms()))]))
+    }
+
+    /// Turn a line of the pad into real items, the same way speech is.
+    pub fn quick_add(&mut self, line: &str) -> Result<String> {
+        let p = parse::parse(line, now_local());
+        if p.title.is_empty() {
+            bail!("nothing to add");
+        }
+        self.add("task", &p, "app")
+    }
+}
+
+/// "today", "tomorrow", "Fri", "Fri 8", "8 Jan" — short enough for a card.
+pub fn short_date(date: &str, today: &str) -> String {
+    let (Ok(d), Ok(t)) = (date.parse::<NaiveDate>(), today.parse::<NaiveDate>()) else { return date.into() };
+    match (d - t).num_days() {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        -1 => "yesterday".into(),
+        2..=6 => d.format("%a").to_string(),
+        _ if d.year() == t.year() => d.format("%-d %b").to_string(),
+        _ => d.format("%-d %b %Y").to_string(),
+    }
+}
+
+pub fn clock(ms: i64) -> String {
+    let m = ms / 60_000;
+    if m < 60 { format!("{m}m") } else { format!("{}h{:02}", m / 60, m % 60) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s() -> Store {
+        let mut s = Store::memory().unwrap();
+        s.ensure_defaults().unwrap();
+        s
+    }
+    fn add(s: &mut Store, t: &str) -> String {
+        s.add("task", &Parsed { title: t.into(), ..Default::default() }, "test").unwrap()
+    }
+    fn at(s: &Store, c: &str, id: &str) -> Vec<String> {
+        let b = Board::load(s).unwrap();
+        b.cards(c, id).iter().map(|p| b.items[&p.item_id].title.clone()).collect()
+    }
+
+    #[test]
+    fn undated_goes_to_inbox_and_scheduling_takes_it_out() {
+        let mut s = s();
+        let a = add(&mut s, "a");
+        assert_eq!(at(&s, TRAY, INBOX), ["a"]);
+        s.schedule(&a, Some("2030-01-02"), None, None).unwrap();
+        assert!(at(&s, TRAY, INBOX).is_empty());
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["a"]);
+        s.schedule(&a, None, None, None).unwrap();
+        assert_eq!(at(&s, TRAY, INBOX), ["a"], "never homeless");
+    }
+
+    #[test]
+    fn drag_copies_across_kinds_and_moves_within() {
+        let mut s = s();
+        let a = add(&mut s, "a");
+        s.drop_on(&a, Some((TRAY, INBOX)), (DAY, "2030-01-02"), None).unwrap();
+        let l = s.list_named("uni").unwrap();
+        s.drop_on(&a, Some((DAY, "2030-01-02")), (LIST, &l), None).unwrap();
+        assert_eq!(at(&s, DAY, "2030-01-02").len() + at(&s, LIST, &l).len(), 2);
+        s.drop_on(&a, Some((DAY, "2030-01-02")), (DAY, "2030-01-03"), None).unwrap();
+        assert!(at(&s, DAY, "2030-01-02").is_empty());
+        assert_eq!(s.get("item", &a, "due_date").unwrap(), json!("2030-01-03"));
+        s.drop_on(&a, Some((DAY, "2030-01-03")), (TRAY, "later"), None).unwrap();
+        assert!(at(&s, DAY, "2030-01-03").is_empty());
+        assert!(s.get("item", &a, "due_date").unwrap().is_null());
+    }
+
+    #[test]
+    fn clock_seats_then_hand_keeps() {
+        let mut s = s();
+        let (a, b, c) = (add(&mut s, "9am"), add(&mut s, "noon"), add(&mut s, "any"));
+        let d = Some("2030-01-02");
+        s.schedule(&c, d, None, None).unwrap();
+        s.schedule(&b, d, Some("12:00"), None).unwrap();
+        s.schedule(&a, d, Some("09:00"), None).unwrap();
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["9am", "noon", "any"]);
+        s.place(&c, DAY, "2030-01-02", Some(&a)).unwrap();
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["any", "9am", "noon"]);
+        s.set_status(&c, "done").unwrap();
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["9am", "noon", "any"], "done sinks");
+        s.undo().unwrap();
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["any", "9am", "noon"]);
+    }
+
+    #[test]
+    fn important_flag_and_placement_agree() {
+        let mut s = s();
+        let a = add(&mut s, "a");
+        s.set_flags(&a, true, true).unwrap();
+        assert_eq!(at(&s, IMPORTANT, ""), ["a"]);
+        s.unplace(&a, IMPORTANT, "").unwrap();
+        assert_eq!(s.get("item", &a, "important").unwrap(), json!(0));
+        assert_eq!(Board::load(&s).unwrap().quadrant(2).len(), 1);
+    }
+
+    #[test]
+    fn rollover_once_oldest_first_respecting_spans() {
+        let mut s = s();
+        let (a, b, c, t) = (add(&mut s, "a"), add(&mut s, "b"), add(&mut s, "long"), add(&mut s, "t"));
+        s.schedule(&b, Some("2030-01-02"), None, None).unwrap();
+        s.schedule(&a, Some("2030-01-01"), None, None).unwrap();
+        s.schedule(&c, Some("2030-01-02"), None, None).unwrap();
+        s.set_span(&c, "2030-01-02", 5).unwrap();
+        s.schedule(&t, Some("2030-01-04"), None, None).unwrap();
+        assert_eq!(s.rollover("2030-01-04").unwrap(), 2);
+        assert_eq!(at(&s, DAY, "2030-01-04"), ["a", "b", "t"]);
+        assert_eq!(s.get("item", &a, "overdue_since").unwrap(), json!("2030-01-01"));
+        assert_eq!(at(&s, DAY, "2030-01-02"), ["long"]);
+        assert_eq!(s.rollover("2030-01-04").unwrap(), 0);
+        assert_eq!(late_days("2030-01-01", "2030-01-04"), 3);
+    }
+
+    #[test]
+    fn capture_retry_is_harmless_and_ideas_stay_ideas() {
+        let mut s = s();
+        let now = NaiveDate::from_ymd_opt(2030, 1, 1).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        let t = "tomorrow I need to email sam and wash the car. I had an idea for a video";
+        let x = s.capture("c1", t, "pebble", now).unwrap();
+        assert_eq!(x.len(), 3);
+        assert_eq!(s.capture("c1", t, "pebble", now).unwrap(), x);
+        let b = Board::load(&s).unwrap();
+        assert_eq!(b.items.len(), 3);
+        assert_eq!(b.cards(DAY, "2030-01-02").len(), 2);
+        assert!(b.items.values().any(|i| i.kind == "idea"));
+        assert_eq!(s.get("capture", "c1", "text").unwrap(), json!(t));
+        s.undo().unwrap();
+        assert!(Board::load(&s).unwrap().items.is_empty(), "one undo removes the whole capture");
+    }
+
+    #[test]
+    fn kanban_runs_one_timer() {
+        let mut s = s();
+        let (a, b) = (add(&mut s, "a"), add(&mut s, "b"));
+        s.set_stage(&a, "doing", None).unwrap();
+        s.set_stage(&b, "doing", Some(&a)).unwrap();
+        let bd = Board::load(&s).unwrap();
+        assert_eq!(bd.running.as_ref().unwrap().0, b);
+        assert_eq!(bd.column("doing", "2030-01-01").iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        s.set_status(&b, "done").unwrap();
+        let bd = Board::load(&s).unwrap();
+        assert!(bd.running.is_none());
+        assert_eq!(bd.column("done", "2030-01-01").len(), 1);
+    }
+
+    #[test]
+    fn same_tag_made_offline_twice_merges() {
+        let (mut a, mut b) = (s(), s());
+        let x = add(&mut a, "x");
+        a.tag(&x, "New Tag").unwrap();
+        let y = add(&mut b, "y");
+        b.tag(&y, "new-tag").unwrap();
+        let (_, c) = a.changes(0, false, None, 9999).unwrap();
+        b.apply(&c).unwrap();
+        let bd = Board::load(&b).unwrap();
+        assert_eq!(bd.lists.len(), 1);
+        assert_eq!(bd.cards(LIST, &bd.lists[0].id).len(), 2);
+    }
+}
