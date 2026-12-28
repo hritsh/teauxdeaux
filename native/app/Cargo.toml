@@ -1,0 +1,10 @@
+[package]
+name = "teauxdeaux"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tdx-core = { path = "../core" }
+gpui-kit = "1"
+anyhow = "1"
+serde_json = "1"
