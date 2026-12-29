@@ -50,7 +50,7 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 28 | Archive useless skills | done | about 196 moved to `~/.agents/skills-archive`, 16 left, nothing deleted |
 | 29 | A new thread in homelab, here, or the parent folder knows what to pick up | done | a short map in each folder and a PICKUP.md in each project |
 | 30 | Homelab docs current, short, synced | done | cut, corrected, committed, and copied to the Air by the hook |
-| 31 | Big illustrated Pebble-style HTML guide to everything | todo |  |
+| 31 | Big illustrated Pebble-style HTML guide to everything | done | `homelab/guide/index.html`, looked at in light, dark and phone width |
 | 32 | Gemini Neon audits, consults and builds along the way | partly | design consult and icons done; the final audit hit its usage limit |
 | 33 | Keep this file; verify everything | done | this file |
 
