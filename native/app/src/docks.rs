@@ -247,6 +247,7 @@ impl Tdx {
             let (on, picked) = (self.lay.shows(id), self.lay.picked.iter().any(|p| p == id));
             div()
                 .id(id)
+                .group("cat")
                 .h(px(28.))
                 .px_2()
                 .flex()
@@ -259,7 +260,7 @@ impl Tdx {
                 .child(tile(icon, colour, 20., k).when(!on, |d| d.opacity(0.3)))
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(div().text_size(px(12.)).text_color(k.soft).child(counts.get(id).map(|n| n.to_string()).unwrap_or_default()))
-                .child(div().id("eye").p(px(2.)).hover(|d| d.bg(k.rule)).child(pix(if self.lay.hidden.iter().any(|h| h == id) { "eyeoff" } else { "eye" }, 16.)).on_click(cx.listener(move |t, _, _, cx| {
+                .child(div().id("eye").p(px(2.)).when(!self.lay.hidden.iter().any(|h| h == id), |d| d.invisible().group_hover("cat", |d| d.visible())).hover(|d| d.bg(k.rule)).child(pix(if self.lay.hidden.iter().any(|h| h == id) { "eyeoff" } else { "eye" }, 16.)).on_click(cx.listener(move |t, _, _, cx| {
                     cx.stop_propagation();
                     t.toggle_cat(id);
                     cx.notify()
@@ -351,12 +352,7 @@ impl Tdx {
             }
         }
         v.push(head("Notes"));
-        // Folders before files, both by name, the way Obsidian lists them.
-        let mut paths: Vec<&str> = self.files.iter().map(|f| f.path.as_str()).filter(|p| ["md", "canvas"].contains(&vault::ext(p).as_str())).collect();
-        paths.sort_by_cached_key(|p| {
-            let n = p.matches('/').count();
-            p.split('/').enumerate().map(|(i, s)| (i == n, s.to_lowercase())).collect::<Vec<_>>()
-        });
+        let paths: Vec<&str> = self.files.iter().map(|f| f.path.as_str()).filter(|p| ["md", "canvas"].contains(&vault::ext(p).as_str())).collect();
         let mut last: Vec<&str> = vec![];
         for p in paths {
             let parts: Vec<&str> = p.split('/').collect();

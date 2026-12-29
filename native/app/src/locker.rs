@@ -44,6 +44,8 @@ pub struct Locker {
     draft: Option<Draft>,
     /// What was deleted since it was opened, for ⌘Z.
     gone: Vec<Entry>,
+    /// What the search and the tag leave, in order.
+    order: Vec<String>,
     feed: ListState,
     talk: ListState,
     /// Posts whose earlier versions are unfolded.
@@ -87,7 +89,7 @@ impl Locker {
             .detach();
         }
         let list = || ListState::new(0, ListAlignment::Top, px(900.));
-        Self { safe: None, all: vec![], part: Part::Blog, at: Default::default(), tag: String::new(), find, pass, again, note: String::new(), busy: false, syncing: false, veil: false, away: None, turn: 0, draft: None, gone: vec![], feed: list(), talk: list(), old: HashSet::new(), picks: None, take: None, back: View::Board }
+        Self { safe: None, all: vec![], part: Part::Blog, at: Default::default(), tag: String::new(), find, pass, again, note: String::new(), busy: false, syncing: false, veil: false, away: None, turn: 0, draft: None, gone: vec![], order: vec![], feed: list(), talk: list(), old: HashSet::new(), picks: None, take: None, back: View::Board }
     }
 
     pub fn open(&self) -> bool {
@@ -348,6 +350,7 @@ impl Tdx {
                 self.v.feed.scroll_to(top);
             }
         }
+        self.v.order = ids;
         self.fill_talk();
         cx.notify();
     }
@@ -776,7 +779,7 @@ impl Tdx {
                     .when(fresh, |d| d.child(field(&v.again)))
                     .child(div().h(px(20.)).text_color(k.soft).child(v.note.clone()))
                     .child(
-                        div().flex().gap_2().child(button("vault-go", if fresh { "Make my Vault" } else { "Open" }, k).on_click(cx.listener(|t, _, w, cx| t.password(w, cx)))).when(!fresh && touch::ready(), |d| d.child(button("vault-touch", "Touch ID", k).on_click(cx.listener(|t, _, _, cx| t.finger(cx))))),
+                        div().flex().gap_2().child(button("vault-go", if fresh { "Make my Vault" } else { "Open" }, k).on_click(cx.listener(|t, _, w, cx| t.password(w, cx)))).when(!fresh && touch::ready(), |d| d.child(button("vault-touch", "Touch ID", k).on_click(cx.listener(|t, _, _, cx| t.finger(cx))))).child(button("vault-no", "Cancel  esc", k).on_click(cx.listener(|t, _, w, cx| t.vault_key(w, cx)))),
                     )
             })
             .into_any_element()
@@ -791,7 +794,7 @@ impl Tdx {
         };
         let tabs = div().flex().flex_none().border_b_1().border_color(k.rule).child(tab(Part::Blog, "Blog", count("post"))).child(tab(Part::Notes, "Notes", count("note"))).child(tab(Part::Chats, "Chats", count("chat")));
         let find = div().flex_none().px_2().py_1().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(pix("search", 16.)).child(div().flex_1().child(Input::new(&self.v.find).appearance(false).bordered(false).h(px(24.))));
-        let rows: Vec<(String, String, String)> = self.shown(cx).into_iter().map(|e| (e.id.clone(), e.title.clone(), if part == Part::Notes { date_of(e.changed) } else { day(&e.day).map(|d| d.format("%-d %b %y").to_string()).unwrap_or_default() })).collect();
+        let rows: Vec<(String, String, String)> = self.v.order.iter().filter_map(|id| self.v.entry(id)).map(|e| (e.id.clone(), e.title.clone(), if part == Part::Notes { date_of(e.changed) } else { day(&e.day).map(|d| d.format("%-d %b %y").to_string()).unwrap_or_default() })).collect();
         let at = self.v.at[part as usize].clone();
         let none = rows.is_empty();
         let list: Vec<_> = rows
@@ -837,7 +840,7 @@ impl Tdx {
             .child(find)
             .when(part == Part::Blog, |d| d.child(self.render_months(k, cx)))
             .child(div().id("v-list").flex_1().min_h_0().overflow_y_scroll().when(none, |d| d.child(div().p_3().text_color(k.soft).child(if self.v.find.read(cx).value().is_empty() { "Nothing here yet" } else { "Nothing matches" }))).children(list))
-            .child(div().flex_none().p_2().flex().border_t_1().border_color(k.rule).child(foot))
+            .child(div().flex_none().p_2().flex().border_t_1().border_color(k.rule).child(foot).child(div().flex_1()).child(button("v-lock", "Lock", k).tooltip(self.tip("vault")).on_click(cx.listener(|t, _, w, cx| t.vault_key(w, cx)))))
     }
 
     /// Every month of the blog as a square, darker the more was written. A click goes there.
@@ -887,7 +890,7 @@ impl Tdx {
     }
 
     fn render_post(&mut self, i: usize, k: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let Some(e) = self.shown(cx).get(i).map(|e| (*e).clone()) else { return div().into_any_element() };
+        let Some(e) = self.v.order.get(i).and_then(|id| self.v.entry(id)).cloned() else { return div().into_any_element() };
         let on = self.v.at[0] == e.id;
         let id = e.id.clone();
         let when = day(&e.day).map(|d| d.format("%A %-d %B %Y").to_string()).unwrap_or_default();

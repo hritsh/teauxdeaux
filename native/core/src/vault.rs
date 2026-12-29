@@ -412,6 +412,14 @@ pub fn resolve<'a>(files: &'a [File], link: &str) -> Option<&'a File> {
     })
 }
 
+/// Folders before files, both by name, the way Obsidian lists them.
+pub fn sort(files: &mut [File]) {
+    files.sort_by_cached_key(|f| {
+        let n = f.path.matches('/').count();
+        f.path.split('/').enumerate().map(|(i, s)| (i == n, s.to_lowercase())).collect::<Vec<_>>()
+    });
+}
+
 /// Obsidian's links and embeds as ordinary Markdown, for the reading view. Links become
 /// `note:<path>` and pictures `vault:<path>`.
 pub fn to_markdown(files: &[File], text: &str) -> String {

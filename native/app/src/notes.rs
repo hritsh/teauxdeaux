@@ -140,7 +140,8 @@ fn boxes(text: &str) -> Vec<Range<usize>> {
 
 /// The `[ ]` at this place in a task line, if the click was on it.
 fn box_at(text: &str, at: usize) -> Option<Range<usize>> {
-    let b = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
+    let at = text.floor_char_boundary(at);
+    let b = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let l = text[b..].lines().next()?;
     let i = l.len() - l.trim_start().len();
     let r = l[i..].strip_prefix(['-', '*', '+']).and_then(|r| r.strip_prefix(" ["))?;
@@ -178,8 +179,9 @@ impl Tdx {
     fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(v) = self.vault.clone() else { return };
         if path.ends_with(".canvas") {
-            self.set_view(View::Canvas, cx);
-            return self.open_canvas(path, window, cx);
+            // Opened first: a canvas view with nothing open goes to the latest one by itself.
+            self.open_canvas(path, window, cx);
+            return self.set_view(View::Canvas, cx);
         }
         if vault::is_image(path) {
             if let Ok(p) = v.at(path) {
@@ -310,7 +312,8 @@ impl Tdx {
         }
         if let Some(n) = &mut self.n.note {
             match v.read(&n.path) {
-                Ok(t) if t != n.base && n.clash.is_none() => {
+                // Words not saved yet are never replaced.
+                Ok(t) if t != n.base && n.clash.is_none() && !n.dirty => {
                     n.base = t.clone();
                     (n.md, n.dirty) = (None, false);
                     let at = n.ed.read(cx).cursor();
@@ -395,7 +398,10 @@ impl Tdx {
             Ok(Saved::Ok(_)) => n.base = text,
             Ok(Saved::Changed(theirs)) => match vault::merge(&n.base, &text, &theirs) {
                 Some(both) => {
+                    // Changed yet again in between: still unsaved, so it is tried once more.
+                    n.dirty = true;
                     if let Ok(Saved::Ok(_)) = v.write(&n.path, &both, Some(&hash(&theirs))) {
+                        n.dirty = false;
                         let at = n.ed.read(cx).cursor();
                         n.base = both.clone();
                         n.ed.clone().update(cx, |e, cx| {
@@ -404,6 +410,12 @@ impl Tdx {
                             e.set_selected_range(at..at, cx);
                         });
                         self.say("Changed elsewhere too; both edits are in", cx);
+                    } else {
+                        cx.spawn_in(window, async move |t, cx| {
+                            cx.background_executor().timer(Duration::from_millis(800)).await;
+                            t.update_in(cx, |t, w, cx| t.save_note(w, cx)).ok();
+                        })
+                        .detach();
                     }
                 }
                 None => {
@@ -442,7 +454,11 @@ impl Tdx {
         match v.write(&n.path, &text, Some(&hash(&n.base))) {
             Ok(Saved::Ok(_)) => n.base = text,
             Ok(Saved::Changed(theirs)) => match vault::merge(&n.base, &text, &theirs) {
-                Some(both) if n.clash.is_none() => _ = v.write(&n.path, &both, Some(&hash(&theirs))),
+                Some(both) if n.clash.is_none() => {
+                    if !matches!(v.write(&n.path, &both, Some(&hash(&theirs))), Ok(Saved::Ok(_))) {
+                        aside(&v, &text)
+                    }
+                }
                 _ => aside(&v, &text),
             },
             Err(_) => aside(&v, &text),
@@ -488,6 +504,7 @@ impl Tdx {
     /// Known at once, without waiting for the vault to be read again.
     pub fn added(&mut self, p: &str) {
         self.files.push(vault::File { path: p.into(), mtime: tdx_core::store::now_ms(), size: 0 });
+        vault::sort(&mut self.files);
         self.go.send(Job::Index(Box::new(self.b.clone()))).ok();
     }
 
@@ -717,6 +734,27 @@ impl Tdx {
         cx.notify();
     }
 
+    /// i, a, o or Enter on a note being read: edit it, ready to type. Leaving vim in Normal
+    /// here would run the next word typed as commands. A cursor still at the very top goes
+    /// past the front matter for i, and to the end for a and o.
+    pub fn write_note(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_read(window, cx);
+        let at = self.cursor(cx);
+        let Some(n) = self.n.note.as_ref().filter(|n| !n.reading) else { return };
+        let ed = n.ed.clone();
+        let text = ed.read(cx).value().to_string();
+        let top = vault::front(&text).map_or(0, |f| text[4 + f.len() + 4..].find('\n').map_or(text.len(), |i| 4 + f.len() + 4 + i + 1));
+        if at < top || at == 0 {
+            let to = if matches!(cmd, "sub" | "new") { text.trim_end().len().max(top) } else { top };
+            ed.update(cx, |e, cx| e.set_selected_range(to..to, cx));
+        }
+        if self.lay.vim
+            && let Some(k) = match cmd { "rename" => Some("i"), "sub" => Some("A"), "new" => Some("o"), _ => None }
+        {
+            self.vim_key(k, window, cx);
+        }
+    }
+
     /// Open the link under the cursor, or tick the task on its line.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(n) = &self.n.note else { return };
@@ -843,6 +881,11 @@ impl Tdx {
                 "enter" | "tab" if !p.names.is_empty() => {
                     let s = p.sel;
                     self.pick_link(s, window, cx);
+                }
+                "left" | "right" | "home" | "end" => {
+                    self.n.pop = None;
+                    cx.notify();
+                    return false;
                 }
                 _ => return false,
             }
@@ -1005,6 +1048,10 @@ impl Tdx {
         n.ed.clone().update(cx, |e, cx| {
             let t = e.value();
             let c = e.cursor();
+            // The cursor may have been moved out of the link since the list opened.
+            if c < p.from || t.get(p.from..c).is_none_or(|s| s.contains(['\n', ']'])) {
+                return;
+            }
             let shut = t[c..].starts_with("]]");
             let s = if shut { name.clone() } else { format!("{name}]]") };
             let to = p.from + name.len() + 2;
@@ -1270,6 +1317,12 @@ mod tests {
         let t = "a\n  - [ ] milk\n- [x] eggs\n- plain";
         let i = t.find("[ ]").unwrap();
         assert_eq!(box_at(t, i + 1), Some(i + 1..i + 2));
+        // Letters wider than a byte, with the cursor anywhere, even inside one.
+        for t in ["🚀", "- [ ] 🚀", "a—b", "é - [x] —"] {
+            for i in 0..=t.len() + 1 {
+                box_at(t, i);
+            }
+        }
         assert_eq!(box_at(t, i + 5), None);
         assert_eq!(box_at(t, t.find("[x]").unwrap() + 1).map(|r| &t[r]), Some("x"));
         assert_eq!(box_at(t, t.len()), None);

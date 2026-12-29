@@ -650,6 +650,7 @@ impl Tdx {
                     self.new_day(cx);
                     self.reload(cx);
                     self.pull_pad(window, cx);
+                    self.vault_synced(cx);
                     poke::bar();
                 }
                 cx.notify();
@@ -682,6 +683,7 @@ impl Tdx {
             }
             Msg::Files(f) => {
                 self.files = f;
+                tdx_core::vault::sort(&mut self.files);
                 self.files_changed(window, cx);
                 cx.notify();
             }
@@ -1056,7 +1058,7 @@ impl Tdx {
         let it = item.as_ref().and_then(|i| self.b.item(i)).cloned();
         match cmd {
             // Reaching for the text of a note that is being read: vim's i, a and o, and Enter.
-            "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| n.reading && n.page.is_none()) => return self.run("read", window, cx),
+            "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| n.reading && n.page.is_none()) => return self.write_note(cmd, window, cx),
             // With no list on screen to write in.
             "new" if matches!(self.view, View::Notes | View::Canvas) && item.is_none() => return self.run("new-inbox", window, cx),
             "palette" => return self.open_pal(Pal::Commands, None, window, cx),
@@ -1472,6 +1474,8 @@ impl Tdx {
         if self.pal.take().is_some() || self.edit.take().is_some() || self.close_settings(cx) || self.sweep.take().is_some() || self.note_escape(window, cx) {
         } else if self.detail.is_some() && !self.pi_input.read(cx).focus_handle(cx).is_focused(window) {
             self.close_detail(window, cx);
+        } else if self.view == View::Vault && !self.v.open() {
+            return self.vault_key(window, cx);
         }
         window.focus(&self.focus, cx);
         cx.notify();
