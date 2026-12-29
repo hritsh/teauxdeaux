@@ -477,9 +477,9 @@ impl Tdx {
         }
         // Every note that linked to it now links to the new name.
         let mut n = 0;
-        for f in self.files.iter().filter(|f| f.path.ends_with(".md") && f.path != from) {
+        for f in self.files.iter().filter(|f| (f.path.ends_with(".md") || f.path.ends_with(".canvas")) && f.path != from) {
             let Ok(t) = v.read(&f.path) else { continue };
-            let new = vault::relink(&t, &self.files, from, &to);
+            let new = if f.path.ends_with(".canvas") { t.replace(&serde_json::json!(from).to_string(), &serde_json::json!(to).to_string()) } else { vault::relink(&t, &self.files, from, &to) };
             if new != t && matches!(v.write(&f.path, &new, Some(&hash(&t))), Ok(Saved::Ok(_))) {
                 n += 1;
             }
@@ -496,7 +496,7 @@ impl Tdx {
             x.path = to.clone();
         }
         if n > 0 {
-            self.say(format!("Renamed, and {n} note{} now link to the new name", if n == 1 { "" } else { "s" }), cx);
+            self.say(format!("Renamed. {n} {} the new name", if n == 1 { "note now links to" } else { "notes now link to" }), cx);
         }
         cx.notify();
     }
