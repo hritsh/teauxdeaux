@@ -23,48 +23,48 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 ## 29 Dec 2026: bedroq
 | # | Asked | State | Checked by |
 |---|---|---|---|
-| 4 | Rename to bedroq, name changeable later, one with Hermes and the rest | todo | |
-| 5 | Notes editor like Obsidian, on the vault itself | todo | |
-| 6 | Canvas like Obsidian/tldraw, pasted images just work | todo | |
-| 7 | Images compressed and kept on the Air, fast sync | built | shrink test passes; not wired into the app |
-| 8 | Readable Pebble look: icons, colour by category, not "barebones" | todo | |
-| 9 | Bouncy Pebble motion while moving, resizing, switching | todo | |
-| 10 | Some 8-bit: pixel icons | built | 77 icons drawn, not in the app |
-| 11 | App icon, menu bar icon, SketchyBar icon, ⌥E | todo | |
-| 12 | Move panes around (inbox right, etc.) | todo | |
-| 13 | ⌘1, 2, 3… and a shortcut menu that edits and catches conflicts (⌘? and ⌘,) | todo | |
-| 14 | Drag a card anywhere on the board; it knows its days; snaps when close | built | core tests; no dragging yet |
-| 15 | Trackpad haptics when it snaps | todo | |
-| 16 | Labels itself on-device; colour and icon follow | built | 16 sample tasks through Apple's model |
-| 17 | Show or hide a category | todo | |
-| 18 | ⌘S sidebar: files, categories, tags | todo | |
-| 19 | ⌘B agent panel that knows the screen and selection, searches everything | built | search tests; no panel yet |
-| 20 | Scratchpad bottom right, key to reach it, ⌘↵ sends to inbox | todo | |
-| 21 | Native right-click menus; everything works from the trackpad | todo | |
-| 22 | Quick sweep for the stale tasks | built | core test; no screen yet |
-| 23 | Changelog with pictures, readable in settings | todo | |
-| 24 | Month calendar that shows Google Calendar too | todo | |
-| 25 | Views made from Markdown files; first one a LeetCode tracker and studier | todo | |
-| 26 | Tumblr journal beside ChatGPT answers with their diagrams | todo | |
-| 27 | One short set of instructions for Claude Code, Codex, Pi and all three Gemini accounts | todo | |
-| 28 | Archive useless skills | todo | |
-| 29 | A new thread in homelab, here, or the parent folder knows what to pick up | todo | |
-| 30 | Homelab docs current, short, synced | todo | |
-| 31 | Big illustrated Pebble-style HTML guide to everything | todo | |
-| 32 | Gemini Neon audits, consults and builds along the way | partly | design consult and icons done |
-| 33 | Keep this file; verify everything | partly | this file |
+| 4 | Rename to bedroq, name changeable later, one with Hermes and the rest | done | named in one constant; Hermes, Raymarch, SketchyBar, watch and `tdx` all call it bedroq. The data folder, the TickTick list and the LaunchAgent keep the old name on purpose |
+| 5 | Notes editor like Obsidian, on the vault itself | done | typed, linked, renamed, read, edited from outside at the same time (merged), vim keys; on the real vault |
+| 6 | Canvas like Obsidian/tldraw, pasted images just work | partly | moved, resized, joined, zoomed, undone, reopened in the driven app. Pasting a real picture onto a canvas was not tried by hand |
+| 7 | Images compressed and kept on the Air, fast sync | done | shrunk to WebP and fetched back from the Air. Not tried on a second Mac |
+| 8 | Readable Pebble look: icons, colour by category, not "barebones" | done | screenshots in dark and light; text contrast measured |
+| 9 | Bouncy Pebble motion while moving, resizing, switching | done | cards, bars, sidebars and tabs caught mid-movement in screenshots |
+| 10 | Some 8-bit: pixel icons | done | pixel icons and headings in the app; body text stays plain on purpose |
+| 11 | App icon, menu bar icon, SketchyBar icon, ⌥E | partly | app, SketchyBar and ⌥E are set up; the ⌥E press itself needs a human |
+| 12 | Move panes around (inbox right, etc.) | done | inbox, scratchpad and lists moved and hidden from Settings and by dragging |
+| 13 | ⌘1, 2, 3… and a shortcut menu that edits and catches conflicts (⌘? and ⌘,) | done | a key changed, a clash with another command and one with macOS both caught |
+| 14 | Drag a card anywhere on the board; it knows its days; snaps when close | done | dragged across days, snapped, held exact with ⌘, undone. A day's list now flows past placed cards |
+| 15 | Trackpad haptics when it snaps | built | called when something lines up; only a finger can feel it |
+| 16 | Labels itself on-device; colour and icon follow | done | new tasks got their icons by themselves in the bundled app |
+| 17 | Show or hide a category | done | eye toggles; hidden ones leave every view |
+| 18 | ⌘S sidebar: files, categories, tags | done | opened, clicked through, slid in and out |
+| 19 | ⌘B agent panel that knows the screen and selection, searches everything | done | Pi and Hermes both answered real questions about what was on screen |
+| 20 | Scratchpad bottom right, key to reach it, ⌘↵ sends to inbox | done | ⌘J, typed, ⌘↵, and it was in the inbox |
+| 21 | Native right-click menus; everything works from the trackpad | partly | menus are native and their commands were run; a screenshot cannot show the menu itself |
+| 22 | Quick sweep for the stale tasks | done | swept made-up stale tasks with the keys and undid it |
+| 23 | Changelog with pictures, readable in settings | done | this app's Settings, Changelog, with pictures from made-up data |
+| 24 | Month calendar that shows Google Calendar too | done | the real calendars showed up in Month and on the board |
+| 25 | Views made from Markdown files; first one a LeetCode tracker and studier | done | a problem added as one line, sorted, reviewed; the note changed on disk |
+| 26 | Tumblr journal beside ChatGPT answers with their diagrams | done | became the Vault and the Saved AI shelf, see 41 to 43 |
+| 27 | One short set of instructions for Claude Code, Codex, Pi and all three Gemini accounts | done | one file; Claude Code, Codex, Pi, Gemini and Cursor point at it. Codex confirmed it reads it, the others were checked by path only |
+| 28 | Archive useless skills | done | about 196 moved to `~/.agents/skills-archive`, 16 left, nothing deleted |
+| 29 | A new thread in homelab, here, or the parent folder knows what to pick up | done | a short map in each folder and a PICKUP.md in each project |
+| 30 | Homelab docs current, short, synced | done | cut, corrected, committed, and copied to the Air by the hook |
+| 31 | Big illustrated Pebble-style HTML guide to everything | todo |  |
+| 32 | Gemini Neon audits, consults and builds along the way | partly | design consult and icons done; the final audit hit its usage limit |
+| 33 | Keep this file; verify everything | done | this file |
 
 ## 29 Dec 2026, evening: asked while it was being built
 | # | Asked | State | Checked by |
 |---|---|---|---|
 | 34 | Switch off single calendars (the Arabic one, holidays), keep birthdays | done | real calendars: gone from the month, birthdays still there |
-| 35 | Model picker, reasoning, context and cost for Pi and Hermes | todo | |
-| 36 | ⌥E toggles the app, like the terminal and Beeper | todo | |
-| 37 | Both sidebars slide in and out | todo | |
-| 38 | Click paths in Notes; go up and down folders quickly | todo | |
-| 39 | Pick several categories at once | todo | |
-| 40 | Friendlier in general | todo | |
-| 41 | A Tumblr view | todo | |
-| 42 | It lives in a hidden tab called Vault: hotkey only, fingerprint, password, encrypted, private notes too | todo | |
-| 43 | Posts grow: add context to a post later, from the ChatGPT megathread and its forks | todo | |
-| 44 | Holding ⌘ shows the numbers and letters on the things they open | todo | |
+| 35 | Model picker, reasoning, context and cost for Pi and Hermes | done | picked another model for each, asked it something, and it answered as that model with context and cost shown |
+| 36 | ⌥E toggles the app, like the terminal and Beeper | partly | set in Raymarch the way Beeper is; the press itself needs a human |
+| 37 | Both sidebars slide in and out | done | caught mid-slide in screenshots |
+| 38 | Click paths in Notes; go up and down folders quickly | done | clicked paths in reading and writing; ⌘⇧E, `-` and ⌫ went up and down |
+| 39 | Pick several categories at once | done | three at once, and the top bar says so while the sidebar is shut |
+| 40 | Friendlier in general | partly | add button, plainer words, Settings no longer lets keys through to hidden tasks. Yours to judge |
+| 41 | A Tumblr view | done | made-up blog with pictures, tags and a map of the days; posts stay unread by any agent |
+| 42 | It lives in a hidden tab called Vault: hotkey only, fingerprint, password, encrypted, private notes too | partly | password, encryption, locking, delete and undo all seen; no readable trace left on disk after moving a note in. The fingerprint needs yours |
+| 43 | Posts grow: add context to a post later, from the ChatGPT megathread and its forks | partly | seen with a made-up export with forks. Needs your real ChatGPT export |
+| 44 | Holding ⌘ shows the numbers and letters on the things they open | done | ⌘ held for a moment shows them |

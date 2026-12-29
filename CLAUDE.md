@@ -1,3 +1,5 @@
+> **This describes v1, the web app.** The app in use now is bedroq: `native/AGENTS.md`.
+
 # teauxdeaux — conventions and hard-won facts
 
 > Full feature spec: [`docs/SPEC.md`](docs/SPEC.md) ·

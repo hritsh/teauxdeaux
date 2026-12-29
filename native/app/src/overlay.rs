@@ -424,7 +424,7 @@ impl Tdx {
             time += &format!("{}started {}", if time.is_empty() { "" } else { " · " }, short_date(&chrono::DateTime::from_timestamp_millis(s).unwrap_or_default().with_timezone(&chrono::Local).date_naive().to_string(), &self.today));
         }
         let (icon, colour) = self.face(&i);
-        let cat = self.b.cat(&i).map(|c| c.1.to_string()).unwrap_or_default() + if i.auto { "  (guessed)" } else { "" };
+        let cat = self.b.cat(&i).map(|c| c.1.to_string() + if i.auto { "  (guessed)" } else { "" }).unwrap_or_default();
         let kids = self.b.children.get(&i.id).cloned().unwrap_or_default();
         let adding = self.edit == Some(Edit::Sub(i.id.clone()));
         let body = d.body.read(cx).value().to_string();

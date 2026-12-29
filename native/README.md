@@ -1,49 +1,94 @@
-# teauxdeaux, native
+# bedroq
 
-One place for to-dos, ideas, notes and things to read. Rust + GPUI on the Mac, a small Rust hub on the Air. v1 (the web app in the folder above) is separate and untouched.
+Tasks, notes, canvases, calendar, and two agents, in one Mac window. Rust and GPUI, no web view, nothing running when nothing happens. A small hub on the Air syncs it and connects Hermes, the watch and TickTick.
 
-| Part | What |
+![The board](docs/shots/board.webp)
+
+(Every picture here is made-up data.)
+
+| Folder | What |
 |---|---|
-| `core/` | storage, rules, date parsing, ramble splitter, sync, TickTick, document import |
-| `cli/` | `tdx`: everything from the terminal, and `tdx serve`, the hub |
-| `app/` | the window. Every shortcut is in `src/keys.rs`; press `?` in the app |
-| `deploy/` | the Air's LaunchAgent, `tdx-capture` (watch to list), the Hermes skill |
-| `integrations/` | Raymarch commands and the SketchyBar dot |
+| `core/` | storage, rules, dates, sync, the notes folder, search, canvas files, the Vault's encryption, Tumblr, TickTick |
+| `app/` | the window. Every shortcut is in `src/keys.rs` |
+| `cli/` | `tdx` (also `bedroq`): everything from the terminal, and `tdx serve`, the hub |
+| `helper/` | Swift, for what only Apple offers: on-device labels, meaning search, calendar, Touch ID |
+| `deploy/`, `integrations/` | the Air (hub, watch capture, Hermes skill); Raymarch and SketchyBar |
+| `docs/views/` | the LeetCode and job trackers, as Markdown you can copy |
+
+`REQUESTS.md` is what was asked for and whether it was seen working. `CHANGELOG.md` is what changed. `PICKUP.md` is where work stopped.
+
+## Build
 
 ```sh
-cargo test -p tdx-core
-./bundle.sh && ditto teauxdeaux.app /Applications/teauxdeaux.app      # quit the app first
-scp teauxdeaux.app/Contents/MacOS/tdx air:.local/bin/tdx.new           # then mv it over tdx and
-ssh air 'mv ~/.local/bin/tdx.new ~/.local/bin/tdx; launchctl kickstart -k gui/$(id -u)/com.hritish.teauxdeaux-hub'
-GPUI_KIT_DRIVER=stdin TDX_DIR=<copy of data> target/debug/teauxdeaux   # scripted UI, needs --features driver
+cargo test --workspace
+sh bundle.sh install          # builds, signs, replaces /Applications/bedroq.app, starts it
+sh deploy/air.sh              # then the same tdx and the Hermes skill on the Air
 ```
+
+To drive the window from a script, with made-up data:
+`cargo build -p bedroq --features driver`, then `GPUI_KIT_DRIVER=stdin TDX_DIR=<folder> target/debug/bedroq` and send lines like `key cmd-1`, `click 400 95`, `wait 300`, `screenshot /tmp/a.png`.
+
+## Where everything lives
+
+| What | Where |
+|---|---|
+| Tasks, scratchpad, layout | `~/.config/teauxdeaux/native/` (`TDX_DIR` overrides). The folder keeps its old name so nothing had to move |
+| Notes and canvases | `~/Documents/Obsidian Vault` itself, as ordinary files. A file called `vault` in the data folder can name another path |
+| Pictures | named by their hash, shrunk to WebP, kept on the Air and fetched when needed |
+| The Vault | encrypted rows in the same database, so they sync and back up, but the hub, the agents and a stolen disk see only noise |
+| Older versions of notes | `versions/` |
+| Keys and tokens | the Keychain, or files only you can read. Never in here |
+
+`tdx backup <file>` makes a safe copy of the database; copying a live `tdx.db` does not.
 
 ## How it works
 
-- **Data** is in `~/.config/teauxdeaux/native/` (`TDX_DIR` overrides). SQLite, plus images named by their hash. `tdx backup <file>` makes a safe copy; copying a live `tdx.db` does not.
-- **An item is not its position.** Where a task sits (day, list, floating spot, span) is a separate row, so TickTick or a tag never moves your layout.
-- **Sync** sends changed fields, newest wins per field. A Mac holds one request open and the hub answers when something changes, so there is no polling. Deletes are flags, which is also how undo works.
-- **Days are plain dates**, never timestamps, so they do not shift between Dubai and Chicago. The app records the Mac's timezone and the Air uses it for "tomorrow".
-- **Captures** keep the exact words and a stable id, so a retry adds nothing. Rules split first. Hermes improves long rambles only if nobody touched the pieces.
-- **Pi** can look, and propose changes. Nothing applies until you approve. It never sees private items.
-- **Imported documents** are cleaned and shown as text and pictures. Nothing in them runs.
+- **An item is not its position.** Where a task sits (day, list, free spot, span) is a separate row, so TickTick or a category never moves your layout.
+- **Sync** sends changed fields and the newest wins per field. The Mac holds one request open and the hub answers when something changes, so there is no polling. Deletes are flags, which is also how undo works.
+- **Notes are never overwritten blindly.** If a file changed elsewhere, changes in different places are merged; in the same place, both are kept and you choose.
+- **Days are plain dates**, so nothing shifts between time zones.
+- **Labels** come from Apple's on-device model. One you chose is never changed.
+- **Search** is words plus meaning, on this Mac, over tasks and notes.
+- **Pi and Hermes** see what is ticked above the box: the view, the selected task or note, the next days. Pi proposes changes and nothing happens until you approve. Pick the model, effort and see context and cost at the top of the panel.
+- **Captures** (watch, Hermes, Raymarch) keep the exact words and a stable id, so a retry adds nothing.
 
-## Decisions
+## What agents never see
 
-- Notes that should outlive this app stay as Markdown in Obsidian. This syncs its own data because per-field merging beats conflict copies.
-- TickTick is a mirror for the phone widget, limited to its own list "teauxdeaux". No webhooks exist, so the hub checks every 3 minutes, and 8 seconds after a change here.
-- "Doing" time on the Kanban and focus-timer time are different numbers on purpose.
+1. The Vault: encrypted, no way in without the password or your finger.
+2. Notes and folders listed in Settings, Private, and any note with `private: true` at its top. They open with Touch ID.
+3. Notes with `agents: no` at the top. They open normally.
+4. Tasks marked private.
+
+Some free models keep what they are sent. The panel warns when one is picked.
+
+## The Vault
+
+⌘⇧V is the only way in. The first time it asks for a password; after that a fingerprint is enough. **Nobody can reset the password.** It locks when you go to another view, and a minute after you go to another app.
+
+- **Blog**: `tdx tumblr <blog>` asks for the app's key, and for a private blog the secret. Posts are copied in when the Vault opens. Bedroq never posts.
+- **Chats**: ChatGPT, Settings, Data controls, Export. Pick the zip under Chats and choose which conversations to keep, forks included. Delete the zip afterwards.
+- **Notes**: private notes. "Move this note into the Vault" encrypts an existing one and removes the readable copy.
+- Add to any post later; passages from chats that belong to a post are linked both ways.
+
+## Views made from Markdown
+
+A note with `bedroq: view` at its top describes a table, board or review deck over other notes, in Obsidian's Bases syntax. Copy one from `docs/views/`, or run "LeetCode tracker" from ⌘K. Each row is a note, so changing a cell changes a line at the top of that note.
+
+## TickTick
+
+A mirror for the phone, limited to its own list "teauxdeaux". TickTick has no webhooks, so the hub checks every 3 minutes, and 8 seconds after a change here. TickTick web app, Settings, Account, API Token, copy it, then:
+`pbpaste | ssh air 'umask 077; cat > ~/.config/teauxdeaux/native/ticktick.token'`. To stop, delete that file.
 
 ## Known limits
 
 - The scratchpad syncs as one document: type in it on two Macs at once and the last one wins.
-- Subtasks do not go to TickTick. Moving a task to another TickTick list counts as deleting it here (undo brings it back). Reopening a finished task makes a new one there.
+- Notes reach the phone only while Obsidian is open on this Mac, because its LiveSync plugin does that part.
+- Subtasks do not go to TickTick. Moving a task to another TickTick list counts as deleting it here (undo brings it back).
+- Calendar events are read only.
+- Canvas files keep to Obsidian's format, so anything it cannot store is not offered.
 
-## TickTick setup
+## Going back
 
-TickTick web app > Settings > Account > API Token, copy it, then on the Pro:
-`pbpaste | ssh air 'umask 077; cat > ~/.config/teauxdeaux/native/ticktick.token'`. To stop, delete that file.
+Before 3.0: quit bedroq, put back the app and `tdx-before-bedroq-*.db` from `~/.config/teauxdeaux/native/backups/`. Integrations as they were are in the same folder. Notes need nothing: they are your own files.
 
-## Going back to v1
-
-v1's code and `~/.config/teauxdeaux/data.db` were never changed; just run it. To remove this one: delete `/Applications/teauxdeaux.app`, `~/.local/bin/tdx`, `~/.config/raymarch/commands/teaux-*.lua`, the two `teauxdeaux` spots in `sketchybarrc`. On the Air: `launchctl bootout gui/$(id -u)/com.hritish.teauxdeaux-hub`, `tailscale serve --https=7879 off`, and restore the two files in `~/.hermes/backups/teauxdeaux-20261228-102847/`.
+To the web app before that: it is in the folder above, untouched, with its own `~/.config/teauxdeaux/data.db`. On the Air: `launchctl bootout gui/$(id -u)/com.hritish.teauxdeaux-hub`, then `tailscale serve --https=7879 off`.
