@@ -19,11 +19,21 @@ pub struct Event {
     pub at: String,
     pub until: String,
     pub calendar: String,
+    /// Its account and name, which is what hiding goes by.
+    pub cal: String,
     /// A birthday or a holiday: worth knowing, not worth a row.
     pub quiet: bool,
     pub color: String,
     pub place: String,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Cal {
+    pub key: String,
+    pub name: String,
+    pub account: String,
+    pub color: String,
 }
 
 pub struct Helper {
@@ -67,9 +77,9 @@ impl Helper {
     }
 
     /// Events between two days, from the Mac's own Calendar. Asks for permission once.
-    pub fn events(&mut self, from: &str, to: &str) -> Result<Vec<Event>> {
+    pub fn events(&mut self, from: &str, to: &str) -> Result<(Vec<Event>, Vec<Cal>)> {
         let v = self.ask(json!({"op": "events", "from": from, "to": to}))?;
-        Ok(serde_json::from_value(v["events"].clone())?)
+        Ok((serde_json::from_value(v["events"].clone())?, serde_json::from_value(v["calendars"].clone())?))
     }
 
     pub fn unlock(&mut self, why: &str) -> Result<()> {

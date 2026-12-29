@@ -6,7 +6,7 @@ use chrono::{Datelike, Duration as Days, NaiveDate};
 use gpui_kit::{component::input::{InputEvent, InputState, TextareaState}, *};
 use serde_json::json;
 use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, time::{Duration, Instant}};
-use tdx_core::{helper::Event, hub::Hub, index::Hit, vault::{File, Vault}, model::*, parse, poke, reader, store::{Store, data_dir}, v1};
+use tdx_core::{helper::{Cal, Event}, hub::Hub, index::Hit, vault::{File, Vault}, model::*, parse, poke, reader, store::{Store, data_dir}, v1};
 
 pub const STAGE: &str = "stage";
 pub const QUAD: &str = "quad";
@@ -154,7 +154,7 @@ pub enum Msg {
     Indexed,
     Found(u64, Vec<Hit>),
     Links(String, Vec<String>),
-    Events(std::result::Result<Vec<Event>, String>),
+    Events(std::result::Result<(Vec<Event>, Vec<Cal>), String>),
     /// Run a command once the window is free.
     Go(String),
     Hermes(crate::agent::Say),
@@ -181,6 +181,9 @@ pub struct Tdx {
     pub settle: Option<(String, Instant, f32, f32)>,
     pub own: Own,
     pub events: Vec<Event>,
+    /// Every event and calendar, the hidden ones too.
+    pub all_events: Vec<Event>,
+    pub cals: Vec<Cal>,
     pub events_note: Option<String>,
     pub files: Vec<File>,
     pub vault: Option<Vault>,
@@ -375,7 +378,7 @@ impl Tdx {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
             store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, lay: Layout::load(),
             motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
-            events: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
+            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, doc_raw: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
@@ -524,7 +527,7 @@ impl Tdx {
             self.cur.item = None;
         }
         self.label();
-        cx.notify();
+        self.sift(cx);
     }
 
     /// Points still to go for something that began at `t`, asking for another frame if any.
@@ -608,11 +611,11 @@ impl Tdx {
             Msg::Go(c) => self.run(&c, window, cx),
             Msg::Hermes(s) => self.hermes_said(s, cx),
             Msg::Links(p, v) => self.got_links(p, v, cx),
-            Msg::Events(Ok(v)) => {
+            Msg::Events(Ok((v, cals))) => {
                 self.events_note = None;
-                if self.events != v {
-                    self.events = v;
-                    cx.notify();
+                if self.all_events != v || self.cals != cals {
+                    (self.all_events, self.cals) = (v, cals);
+                    self.sift(cx);
                 }
             }
             Msg::Events(Err(e)) => {
@@ -620,6 +623,27 @@ impl Tdx {
                 cx.notify();
             }
         }
+    }
+
+    fn sift(&mut self, cx: &mut Context<Self>) {
+        // TickTick puts its tasks on a calendar too. The ones already here as tasks are not shown twice.
+        let twin = |e: &Event| e.calendar.contains("TickTick") && self.b.items.values().any(|i| i.is_task() && i.title.trim() == e.title.trim());
+        let v: Vec<Event> = self.all_events.iter().filter(|e| !self.lay.cals_off.contains(&e.cal) && !twin(e)).cloned().collect();
+        if v != self.events {
+            self.events = v;
+        }
+        cx.notify();
+    }
+
+    /// Show or hide one calendar, here only.
+    pub fn flip_cal(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.lay.cals_off.iter().any(|c| c == key) {
+            self.lay.cals_off.retain(|c| c != key);
+        } else {
+            self.lay.cals_off.push(key.into());
+        }
+        self.lay.save();
+        self.sift(cx);
     }
 
     pub fn sync(&self) {

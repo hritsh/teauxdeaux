@@ -68,14 +68,39 @@ impl Tdx {
         if e.url.starts_with("https://") || e.place.starts_with("https://") {
             m = m.menu("Open its link", run(format!("evlink:{}", e.id)));
         }
+        m = m.menu(format!("Hide “{}”", e.calendar), run(format!("evhide:{}", e.id)));
         m.menu("Open Calendar", run("evcal:")).show(at, window, cx);
+    }
+
+    /// Every calendar with a tick, and all of them at once.
+    fn cal_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut m = NativeMenu::new().menu(if self.lay.hide_events { "Show calendar events" } else { "Hide all calendar events" }, run("evall:")).separator();
+        for (i, c) in self.cals.iter().enumerate() {
+            m = m.menu_with_check(c.name.clone(), !self.lay.cals_off.contains(&c.key), run(format!("evcals:{i}")));
+        }
+        m.show(at, window, cx);
     }
 
     pub fn event_run(&mut self, verb: &str, id: &str, cx: &mut Context<Self>) {
         let e = self.events.iter().find(|e| e.id == id).cloned();
         match (verb, e) {
+            ("evall", _) => {
+                self.lay.hide_events = !self.lay.hide_events;
+                self.lay.save();
+                self.look(cx);
+                cx.notify()
+            }
+            ("evcals", _) => {
+                if let Some(c) = id.parse::<usize>().ok().and_then(|i| self.cals.get(i)) {
+                    self.flip_cal(&c.key.clone(), cx)
+                }
+            }
             ("evcal", _) => {
                 std::process::Command::new("open").args(["-a", "Calendar"]).spawn().ok();
+            }
+            ("evhide", Some(e)) => {
+                self.flip_cal(&e.cal, cx);
+                self.say(format!("“{}” is hidden. The eye on the month brings it back", e.calendar), cx);
             }
             ("evlink", Some(e)) => cx.open_url(if e.url.starts_with("https://") { &e.url } else { &e.place }),
             ("prep", Some(e)) => {
@@ -124,12 +149,7 @@ impl Tdx {
                     .child(chicago(self.month.format("%B %Y").to_string()).text_size(px(17.)).pl_2())
                     .child(div().flex_1())
                     .children(self.events_note.clone().map(|n| div().id("calnote").max_w(px(420.)).truncate().text_size(px(12.)).text_color(k.red).cursor_pointer().child(n).on_click(|_, _, cx| cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"))))
-                    .child(div().id("evs").flex().items_center().gap_1().px_2().py(px(3.)).cursor_pointer().hover(|d| d.bg(k.hover)).child(pix(if self.lay.hide_events { "eyeoff" } else { "eye" }, 16.)).child(chicago("Calendar events")).on_click(cx.listener(|t, _, _, cx| {
-                        t.lay.hide_events = !t.lay.hide_events;
-                        t.lay.save();
-                        t.look(cx);
-                        cx.notify()
-                    }))),
+                    .child(div().id("evs").flex().items_center().gap_1().px_2().py(px(3.)).cursor_pointer().hover(|d| d.bg(k.hover)).child(pix(if self.lay.hide_events { "eyeoff" } else { "eye" }, 16.)).child(chicago("Calendars")).on_click(cx.listener(|t, e: &ClickEvent, w, cx| t.cal_menu(e.position(), w, cx)))),
             )
             .child(div().flex().flex_none().h(px(22.)).border_b_1().border_color(k.rule).children(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| div().flex_1().px_2().text_color(k.soft).child(chicago(d)))))
             .child(

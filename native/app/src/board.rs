@@ -488,7 +488,7 @@ impl Tdx {
                 self.lay.save();
             }
             "nothing" => {}
-            "prep" | "evlink" | "evcal" => self.event_run(verb, arg, cx),
+            "prep" | "evlink" | "evcal" | "evcals" | "evall" | "evhide" => self.event_run(verb, arg, cx),
             "show" => {
                 self.toggle_cat(arg);
             }

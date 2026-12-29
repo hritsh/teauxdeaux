@@ -55,6 +55,8 @@ pub struct Layout {
     /// Categories not shown.
     pub hidden: Vec<String>,
     pub hide_events: bool,
+    /// Calendars not shown, as account/name.
+    pub cals_off: Vec<String>,
     pub haptics: bool,
     /// Notes open for reading instead of editing.
     pub reading: bool,
@@ -78,6 +80,7 @@ impl Default for Layout {
             day_w: 230.,
             hidden: vec![],
             hide_events: false,
+            cals_off: vec![],
             haptics: true,
             reading: false,
             vim: obsidian_vim(),

@@ -27,3 +27,4 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 [features]
 # Lets a test run drive the real window. Debug builds only.
 driver = ["gpui-kit/driver"]
+driver-in-release = ["driver", "gpui-kit/driver-in-release"]

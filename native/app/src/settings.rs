@@ -263,6 +263,33 @@ impl Tdx {
             })).into_any_element()
         };
         v.push(row("Calendar events", "Google and the rest, through the Mac's Calendar app. Read only.", flag("events", !self.lay.hide_events, cx, |l| l.hide_events = !l.hide_events)).into_any_element());
+        if !self.lay.hide_events && !self.cals.is_empty() {
+            v.push(
+                div()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(k.rule)
+                    .children(self.cals.iter().map(|c| {
+                        let (on, key) = (!self.lay.cals_off.contains(&c.key), c.key.clone());
+                        div()
+                            .id(SharedString::from(format!("cal-{}", c.key)))
+                            .h(px(26.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(k.hover))
+                            .when(!on, |d| d.text_color(k.faint))
+                            .child(pix(if on { "eye" } else { "eyeoff" }, 16.))
+                            .child(div().size(px(10.)).bg(k.solid(&c.color).0))
+                            .child(div().min_w_0().truncate().child(c.name.clone()))
+                            .child(div().text_size(px(12.)).text_color(k.faint).child(c.account.clone()))
+                            .on_click(cx.listener(move |t, _, _, cx| t.flip_cal(&key, cx)))
+                    }))
+                    .into_any_element(),
+            );
+        }
         v.push(row("Trackpad taps", "A small tap when a card lines up or lands", flag("haptics", self.lay.haptics, cx, |l| l.haptics = !l.haptics)).into_any_element());
         v.push(row("Day width", "Pinch the board, or ⌘+ and ⌘−", button("dayw".into(), format!("{:.0}", self.lay.day_w), false).on_click(cx.listener(|t, _, w, cx| {
             t.lay.day_w = 230.;

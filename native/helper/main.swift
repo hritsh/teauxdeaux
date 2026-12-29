@@ -59,6 +59,9 @@ func near(_ c: NSColor?) -> String {
     return names.min { abs($0.0 - h) < abs($1.0 - h) }!.1
 }
 
+/// What a calendar is called in the settings: two accounts can have one of the same name.
+func key(_ c: EKCalendar) -> String { "\(c.source?.title ?? "")/\(c.title)" }
+
 func events(_ from: String, _ to: String) async throws -> [String: Any] {
     guard try await calendars.requestFullAccessToEvents() else { return ["error": "Calendar access is off. Turn it on in System Settings, Privacy, Calendars."] }
     let day = DateFormatter(), time = DateFormatter()
@@ -67,7 +70,8 @@ func events(_ from: String, _ to: String) async throws -> [String: Any] {
     time.dateFormat = "HH:mm"
     guard let a = day.date(from: from), let b = day.date(from: to) else { return ["error": "bad dates"] }
     let found = calendars.events(matching: calendars.predicateForEvents(withStart: a, end: b, calendars: nil))
-    return ["events": found.filter { $0.status != .canceled }.map { e -> [String: Any] in
+    let all = calendars.calendars(for: .event).map { ["key": key($0), "name": $0.title, "account": $0.source?.title ?? "", "color": near($0.color)] }
+    return ["calendars": all, "events": found.filter { $0.status != .canceled }.map { e -> [String: Any] in
         let c = e.calendar!
         let name = c.title.lowercased()
         // An event that ends at midnight does not touch the day it ends on.
@@ -76,7 +80,7 @@ func events(_ from: String, _ to: String) async throws -> [String: Any] {
             "id": "\(e.calendarItemIdentifier)|\(day.string(from: e.startDate))", "title": e.title ?? "Busy",
             "day": day.string(from: e.startDate), "last": day.string(from: end),
             "at": e.isAllDay ? "" : time.string(from: e.startDate), "until": e.isAllDay ? "" : time.string(from: e.endDate),
-            "calendar": c.title, "quiet": c.type == .birthday || e.birthdayContactIdentifier != nil || name.contains("holiday") || name.contains("birthday"),
+            "calendar": c.title, "cal": key(c), "quiet": c.type == .birthday || e.birthdayContactIdentifier != nil || name.contains("holiday") || name.contains("birthday"),
             "color": near(c.color), "place": e.location ?? "", "url": e.url?.absoluteString ?? "",
         ]
     }]

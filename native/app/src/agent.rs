@@ -208,7 +208,7 @@ impl Tdx {
             Who::Error => div().my_1().p_2().border_1().border_color(k.red).text_color(k.red).child(t.clone()).into_any_element(),
             Who::Pi => {
                 let whole = t.clone();
-                div().id(("a", i)).group("a").py_1().child(docview::view(("say", i), t, k)).when(i < last || !busy, |d| {
+                div().id(("a", i)).group("a").py_1().child(docview::view(("say", i), &vault::to_markdown(&self.files, t), k)).when(i < last || !busy, |d| {
                     d.child(div().id("keep").flex().text_size(px(12.)).text_color(k.faint).cursor_pointer().hover(|d| d.text_color(k.ink)).child("Keep in vault").on_click(cx.listener(move |t, _, _, cx| t.keep(&whole, cx))))
                 }).into_any_element()
             }

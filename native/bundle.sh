@@ -1,26 +1,34 @@
 #!/bin/sh
-# Build a release teauxdeaux.app with the tdx CLI inside it, and sign it locally.
+# Build bedroq.app: the app, the `tdx` command and the Swift helper, signed on this Mac.
+# FEATURES=driver-in-release sh bundle.sh makes one that can be driven from stdin, for testing.
 set -eu
 cd "$(dirname "$0")"
-cargo build --release -p teauxdeaux -p tdx
-app=teauxdeaux.app/Contents
+BEDROQ_VERSION="3.0 ($(git rev-parse --short HEAD))" cargo build --release -p bedroq -p tdx ${FEATURES:+--features bedroq/$FEATURES}
+swiftc -O helper/main.swift -o target/bedroq-helper
+rm -rf bedroq.app
+app=bedroq.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
-cp target/release/teauxdeaux target/release/tdx "$app/MacOS/"
-[ -f icon.icns ] && cp icon.icns "$app/Resources/"
+cp target/release/bedroq target/release/tdx target/bedroq-helper "$app/MacOS/"
+cp icon.icns "$app/Resources/"
+[ -d docs/shots ] && cp -R docs/shots "$app/Resources/shots"
 cat > "$app/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.teauxdeaux</string>
-<key>CFBundleName</key><string>teauxdeaux</string>
-<key>CFBundleExecutable</key><string>teauxdeaux</string>
+<key>CFBundleIdentifier</key><string>com.hritish.bedroq</string>
+<key>CFBundleName</key><string>bedroq</string>
+<key>CFBundleExecutable</key><string>bedroq</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0</string>
+<key>CFBundleShortVersionString</key><string>3.0</string>
 <key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Your events are shown beside your tasks. bedroq never changes them.</string>
+<key>NSFaceIDUsageDescription</key><string>To open private notes.</string>
 </dict></plist>
 P
-codesign -f -s "${SIGN:-PopChat Local Signing}" "$app/MacOS/tdx" teauxdeaux.app
-echo "built $(pwd)/teauxdeaux.app"
+sign="${SIGN:-PopChat Local Signing}"
+codesign -f -s "$sign" "$app/MacOS/tdx" "$app/MacOS/bedroq-helper"
+codesign -f -s "$sign" bedroq.app
+echo "built $(pwd)/bedroq.app"
