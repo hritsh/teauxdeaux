@@ -1,5 +1,5 @@
 [package]
-name = "teauxdeaux"
+name = "bedroq"
 version.workspace = true
 edition.workspace = true
 
@@ -18,6 +18,11 @@ async-channel = "2"
 imagesize = "0.14"
 sha2 = "0.10"
 iana-time-zone = "0.1"
+serde = { version = "1", features = ["derive"] }
+regex = "1"
+image = { version = "0.25", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSHapticFeedback"] }
 
 [features]
 # Lets a test run drive the real window. Debug builds only.

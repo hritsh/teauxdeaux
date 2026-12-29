@@ -1,49 +1,96 @@
-//! The notebook look: paper, ink, one rule weight, flat tints. Two typefaces, no gradients.
+//! Pebble's look: a black bar, flat blocks of one strong colour, square corners. Colour
+//! always means something (a view, a category, today, late), so most of the screen is paper.
+//! Every pair of text and background here passes WCAG AA.
 
 use gpui_kit::{component::{Theme, ThemeMode}, *};
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub struct Ink {
     pub dark: bool,
     pub paper: Hsla,
+    /// Cards and panels.
+    pub sheet: Hsla,
+    pub hover: Hsla,
     pub ink: Hsla,
     pub soft: Hsla,
     pub faint: Hsla,
     pub rule: Hsla,
-    pub hover: Hsla,
     pub red: Hsla,
+    pub green: Hsla,
+    /// The top bar, black in both modes like the watch.
+    pub bar: Hsla,
+    /// The current view's colour, and the text that goes on it.
+    pub go: Hsla,
+    pub on_go: Hsla,
+    pub today: Hsla,
+}
+
+/// (name, solid, solid text, light tint, dark tint)
+const COLOURS: [(&str, u32, u32, u32, u32); 10] = [
+    ("red", 0xc92a1d, 0xffffff, 0xfde8e6, 0x3a1d1d),
+    ("orange", 0xf28522, 0x000000, 0xfdeedb, 0x382517),
+    ("yellow", 0xffdd33, 0x000000, 0xfef7cc, 0x332c12),
+    ("green", 0x49c74b, 0x000000, 0xe3f6e5, 0x183320),
+    ("cyan", 0x3cc7e8, 0x000000, 0xdff5fa, 0x143038),
+    ("blue", 0x0066cc, 0xffffff, 0xe3eefc, 0x182940),
+    ("purple", 0x6b34c9, 0xffffff, 0xefe8fc, 0x2a1f40),
+    ("pink", 0xe0559b, 0x000000, 0xfce8f2, 0x3a1c2c),
+    ("teal", 0x1a9a94, 0x000000, 0xddf3f1, 0x12302f),
+    ("slate", 0x4e525e, 0xffffff, 0xecece8, 0x25272e),
+];
+
+fn hex(c: u32) -> Hsla {
+    rgb(c).into()
+}
+
+/// Names the first version used for list colours.
+fn row(name: &str) -> Option<&'static (&'static str, u32, u32, u32, u32)> {
+    let n = match name {
+        "amber" => "yellow",
+        "sky" => "blue",
+        "mint" | "lime" => "green",
+        "violet" => "purple",
+        n => n,
+    };
+    COLOURS.iter().find(|c| c.0 == n)
 }
 
 impl Ink {
     pub fn of(cx: &App) -> Self {
         let dark = Theme::global(cx).mode.is_dark();
-        let c = |l: u32, d: u32| -> Hsla { rgb(if dark { d } else { l }).into() };
+        let c = |l: u32, d: u32| hex(if dark { d } else { l });
         Self {
             dark,
-            paper: c(0xffffff, 0x0b0b0c),
-            ink: c(0x000000, 0xffffff),
-            soft: c(0x5f5f5f, 0xa2a2a6),
-            faint: c(0x8f8f8f, 0x77777c),
-            rule: c(0xdcdcdc, 0x2c2c30),
-            hover: c(0xf1f1f1, 0x1b1b1e),
-            red: c(0xc4261d, 0xff7b72),
+            paper: c(0xf7f6f2, 0x111215),
+            sheet: c(0xffffff, 0x181a1f),
+            hover: c(0xefece6, 0x1f2229),
+            ink: c(0x111113, 0xf4f4f6),
+            soft: c(0x52525b, 0xa6a8b2),
+            faint: c(0x6e6e78, 0x808390),
+            rule: c(0xd8d6d0, 0x2d3039),
+            red: c(0xb3261a, 0xff8a7d),
+            green: c(0x1c7a35, 0x55c96e),
+            bar: c(0x111113, 0x000000),
+            go: c(0x0066cc, 0x4da3ff),
+            on_go: c(0xffffff, 0x000000),
+            today: hex(0xffdd33),
         }
     }
 
+    /// The same ink with a view's own accent.
+    pub fn accent(mut self, light: u32, dark: u32, on: u32) -> Self {
+        self.go = hex(if self.dark { dark } else { light });
+        self.on_go = hex(if self.dark { 0x000000 } else { on });
+        self
+    }
+
     pub fn tint(&self, name: &str) -> Option<Hsla> {
-        let (l, d) = match name {
-            "red" => (0xffe0de, 0x4a2523),
-            "orange" => (0xffe7cf, 0x4a3324),
-            "amber" => (0xfff3c4, 0x463d1c),
-            "lime" => (0xe9f5c9, 0x35401f),
-            "mint" => (0xd3f0dd, 0x1e4130),
-            "sky" => (0xd6e7fa, 0x1e3550),
-            "violet" => (0xe4dbfa, 0x33285a),
-            "pink" => (0xfbdcea, 0x47223a),
-            _ => return None,
-        };
-        Some(rgb(if self.dark { d } else { l }).into())
+        row(name).map(|r| hex(if self.dark { r.4 } else { r.3 }))
+    }
+
+    /// The full-strength colour and what can be read on it.
+    pub fn solid(&self, name: &str) -> (Hsla, Hsla) {
+        row(name).map_or((self.hover, self.ink), |r| (hex(r.1), hex(r.2)))
     }
 
     /// Point the component library at the same paper and ink.
@@ -55,12 +102,15 @@ impl Ink {
             t.colors.border = k.rule;
             t.colors.input = k.rule;
             t.colors.muted = k.hover;
-            t.colors.muted_foreground = k.soft;
-            t.colors.caret = k.ink;
-            t.colors.ring = k.ink;
-            t.colors.link = k.ink;
-            t.colors.link_hover = k.ink;
-            t.colors.popover = k.paper;
+            t.colors.muted_foreground = k.faint;
+            t.colors.caret = k.go;
+            t.colors.selection = k.go.opacity(0.28);
+            t.colors.primary = k.go;
+            t.colors.primary_foreground = k.on_go;
+            t.colors.ring = k.go;
+            t.colors.link = k.go;
+            t.colors.link_hover = k.go;
+            t.colors.popover = k.sheet;
             t.colors.table_head = k.hover;
             t.colors.table_head_foreground = k.ink;
             t.colors.table_row_border = k.rule;
@@ -75,6 +125,10 @@ impl Ink {
 
 pub const CHICAGO: &str = "ChicagoFLF";
 
+pub fn chicago(s: impl Into<SharedString>) -> Div {
+    div().font_family(CHICAGO).text_size(px(12.)).child(s.into())
+}
+
 pub fn fonts(cx: &App) {
     cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../fonts/ChicagoFLF.ttf"))]).ok();
 }
@@ -85,29 +139,33 @@ pub fn follow(window: &mut Window, cx: &mut App) {
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
 }
 
-/// PebbleOS's "moook": two frames of hesitation, a jump, then a 4px overshoot that
-/// settles. Stepped at 33 ms with nothing in between, as on the watch.
-pub const FRAME: Duration = Duration::from_millis(33);
-const STEPS: usize = 7;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
 
-/// Offset from rest along a journey of `d` pixels, or None once settled.
-pub fn moook(started: Instant, d: f32) -> Option<f32> {
-    let n = (started.elapsed().as_millis() / FRAME.as_millis()) as usize;
-    if n >= STEPS {
-        return None;
+    fn lum(c: u32) -> f32 {
+        let f = |s: u32| {
+            let v = ((c >> s) & 255) as f32 / 255.;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(16) + 0.7152 * f(8) + 0.0722 * f(0)
     }
-    let toward = |k: f32| d.signum() * d.abs().min(k);
-    Some(match n {
-        0 => d,
-        1 => d - toward(1.),
-        2 => d - toward(20.),
-        3 => -toward(4.),
-        4 => -toward(2.),
-        5 => -toward(1.),
-        _ => 0.,
-    })
-}
+    fn ratio(a: u32, b: u32) -> f32 {
+        let (a, b) = (lum(a).max(lum(b)), lum(a).min(lum(b)));
+        (a + 0.05) / (b + 0.05)
+    }
 
-pub fn settled(started: Instant) -> bool {
-    started.elapsed() > FRAME * STEPS as u32
+    #[test]
+    fn everything_can_be_read() {
+        for (n, solid, on, light, dark) in COLOURS {
+            assert!(ratio(solid, on) >= 4.5, "{n} solid {}", ratio(solid, on));
+            assert!(ratio(light, 0x52525b) >= 4.5 && ratio(dark, 0xa6a8b2) >= 4.5, "{n} tint");
+        }
+        for (text, papers) in [(0x6e6e78, [0xf7f6f2, 0xffffff]), (0xb3261a, [0xefece6, 0xf7f6f2]), (0x808390, [0x111215, 0x181a1f]), (0xff8a7d, [0x1f2229, 0x181a1f])] {
+            for p in papers {
+                assert!(ratio(text, p) >= 4.5, "{text:x} on {p:x} is {}", ratio(text, p));
+            }
+        }
+    }
 }

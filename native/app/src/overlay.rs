@@ -1,6 +1,6 @@
 //! Things that sit on top: the palette, the open task, the shortcuts, and Pi.
 
-use crate::{app::*, board::chicago, docview, keys::{KEYS, shown}, pi::Who, theme::*};
+use crate::{app::*, docview, keys::KEYS, pix::{self, tile}, theme::*};
 use gpui_kit::{component::input::{Input, Textarea}, prelude::FluentBuilder, *};
 use serde_json::json;
 use tdx_core::{model::*, parse};
@@ -9,12 +9,17 @@ pub struct Row {
     pub label: String,
     pub right: String,
     pub act: Act,
+    pub icon: Option<(String, Option<&'static str>)>,
 }
 
 #[derive(Clone)]
 pub enum Act {
     Cmd(&'static str),
     Open(String),
+    /// A note, by its path in the vault.
+    File(String),
+    Cat(String, Option<&'static str>),
+    Icon(String, String),
     Add(String),
     Tag(String, String, bool),
     When(String, parse::Parsed),
@@ -34,28 +39,57 @@ fn score(hay: &str, q: &str) -> Option<i32> {
 }
 
 impl Tdx {
+    fn file_row(&self, path: &str) -> Row {
+        let page = self.pages.iter().find(|p| p.0 == path);
+        let icon = page.map_or(if path.ends_with(".canvas") { "canvas" } else if self.shut_note(path) { "lock" } else { "doc" }, |p| &p.2);
+        let dir = path.rsplit_once('/').map_or("", |d| d.0);
+        Row { label: page.map_or(tdx_core::vault::stem(path), |p| &p.1).into(), right: if page.is_some() { "view".into() } else { dir.into() }, act: Act::File(path.into()), icon: Some((icon.into(), None)) }
+    }
+
     pub fn pal_rows(&self, cx: &App) -> Vec<Row> {
         let Some(p) = &self.pal else { return vec![] };
         let raw = self.input.read(cx).value().trim().to_string();
         let q = raw.to_lowercase();
-        let row = |label: String, right: String, act: Act| Row { label, right, act };
+        let row = |label: String, right: String, act: Act| Row { label, right, act, icon: None };
         match &p.kind {
             Pal::Commands => {
                 let mut v: Vec<(i32, Row)> = KEYS
                     .iter()
                     .filter(|k| !k.2.is_empty())
-                    .filter_map(|(c, _, name)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), shown(c), Act::Cmd(c)))))
+                    .filter_map(|(c, _, name, _)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
                 if !q.is_empty() {
                     for i in self.b.items.values() {
                         let s = score(&i.title, &q).or_else(|| (q.len() > 3 && i.body.to_lowercase().contains(&q)).then_some(3));
                         if let Some(s) = s {
                             let right = if !i.open() { "done".into() } else if let Some(d) = &i.due_date { short_date(d, &self.today) } else { i.kind.clone() };
-                            v.push((s - if i.open() { 0 } else { 40 }, row(i.title.clone(), right, Act::Open(i.id.clone()))));
+                            v.push((s - if i.open() { 0 } else { 40 }, Row { icon: Some(self.face(i)), ..row(i.title.clone(), right, Act::Open(i.id.clone())) }));
+                        }
+                    }
+                    for f in self.files.iter().filter(|f| !tdx_core::vault::is_image(&f.path)) {
+                        if let Some(s) = score(f.name(), &q) {
+                            v.push((s - 5, self.file_row(&f.path)));
+                        }
+                    }
+                    // What the words and the meaning found, once the background search answers.
+                    if self.find.1 == raw {
+                        for (n, h) in self.find.2.iter().enumerate() {
+                            let known = |a: &Act| matches!(a, Act::Open(i) if h.key.strip_prefix("item:") == Some(i)) || matches!(a, Act::File(p) if *p == h.key);
+                            if v.iter().any(|x| known(&x.1.act)) {
+                                continue;
+                            }
+                            match h.key.strip_prefix("item:") {
+                                Some(id) => {
+                                    if let Some(i) = self.b.item(id) {
+                                        v.push((45 - n as i32, Row { icon: Some(self.face(i)), ..row(i.title.clone(), "related".into(), Act::Open(id.into())) }));
+                                    }
+                                }
+                                None => v.push((45 - n as i32, Row { right: "inside".into(), ..self.file_row(&h.key) })),
+                            }
                         }
                     }
                     v.sort_by_key(|(s, r)| (-s, r.label.len(), r.label.clone()));
-                    v.truncate(12);
+                    v.truncate(14);
                     let pa = parse::parse(&raw, now_local());
                     let when = pa.date.map(|d| short_date(&d.to_string(), &self.today)).unwrap_or("inbox".into());
                     let at = pa.time.as_deref().map(|t| format!(" {}", parse::format_time(t))).unwrap_or_default();
@@ -64,6 +98,28 @@ impl Tdx {
                     v.insert(if strong { v.len() } else { 0 }, (0, row(format!("Add “{}”", pa.title), format!("{when}{at}"), Act::Add(raw))));
                 }
                 v.into_iter().map(|x| x.1).collect()
+            }
+            Pal::Files => {
+                let mut v: Vec<(i32, i64, Row)> = self.files.iter().filter(|f| !tdx_core::vault::is_image(&f.path)).filter_map(|f| Some((if q.is_empty() { 0 } else { score(f.name(), &q).or_else(|| score(&f.path, &q).map(|s| s - 30))? }, f.mtime, self.file_row(&f.path)))).collect();
+                v.sort_by_key(|x| (-x.0, -x.1));
+                v.truncate(12);
+                let mut v: Vec<Row> = v.into_iter().map(|x| x.2).collect();
+                if !q.is_empty() {
+                    v.push(row(format!("New note “{raw}”"), String::new(), Act::File(format!("+{raw}"))));
+                }
+                v
+            }
+            Pal::Category(id) => {
+                let now = self.b.item(id).and_then(|i| self.b.cat(i)).map(|c| c.0);
+                CATS.iter()
+                    .filter(|c| q.is_empty() || c.1.to_lowercase().contains(&q))
+                    .map(|c| Row { icon: Some((c.3.into(), Some(c.2))), ..row(c.1.into(), if now == Some(c.0) { "✓".into() } else { String::new() }, Act::Cat(id.clone(), Some(c.0))) })
+                    .chain([row("None".into(), String::new(), Act::Cat(id.clone(), None))])
+                    .collect()
+            }
+            Pal::Icon(id) => {
+                let col = self.b.item(id).and_then(|i| self.b.cat(i)).map(|c| c.2);
+                pix::names().into_iter().filter(|n| q.is_empty() || n.contains(&q)).map(|n| Row { icon: Some((n.into(), col)), ..row(n.into(), String::new(), Act::Icon(id.clone(), n.into())) }).collect()
             }
             Pal::Tag(id) => {
                 let on: Vec<String> = self.b.tags(id).iter().map(|l| l.id.clone()).collect();
@@ -136,6 +192,16 @@ impl Tdx {
                 self.cur.item = Some(id.clone());
                 self.open(&id, window, cx)
             }
+            Act::File(p) => match p.strip_prefix('+') {
+                Some(name) => self.new_note(name, window, cx),
+                None => self.open_file(&p, window, cx),
+            },
+            Act::Cat(id, c) => {
+                self.act(cx, |s| s.set_category(&id, c));
+            }
+            Act::Icon(id, n) => {
+                self.act(cx, |s| s.edit(&id, "icon", &[("icon", json!(n))]));
+            }
             Act::Add(t) => {
                 let p = parse::parse(&t, now_local());
                 if let Some(id) = self.act(cx, |s| s.quick_add(&t)) {
@@ -183,8 +249,8 @@ impl Tdx {
         // Tall lists scroll by keeping the selected row inside a 12-row window.
         let from = sel.saturating_sub(11);
         let title = match &p.kind {
-            Pal::Commands => None,
-            Pal::Tag(i) | Pal::When(i) | Pal::Deadline(i) | Pal::Estimate(i) => self.b.item(i).map(|i| i.title.clone()),
+            Pal::Commands | Pal::Files => None,
+            Pal::Tag(i) | Pal::When(i) | Pal::Deadline(i) | Pal::Estimate(i) | Pal::Category(i) | Pal::Icon(i) => self.b.item(i).map(|i| i.title.clone()),
         };
         Some(
             div()
@@ -200,9 +266,10 @@ impl Tdx {
                         .left(px(x))
                         .top(px(y))
                         .w(px(w))
-                        .bg(k.paper)
+                        .bg(k.sheet)
                         .border_2()
                         .border_color(k.ink)
+                        .shadow_lg()
                         .occlude()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .capture_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
@@ -229,10 +296,12 @@ impl Tdx {
                                 .flex()
                                 .gap_3()
                                 .cursor_pointer()
-                                .when(i == sel, |d| d.bg(k.ink).text_color(k.paper))
+                                .items_center()
+                                .when(i == sel, |d| d.bg(k.go).text_color(k.on_go))
                                 .when(i != sel, |d| d.hover(|d| d.bg(k.hover)))
+                                .children(r.icon.map(|(n, c)| tile(&n, c, 20., k)))
                                 .child(div().flex_1().min_w_0().truncate().child(r.label))
-                                .child(div().flex_none().text_color(if i == sel { k.paper } else { k.soft }).child(r.right))
+                                .child(div().flex_none().text_color(if i == sel { k.on_go } else { k.soft }).child(r.right))
                                 .on_click(cx.listener(move |t, _, w, cx| t.pal_pick(act.clone(), w, cx)))
                         })),
                 )
@@ -272,7 +341,7 @@ impl Tdx {
                 .hover(|d| d.bg(k.hover))
                 .child(div().w(px(80.)).flex_none().text_color(k.soft).child(name))
                 .child(div().flex_1().min_w_0().when(v.is_empty(), |d| d.text_color(k.faint)).child(if v.is_empty() { "–".into() } else { v }))
-                .child(div().text_color(k.faint).child(shown(cmd)))
+                .child(div().text_color(k.faint).child(self.key(cmd)))
                 .on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
         };
         let when = match (&i.due_date, &i.due_time, &i.daypart) {
@@ -283,13 +352,14 @@ impl Tdx {
         };
         let running = self.b.running.as_ref().is_some_and(|r| r.0 == i.id);
         let ms = self.b.focus_ms(&i.id);
-        let since: Option<i64> = self.store.conn.query_row("SELECT at FROM stage_log WHERE item_id=?1 AND stage='doing' AND deleted_at IS NULL ORDER BY at LIMIT 1", [&i.id], |r| r.get(0)).ok();
-        let raw: Option<String> = self.store.conn.query_row("SELECT text FROM capture WHERE id=(SELECT capture_id FROM item WHERE id=?1)", [&i.id], |r| r.get(0)).ok();
+        let (since, raw) = (d.since, d.raw.clone());
         let mut time = if running { format!("{} focused, running", clock(ms)) } else if ms > 0 { format!("{} focused", clock(ms)) } else { String::new() };
         if let Some(s) = since {
             // Elapsed is not effort, so the two never share a number.
             time += &format!("{}started {}", if time.is_empty() { "" } else { " · " }, short_date(&chrono::DateTime::from_timestamp_millis(s).unwrap_or_default().with_timezone(&chrono::Local).date_naive().to_string(), &self.today));
         }
+        let (icon, colour) = self.face(&i);
+        let cat = self.b.cat(&i).map(|c| c.1.to_string()).unwrap_or_default() + if i.auto { "  (guessed)" } else { "" };
         let kids = self.b.children.get(&i.id).cloned().unwrap_or_default();
         let adding = self.edit == Some(Edit::Sub(i.id.clone()));
         let body = d.body.read(cx).value().to_string();
@@ -302,13 +372,13 @@ impl Tdx {
                 .right_0()
                 .w(px(460.))
                 .occlude()
-                .bg(k.paper)
+                .bg(k.sheet)
                 .border_l_2()
                 .border_color(k.ink)
                 .flex()
                 .flex_col()
                 .child(
-                    div().px_2().pt_2().flex().items_center().gap_1().when(i.is_task(), |d| d.child(div().pl_1().child(self.circle(&i, k, cx)))).child(div().flex_1().child(Input::new(&d.title).appearance(false).bordered(false).text_size(px(17.)))).child(
+                    div().px_2().pt_2().flex().items_center().gap_1().child(div().id("face").cursor_pointer().child(tile(&icon, colour, 40., k)).on_click(cx.listener(|t, _, w, cx| t.run("icon", w, cx)))).when(i.is_task(), |d| d.child(div().pl_1().child(self.check(&i, k.soft, k, cx)))).child(div().flex_1().child(Input::new(&d.title).appearance(false).bordered(false).text_size(px(17.)))).child(
                         div().id("close").px_2().cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child("×").on_click(cx.listener(|t, _, w, cx| t.close_detail(w, cx))),
                     ),
                 )
@@ -318,9 +388,10 @@ impl Tdx {
                         .child(fact("Deadline", i.deadline.as_ref().map(|d| short_date(d, &self.today)).unwrap_or_default(), "deadline", cx))
                         .child(fact("Estimate", i.estimate.map(|e| clock(e * 60_000)).unwrap_or_default(), "estimate", cx))
                         .child(fact("Time", time, "timer", cx))
+                        .child(fact("Category", cat, "category", cx))
                         .child(fact("Lists", self.b.tags(&i.id).iter().map(|l| l.name.clone()).collect::<Vec<_>>().join(", "), "tag", cx))
                         .child(fact("Subtasks", kids.len().checked_sub(1).map(|n| (n + 1).to_string()).unwrap_or_default(), "sub", cx))
-                        .children(kids.iter().filter_map(|c| self.b.item(c)).map(|c| div().px_3().pl(px(105.)).py(px(2.)).flex().gap_2().child(self.circle(c, k, cx)).child(div().text_color(if c.open() { k.ink } else { k.faint }).child(c.title.clone()))))
+                        .children(kids.iter().filter_map(|c| self.b.item(c)).map(|c| div().px_3().pl(px(105.)).py(px(2.)).flex().gap_2().child(self.check(c, k.soft, k, cx)).child(div().text_color(if c.open() { k.ink } else { k.faint }).child(c.title.clone()))))
                         .when(adding, |d| d.child(div().px_3().pl(px(105.)).child(Input::new(&self.input).appearance(false).bordered(false).h(px(22.))))),
                 )
                 .child(
@@ -344,61 +415,5 @@ impl Tdx {
                 .children(raw.filter(|r| r.trim() != i.title).map(|r| div().id("raw").max_h(px(120.)).overflow_y_scroll().px_3().py_2().border_t_1().border_color(k.rule).text_color(k.soft).text_size(px(12.5)).child(chicago("As you said it")).child(r)))
                 .into_any_element(),
         )
-    }
-
-    pub fn render_help(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows: Vec<_> = KEYS.iter().filter(|r| !r.1.is_empty() && !r.2.is_empty()).collect();
-        let half = rows.len().div_ceil(2);
-        let col = |r: &[&(&'static str, &'static str, &'static str)]| {
-            div().flex_1().children(r.iter().map(|r| div().flex().gap_3().py(px(2.)).child(div().w(px(110.)).flex_none().child(r.1.split_whitespace().map(|k| k.replace("cmd-", "⌘").replace("ctrl-", "⌃").replace("shift-", "⇧").replace("backspace", "⌫")).collect::<Vec<_>>().join("  "))).child(div().text_color(k.soft).child(r.2))))
-        };
-        div().id("help-veil").absolute().size_full().occlude().flex().items_center().justify_center().on_click(cx.listener(|t, _, w, cx| t.escape(w, cx))).child(
-            div().w(px(820.)).p_5().bg(k.paper).border_2().border_color(k.ink).child(chicago("Shortcuts").text_size(px(15.)).pb_3()).child(div().flex().gap_6().child(col(&rows[..half])).child(col(&rows[half..]))).child(
-                div().pt_3().text_color(k.soft).child("hjkl or arrows move. Hold ⌥ while dropping a card on a day to float it. Drag a card's right edge to stretch it over more days."),
-            ),
-        )
-    }
-
-    // ---- pi ---------------------------------------------------------------------------------
-
-    pub fn render_pi(&self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let small = |name: &'static str, f: fn(&mut Tdx, &mut Context<Tdx>), cx: &mut Context<Self>| {
-            div().id(name).px_2().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(name)).on_click(cx.listener(move |t, _, _, cx| {
-                f(t, cx);
-                cx.notify()
-            }))
-        };
-        let log = self.pi.log.iter().enumerate().map(|(n, (who, t))| match who {
-            Who::Me => div().my_2().px_2().py_1().bg(k.hover).child(t.clone()).into_any_element(),
-            Who::Pi => div().my_2().child(docview::view(("pi", n), t, k)).into_any_element(),
-            Who::Tool => div().text_size(px(12.)).text_color(k.soft).child(t.clone()).into_any_element(),
-            Who::Error => div().my_1().text_color(k.red).child(t.clone()).into_any_element(),
-        });
-        let log: Vec<_> = log.collect();
-        div()
-            .w(px(340.))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(k.ink)
-            .flex()
-            .flex_col()
-            .child(
-                div().px_2().py_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(k.rule).child(chicago("Pi")).child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(k.soft).child(self.pi.model.clone()))
-                    .when(self.pi.busy, |d| d.child(small("Stop", |t, _| t.pi.stop(), cx)))
-                    .when(!self.pi.busy && !self.pi.log.is_empty(), |d| d.child(small("Clear", |t, _| t.pi.reset(), cx))),
-            )
-            .child(
-                div().id("pi-log").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.pi_scroll).px_3().py_1().children(log)
-                    .when(self.pi.log.is_empty(), |d| d.child(div().text_color(k.soft).py_2().child("Ask what to do next, or to tidy the list. Every change is shown to you before it happens, and ⌘Z undoes it.")))
-                    .when(self.pi.busy && self.pi.ask.is_none(), |d| d.child(div().text_color(k.faint).child("…"))),
-            )
-            .children(self.pi.ask.as_ref().map(|(_, title, what)| {
-                div().flex_none().p_3().border_t_2().border_color(k.ink).child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-                    .child(div().id("what").max_h(px(260.)).overflow_y_scroll().py_2().text_size(px(12.5)).children(what.lines().map(|l| div().child(l.to_string()))))
-                    .child(div().flex().gap_2().child(small("Do it", |t, _| t.pi.answer(true), cx)).child(small("No", |t, _| t.pi.answer(false), cx)))
-            }))
-            .child(div().flex_none().border_t_1().border_color(k.ink).p_1().child(Textarea::new(&self.pi_input).appearance(false).bordered(false)))
-            .when(self.pi.may_log(), |d| d.child(div().flex_none().px_3().pb_1().text_size(px(11.)).text_color(k.soft).child("Free model: its host may keep what you send. Private items are never included.")))
     }
 }

@@ -110,14 +110,52 @@ pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
         .style(TextViewStyle::default().paragraph_gap(rems(0.7)))
         .image_source(|src| {
             // Anything not saved locally stays a dead link: opening a note must not phone home.
-            let ok = valid_blob(src.as_ref());
-            ImageSource::from(if ok { blob_dir().join(src.as_ref()) } else { std::path::PathBuf::from("/dev/null") })
+            ImageSource::from(local(src.as_ref()).unwrap_or_else(|| "/dev/null".into()))
         })
-        .on_link_click(|url, _, _, cx| {
-            if url.starts_with("https://") || url.starts_with("http://") {
+        .on_link_click(|url, _, window, cx| {
+            if let Some(p) = url.strip_prefix("note:") {
+                window.dispatch_action(crate::keys::run(format!("goto:{}", percent(p))), cx);
+            } else if url.starts_with("https://") || url.starts_with("http://") {
                 cx.open_url(url);
             }
         })
+}
+
+/// Where a picture named in a document is, if it is ours: a saved blob, `vault:` a path in
+/// the vault, or `app:` something shipped with the app.
+pub fn local(src: &str) -> Option<std::path::PathBuf> {
+    if let Some(p) = src.strip_prefix("vault:") {
+        let p = percent(p);
+        return tdx_core::vault::Vault::open()?.at(&p).ok().filter(|_| tdx_core::vault::is_image(&p));
+    }
+    if let Some(p) = src.strip_prefix("docs/shots/") {
+        let me = std::env::current_exe().ok()?;
+        let dir = [me.parent()?.join("../Resources/shots"), concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/shots").into()].into_iter().find(|d| d.is_dir())?;
+        return Some(dir.join(std::path::Path::new(p).file_name()?));
+    }
+    if valid_blob(src) {
+        return Some(blob_dir().join(src));
+    }
+    // An ordinary Markdown picture: a path in the vault, never a web address.
+    let p = percent(src);
+    (tdx_core::vault::is_image(&p) && !p.contains(':')).then(|| tdx_core::vault::Vault::open()?.at(&p).ok()).flatten()
+}
+
+/// For a path inside a URL.
+pub fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Undo %20 and friends, which Markdown needs for paths with spaces.
+pub fn percent(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 struct InlineTex {

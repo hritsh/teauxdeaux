@@ -1,49 +1,125 @@
-//! The window frame, the card, the day timeline, the lists under it and the scratchpad.
+//! The window frame, the card, and the day timeline.
 
-use crate::{app::{*, View}, theme::*};
-use gpui_kit::{component::input::{Input, Textarea}, prelude::FluentBuilder, *};
-use tdx_core::{model::*, parse::format_time, reader::blob_dir};
+use crate::{app::{*, View}, keys::run, layout::*, motion::{Tap, slide}, pix::{pix, tile}, theme::*};
+use gpui_kit::{component::{input::Input, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use tdx_core::{helper::Event, model::*, parse::format_time, reader::blob_dir};
 
-/// The little sheet that follows the pointer during a drag.
+pub const HEAD: f32 = 36.;
+const LANE: f32 = 32.;
+/// How close an edge must be to line up, and how far it must be pulled to let go.
+const NEAR: f32 = 10.;
+const LOOSE: f32 = 18.;
+
+/// The card under the pointer, trailing it slightly. Over the board it draws nothing: the
+/// board shows the card where it would land.
 struct Ghost {
-    title: String,
+    card: Card,
+    icon: String,
+    colour: Option<&'static str>,
+    over: std::rc::Rc<std::cell::Cell<bool>>,
+    lag: Point<f32>,
+    last: Point<Pixels>,
 }
+
 impl Render for Ghost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.over.get() {
+            return div().into_any_element();
+        }
         let k = Ink::of(cx);
-        div().max_w(px(240.)).px_2().py_1().bg(k.paper).border_1().border_color(k.ink).text_color(k.ink).text_size(px(13.)).truncate().child(self.title.clone())
+        let now = window.mouse_position();
+        if !cx.reduce_motion() {
+            let pull = |l: f32, d: Pixels| ((l - f32::from(d)) * 0.72).clamp(-14., 14.);
+            self.lag = point(pull(self.lag.x, now.x - self.last.x), pull(self.lag.y, now.y - self.last.y));
+            if self.lag.x.abs() + self.lag.y.abs() > 0.4 {
+                window.request_animation_frame();
+            }
+        }
+        self.last = now;
+        div()
+            .pl(px(20. + self.lag.x))
+            .pt(px(20. + self.lag.y))
+            .child(
+                div().w(px(220.)).p_2().flex().gap_2().items_center().bg(k.sheet).border_2().border_color(k.ink).text_color(k.ink).text_size(px(13.5)).child(tile(&self.icon, self.colour, 20., k)).child(div().truncate().child(self.card.title.clone())),
+            )
+            .into_any_element()
     }
 }
 
-pub fn chicago(s: impl Into<SharedString>) -> Div {
-    div().font_family(CHICAGO).text_size(px(12.)).child(s.into())
+/// Draws its child moved, without the layout (or `Slide`) knowing.
+pub struct Nudge(pub Point<Pixels>, pub AnyElement);
+impl Element for Nudge {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        (self.1.request_layout(window, cx), ())
+    }
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        window.with_element_offset(self.0, |w| self.1.prepaint(w, cx));
+    }
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        self.1.paint(window, cx);
+    }
+}
+
+fn slot(ctype: &str, cid: &str, id: &str) -> String {
+    if ctype == LIST { format!("{ctype}|{cid}|{id}") } else { format!("{ctype}|{id}") }
 }
 
 impl Render for Tdx {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = self.ink(cx);
         let normal = self.focus.is_focused(window);
-        let slide = self.slide.and_then(|(t, d)| moook(t, d)).unwrap_or(0.);
+        // A new window size, panel or zoom moves everything; that is not a card moving.
+        let mut h = DefaultHasher::new();
+        let v = window.viewport_size();
+        (f32::from(v.width) as i32, f32::from(v.height) as i32, self.view as u8, self.lay.sidebar, self.lay.agent).hash(&mut h);
+        format!("{:?}{:?}{:?}", self.lay.left, self.lay.right, self.lay.bottom).hash(&mut h);
+        for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
+            (x as i32).hash(&mut h);
+        }
+        let frame = h.finish();
+        self.motion.borrow_mut().snap = frame != self.frame;
+        self.frame = frame;
+        if !cx.has_active_drag() {
+            self.drag = None;
+            self.over.set(false);
+            self.panel_drag.set(false);
+        }
+
+        let shift = self.moving(self.slide, window, cx);
         let main = match self.view {
             View::Board => self.render_board(k, window, cx),
             View::Kanban => self.render_kanban(k, window, cx),
+            View::Month => self.render_month(k, window, cx),
+            View::Notes => self.render_notes(k, window, cx),
+            View::Canvas => self.render_canvas(k, window, cx),
             View::Matrix => self.render_matrix(k, window, cx),
             View::Shelf => self.render_shelf(k, window, cx),
         };
+        let rise = self.moving(self.toast.as_ref().map(|t| (t.1, 40.)), window, cx);
+        let drop = self.panel_drag.get();
         div()
             .id("root")
             .key_context(if normal { "Tdx Normal" } else { "Tdx" })
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_run))
-            .on_action(|_: &crate::CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|t, _: &crate::CloseWindow, window, cx| {
+                t.flush(cx);
+                window.remove_window()
+            }))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
                     t.escape(window, cx);
                 }
             }))
-            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| t.pull_move(e, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -51,78 +127,110 @@ impl Render for Tdx {
             .text_color(k.ink)
             .text_size(px(13.5))
             .line_height(px(18.))
-            .child(self.render_top(k, cx))
+            .child(self.render_top(k, window, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(self.show_pad, |d| d.child(self.render_pad(k, window, cx)))
-                    .child(div().flex_1().min_w_0().h_full().relative().overflow_hidden().child(div().absolute().top_0().bottom_0().w_full().left(px(slide)).child(main)))
-                    .when(self.show_pi, |d| d.child(self.render_pi(k, window, cx))),
+                    .when(self.lay.sidebar, |d| d.child(self.render_sidebar(k, window, cx)))
+                    .when(!self.lay.left.is_empty(), |d| d.child(self.render_dock(Side::Left, k, window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(Nudge(point(px(shift), px(0.)), div().size_full().child(main).into_any_element())))
+                            .when(!self.lay.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas, |d| d.child(self.render_dock(Side::Bottom, k, window, cx)))
+                            .when(drop, |d| d.children([Side::Left, Side::Right, Side::Bottom].map(|s| self.dock_target(s, k, cx)))),
+                    )
+                    .when(!self.lay.right.is_empty(), |d| d.child(self.render_dock(Side::Right, k, window, cx)))
+                    .when(self.lay.agent, |d| d.child(self.render_agent(k, window, cx))),
             )
             .children(self.render_detail(k, window, cx))
+            .children(self.render_sweep(k, window, cx))
+            .children(self.render_settings(k, window, cx))
             .children(self.render_palette(k, window, cx))
-            .when(self.help, |d| d.child(self.render_help(k, cx)))
-            .children(self.toast.clone().map(|(m, t)| {
-                let y = moook(t, -30.).unwrap_or(0.);
-                div().absolute().bottom(px(18. + y)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_1p5().bg(k.ink).text_color(k.paper).child(m))
+            .children(self.toast.clone().map(|(m, _)| {
+                div().absolute().bottom(px(18. - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
             }))
+            // While something is being resized the pointer belongs to it, wherever it goes.
+            .when(self.pull.is_some(), |d| {
+                d.child(
+                    div()
+                        .id("pull")
+                        .absolute()
+                        .size_full()
+                        .occlude()
+                        .map(|d| match &self.pull {
+                            Some(Pull::Dock(Side::Bottom, ..) | Pull::Split(..) | Pull::Free { edge: Edge::Bottom, .. }) => d.cursor_ns_resize(),
+                            Some(Pull::Free { edge: Edge::Corner, .. }) => d.cursor_nwse_resize(),
+                            _ => d.cursor_ew_resize(),
+                        })
+                        .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, window, cx| if e.pressed_button.is_some() { t.pull_move(e, window, cx) } else { t.pull_end(cx) }))
+                        .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx))),
+                )
+            })
     }
 }
 
 impl Tdx {
-    fn render_top(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_top(&self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let wide = f32::from(window.viewport_size().width) > 1050.;
+        let grey: Hsla = rgb(0xb9bdc9).into();
         let tab = |i: usize| {
-            let (v, name) = VIEWS[i];
-            let on = v == self.view;
+            let t = &VIEWS[i];
+            let on = t.view == self.view;
             div()
-                .id(name)
+                .id(t.name)
                 .h_full()
-                .px_3()
+                .px(px(11.))
                 .flex()
                 .items_center()
+                .gap(px(7.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(k.ink).text_color(k.paper))
-                .when(!on, |d| d.hover(|d| d.bg(k.hover)))
-                .child(chicago(name))
-                .on_click(cx.listener(move |t, _, window, cx| {
-                    window.focus(&t.focus, cx);
-                    t.set_view(v, cx)
-                }))
+                .when(on, |d| d.bg(k.go).text_color(k.on_go))
+                .when(!on, |d| d.text_color(grey).hover(|d| d.bg(rgb(0x2b2d34)).text_color(white())))
+                .child(pix(t.icon, 16.))
+                .when(on || wide, |d| d.child(chicago(t.name)))
+                .on_click(cx.listener(move |t, _, window, cx| t.run(&format!("view-{i}"), window, cx)))
         };
-        let run = self.b.running.as_ref().and_then(|(id, _)| self.b.item(id).map(|i| (i.title.clone(), self.b.focus_ms(id))));
-        let sync = match (&self.sync_note, self.has_hub()) {
-            (_, false) => String::new(),
-            (Some(n), _) if n == "synced" => String::new(),
-            (Some(n), _) => format!("offline: {n}"),
-            _ => String::new(),
+        let icon = |name: &'static str, cmd: &'static str, on: bool| {
+            div().id(cmd).h_full().px(px(9.)).flex().items_center().cursor_pointer().when(on, |d| d.bg(rgb(0x3a3d46))).hover(|d| d.bg(rgb(0x2b2d34))).child(pix(name, 16.)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
         };
+        let timer = self.b.running.as_ref().and_then(|(id, _)| self.b.item(id).map(|i| (i.title.clone(), self.b.focus_ms(id))));
+        let off = self.sync_note.as_ref().filter(|n| *n != "synced").cloned();
+        let quiet = self.b.quiet(&self.today).len();
         div()
             .id("top")
             .h(px(36.))
             .flex_none()
             .flex()
             .items_center()
-            .border_b_1()
-            .border_color(k.ink)
+            .bg(k.bar)
+            .text_color(white())
             .window_control_area(WindowControlArea::Drag)
-            .child(div().w(px(84.)))
-            .children((0..4).map(tab))
+            .child(div().w(px(80.)).flex_none())
+            .child(icon("sidebar", "sidebar", self.lay.sidebar))
+            .children((0..VIEWS.len()).map(tab))
             .child(div().flex_1())
-            .child(div().px_2().text_size(px(12.)).text_color(k.soft).truncate().child(sync))
-            .children(run.map(|(t, ms)| {
+            .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))
+            .children(timer.map(|(t, ms)| {
                 div()
                     .id("running")
                     .h_full()
                     .px_3()
-                    .max_w(px(360.))
+                    .max_w(px(300.))
                     .flex()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(|d| d.bg(k.hover))
-                    .child(div().size(px(8.)).flex_none().bg(k.red))
+                    .bg(rgb(0xc92a1d))
+                    .child(pix("clock", 16.))
                     .child(div().truncate().child(t))
                     .child(chicago(clock(ms)))
                     .on_click(cx.listener(|t, _, w, cx| {
@@ -131,175 +239,328 @@ impl Tdx {
                         }
                     }))
             }))
-            .child(
-                div().id("cmdk").h_full().px_3().flex().items_center().cursor_pointer().hover(|d| d.bg(k.hover)).child(chicago("⌘K")).on_click(cx.listener(|t, _, w, cx| t.run("palette", w, cx))),
-            )
+            .when(quiet > 4, |d| {
+                d.child(div().id("quiet").px_2().h_full().flex().items_center().gap_1().cursor_pointer().hover(|d| d.bg(rgb(0x2b2d34))).text_color(grey).child(pix("sweep", 16.)).child(chicago(quiet.to_string())).tooltip(self.tip("sweep")).on_click(cx.listener(|t, _, w, cx| t.run("sweep", w, cx))))
+            })
+            .child(icon("search", "palette", false))
+            .child(icon("agent", "agent", self.lay.agent))
+            .child(icon("settings", "settings", false))
+    }
+
+    /// A tooltip that says what a button does and its shortcut.
+    pub fn tip(&self, cmd: &str) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
+        let name = crate::keys::KEYS.iter().find(|k| k.0 == cmd).map_or(cmd, |k| k.2).to_string();
+        let key = self.key(cmd);
+        move |w, cx| gpui_kit::component::tooltip::Tooltip::new(if key.is_empty() { name.clone() } else { format!("{name}  {key}") }).build(w, cx)
     }
 
     // ---- the card -----------------------------------------------------------------------
 
-    pub fn circle(&self, i: &Item, k: Ink, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn check(&self, i: &Item, line: Hsla, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = i.id.clone();
+        let doing = i.open() && self.b.running.as_ref().is_some_and(|r| r.0 == i.id);
         div()
             .id(SharedString::from(format!("c-{}", i.id)))
             .mt(px(2.))
-            .size(px(14.))
+            .size(px(16.))
             .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(if i.open() { k.ink } else { k.faint })
+            .border_2()
+            .border_color(line)
+            .bg(if i.open() { k.sheet } else { k.hover })
             .cursor_pointer()
             .flex()
             .items_center()
             .justify_center()
-            .hover(|d| d.border_2())
-            .when(i.status == "done", |d| d.child(div().size(px(8.)).rounded_full().bg(k.faint)))
-            .when(i.status == "wont_do", |d| d.child(div().w(px(8.)).h(px(1.)).bg(k.faint)))
+            .when(doing, |d| d.child(div().size(px(6.)).bg(rgb(0xc92a1d))))
+            .when(i.open() && !doing, |d| d.hover(|d| d.bg(rgb(0x49c74b))))
+            .when(i.status == "done", |d| d.border_color(k.green).child(div().size(px(8.)).bg(k.green)))
+            .when(i.status == "wont_do", |d| d.child(div().w(px(8.)).h(px(2.)).bg(k.faint)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |t, _, _, cx| {
                 cx.stop_propagation();
                 t.toggle_done(&id, cx)
             }))
     }
 
-    /// One row of paper. The same card in every view, so nothing has to be relearned.
-    pub fn card(&self, i: &Item, ctype: &str, cid: &str, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
-        let here = self.cur.item.as_deref() == Some(&i.id) && self.cur.ctype == ctype && self.cur.cid == cid;
-        let key = format!("{}|{ctype}|{cid}", i.id);
-        let drop = self.born.get(&key).and_then(|t| moook(*t, -20.)).unwrap_or(0.);
-        let group = SharedString::from(key.clone());
-        let ink = if i.open() { k.ink } else { k.faint };
-        let bg = if i.open() { self.b.color(i).and_then(|c| k.tint(&c)) } else { None };
-        let drag = Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), free: false };
-        let (id, id2, id3) = (i.id.clone(), i.id.clone(), i.id.clone());
-        let (t1, c1) = (ctype.to_string(), cid.to_string());
-        let (t2, c2) = (ctype.to_string(), cid.to_string());
+    /// (icon, colour) for an item: what it is about, else what kind of thing it is.
+    pub fn face(&self, i: &Item) -> (String, Option<&'static str>) {
+        let cat = self.b.cat(i);
+        let kind = match i.kind.as_str() {
+            "doc" => "book",
+            "research" => "search",
+            "idea" => "bulb",
+            "note" => "note",
+            "link" => "link",
+            "image" => "image",
+            _ => "box",
+        };
+        (i.icon.clone().or(cat.map(|c| c.3.into())).unwrap_or(kind.into()), cat.map(|c| c.2))
+    }
 
-        let mut meta: Vec<AnyElement> = vec![];
-        let chip = |s: String, c: Hsla| div().text_size(px(11.5)).line_height(px(16.)).text_color(c).child(s).into_any_element();
+    fn meta(&self, i: &Item, ctype: &str, cid: &str, on: Option<Hsla>, k: Ink) -> Vec<AnyElement> {
+        let mut v: Vec<AnyElement> = vec![];
+        let chip = |s: String, c: Hsla| div().text_color(on.unwrap_or(c)).child(s).into_any_element();
         if let Some(s) = i.overdue_since.as_ref().filter(|_| i.open()) {
-            meta.push(chip(format!("late · {}d", late_days(s, &self.today)), k.red));
+            v.push(chip(format!("{}d late", late_days(s, &self.today)), k.red));
         }
         if let Some(t) = &i.due_time {
-            meta.push(chip(format_time(t), ink));
+            v.push(chip(format_time(t), k.ink));
         } else if let Some(p) = &i.daypart {
-            meta.push(chip(p.clone(), k.soft));
+            v.push(chip(p.clone(), k.soft));
         }
         if ctype != DAY && let Some(d) = &i.due_date {
-            meta.push(chip(short_date(d, &self.today), k.soft));
+            v.push(chip(short_date(d, &self.today), k.soft));
         }
         if let Some(d) = i.deadline.as_ref().filter(|_| i.open()) {
-            let left = late_days(&self.today, d);
-            meta.push(chip(format!("due {}", short_date(d, &self.today)), if left <= 1 { k.red } else { k.soft }));
+            v.push(chip(format!("due {}", short_date(d, &self.today)), if late_days(&self.today, d) <= 1 { k.red } else { k.soft }));
         }
         let ms = self.b.focus_ms(&i.id);
         if ms >= 60_000 || i.estimate.is_some() {
-            meta.push(chip(match i.estimate { Some(e) => format!("{} / {}", clock(ms), clock(e * 60_000)), None => clock(ms) }, k.soft));
+            v.push(chip(match i.estimate { Some(e) => format!("{} / {}", clock(ms), clock(e * 60_000)), None => clock(ms) }, k.soft));
         }
         for l in self.b.tags(&i.id) {
-            if ctype == LIST && cid == l.id {
-                continue;
+            if ctype != LIST || cid != l.id {
+                v.push(chip(match &l.emoji { Some(e) if !e.is_empty() => format!("{e} {}", l.name), _ => format!("#{}", l.name) }, k.soft));
             }
-            let tint = l.color.as_deref().and_then(|c| k.tint(c));
-            let name = match &l.emoji { Some(e) if !e.is_empty() => e.clone(), _ => format!("#{}", l.name) };
-            meta.push(div().text_size(px(11.5)).line_height(px(16.)).text_color(if i.open() { k.soft } else { k.faint }).when_some(tint, |d, c| d.bg(c).px_1()).child(name).into_any_element());
+        }
+        if !i.body.is_empty() {
+            v.push(chip("≡".into(), k.soft));
         }
         if i.private {
-            meta.push(chip("private".into(), k.soft));
+            v.push(chip("private".into(), k.soft));
         }
+        v
+    }
+
+    /// One card. The same in every view, so nothing has to be relearned.
+    pub fn card(&self, i: &Item, ctype: &str, cid: &str, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
+        let here = self.cur.item.as_deref() == Some(&i.id) && self.cur.ctype == ctype && self.cur.cid == cid;
+        let lifted = self.drag.as_ref().is_some_and(|d| d.card.item == i.id);
+        let ink = if here { k.on_go } else if i.open() { k.ink } else { k.faint };
+        let bg = if here { k.go } else { self.b.color(i).filter(|_| i.open()).and_then(|c| k.tint(&c)).unwrap_or(k.sheet) };
+        let (icon, colour) = self.face(i);
+        let (id, id2) = (i.id.clone(), i.id.clone());
+        let (t1, c1) = (ctype.to_string(), cid.to_string());
+        let (t2, c2) = (ctype.to_string(), cid.to_string());
+        let meta = self.meta(i, ctype, cid, here.then_some(k.on_go), k);
         let renaming = self.edit == Some(Edit::Rename(i.id.clone())) && here;
         let kids = self.b.children.get(&i.id).cloned().unwrap_or_default();
         let adding = self.edit == Some(Edit::Sub(i.id.clone())) && here;
+        let field = || Input::new(&self.input).appearance(false).bordered(false).h(px(20.));
 
-        div()
-            .id(SharedString::from(key))
-            .group(group.clone())
-            .relative()
-            .top(px(drop))
-            .w_full()
-            .px_2()
-            .py(px(4.))
-            .border_b_1()
-            .border_color(k.rule)
-            .when_some(bg, |d, c| d.bg(c))
-            .when(bg.is_none(), |d| d.hover(|d| d.bg(k.hover)))
-            .when(here, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(k.ink)))
-            .text_color(ink)
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .when(i.is_task(), |d| d.child(self.circle(i, k, cx)))
-                    .when(!i.is_task(), |d| d.child(div().w(px(14.)).flex_none().text_color(k.soft).child(match i.kind.as_str() { "idea" => "✦", "research" => "?", "link" => "↗", "doc" => "¶", _ => "–" })))
-                    .child(if renaming {
-                        div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.))).into_any_element()
-                    } else {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap_x_2()
-                            .child(
-                                div()
-                                    .id("title")
-                                    .max_w_full()
-                                    .cursor_text()
-                                    .child(if i.title.is_empty() { "Untitled".into() } else { i.title.clone() })
-                                    .on_click(cx.listener(move |t, _, window, cx| {
-                                        cx.stop_propagation();
-                                        t.select(&t2, &c2, Some(id2.clone()), cx);
-                                        if let Some(title) = t.b.item(&id2).map(|i| i.title.clone()) {
-                                            t.begin(Edit::Rename(id2.clone()), &title, window, cx);
-                                        }
-                                    })),
-                            )
-                            .when(!i.body.is_empty(), |d| d.child(div().text_size(px(11.)).text_color(k.faint).child("≡")))
-                            .children(meta)
-                            .into_any_element()
-                    })
-                    .child(
-                        // Tag without opening the task.
-                        div()
-                            .id("plus")
-                            .flex_none()
-                            .w(px(18.))
-                            .text_center()
-                            .cursor_pointer()
-                            .text_color(k.ink)
-                            .when(!here, |d| d.invisible().group_hover(group, |d| d.visible()))
-                            .hover(|d| d.bg(k.ink).text_color(k.paper))
-                            .child("+")
-                            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                t.open_pal(Pal::Tag(id3.clone()), Some(e.position()), window, cx);
-                            })),
-                    )
-                    .when(i.open() && !i.badge().is_empty(), |d| d.child(div().flex_none().text_color(if i.urgent { k.red } else { k.ink }).child(i.badge()))),
-            )
-            .children(kids.iter().filter_map(|c| self.b.item(c)).map(|c| {
-                let cid = c.id.clone();
-                div().pl(px(22.)).pt(px(3.)).flex().gap_2().text_size(px(12.5)).text_color(if c.open() { ink } else { k.faint }).child(self.circle(c, k, cx)).child(
-                    div().id(SharedString::from(format!("k-{cid}"))).flex_1().min_w_0().child(c.title.clone()).on_click(cx.listener(move |t, _, w, cx| {
-                        cx.stop_propagation();
-                        t.open(&cid, w, cx)
-                    })),
+        self.draggable(
+            div()
+                .id(SharedString::from(format!("{}|{ctype}|{cid}", i.id)))
+                .relative()
+                .w_full()
+                .px(px(7.))
+                .py(px(6.))
+                .bg(bg)
+                .border_1()
+                .border_color(if here { k.go } else { k.rule })
+                .when(!here, |d| d.hover(|d| d.border_color(k.faint)))
+                .when(lifted, |d| d.opacity(0.35))
+                .text_color(ink)
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(7.))
+                        .when(i.is_task(), |d| d.child(self.check(i, if here { k.on_go } else { k.soft }, k, cx)))
+                        .child(tile(&icon, colour, 20., k).when(!i.open(), |d| d.opacity(0.45)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(if renaming {
+                                    div().bg(k.sheet).text_color(k.ink).child(field()).into_any_element()
+                                } else {
+                                    div()
+                                        .pt(px(1.))
+                                        .line_clamp(4)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .when(i.status == "done" || i.status == "wont_do", |d| d.line_through().font_weight(FontWeight::NORMAL))
+                                        .child(if i.title.is_empty() { "Untitled".into() } else { i.title.clone() })
+                                        .into_any_element()
+                                })
+                                .when(!meta.is_empty(), |d| d.child(div().flex().flex_wrap().gap_x(px(8.)).text_size(px(11.5)).line_height(px(16.)).children(meta))),
+                        )
+                        .when(i.open() && !i.badge().is_empty(), |d| d.child(div().flex_none().font_weight(FontWeight::BOLD).text_color(if here { k.on_go } else if i.urgent { k.red } else { k.ink }).child(i.badge()))),
                 )
-            }))
-            .when(adding, |d| d.child(div().pl(px(44.)).pt(px(3.)).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
-            .on_click(cx.listener(move |t, _, window, cx| {
-                t.select(&t1, &c1, Some(id.clone()), cx);
-                t.open(&id, window, cx);
-            }))
-            .on_drag(drag, |c, _, _, cx| cx.new(|_| Ghost { title: c.title.clone() }))
+                .children(kids.iter().filter_map(|c| self.b.item(c)).map(|c| {
+                    let cid = c.id.clone();
+                    div().pl(px(23.)).pt(px(4.)).flex().gap(px(7.)).text_size(px(12.5)).text_color(if here { k.on_go } else if c.open() { k.ink } else { k.faint }).child(self.check(c, if here { k.on_go } else { k.soft }, k, cx)).child(
+                        div().id(SharedString::from(format!("k-{cid}"))).flex_1().min_w_0().pt(px(1.)).child(c.title.clone()).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| {
+                            if e.click_count() > 1 {
+                                cx.stop_propagation();
+                                t.open(&cid, w, cx)
+                            }
+                        })),
+                    )
+                }))
+                .when(adding, |d| d.child(div().ml(px(23.)).mt(px(4.)).bg(k.sheet).text_color(k.ink).child(field())))
+                .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
+                    let was = t.cur.item.as_deref() == Some(id.as_str()) && t.cur.ctype == t1 && t.cur.cid == c1;
+                    window.focus(&t.focus, cx);
+                    t.select(&t1, &c1, Some(id.clone()), cx);
+                    if e.click_count() > 1 {
+                        t.edit = None;
+                        t.open(&id, window, cx)
+                    } else if was && t.edit.is_none() {
+                        t.run("rename", window, cx)
+                    }
+                }))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    t.select(&t2, &c2, Some(id2.clone()), cx);
+                    t.item_menu(e.position, window, cx)
+                })),
+            i,
+            Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), free: false, w: 0.94, h: 60. },
+        )
     }
 
-    /// A column of cards that takes drops: on a card means before it, below means last.
-    pub fn column(&self, ctype: &'static str, cid: &str, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn draggable(&self, d: Stateful<Div>, i: &Item, card: Card) -> Stateful<Div> {
+        let (icon, colour) = self.face(i);
+        let (grab, over) = (self.grab.clone(), self.over.clone());
+        d.on_drag(card, move |c, at, window, cx| {
+            grab.set(at);
+            over.set(false);
+            let (card, icon, over, last) = (c.clone(), icon.clone(), over.clone(), window.mouse_position());
+            cx.new(|_| Ghost { card, icon, colour, over, lag: Point::default(), last })
+        })
+    }
+
+    /// Everything a card can do, in a real macOS menu.
+    pub fn item_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.cur.item.as_ref().and_then(|i| self.b.item(i)).cloned() else { return };
+        let cat = self.b.cat(&i).map(|c| c.0);
+        let mut cats = NativeMenu::new();
+        for c in &CATS {
+            cats = cats.menu_with_check(c.1, cat == Some(c.0), run(format!("cat:{}", c.0)));
+        }
+        let cats = cats.separator().menu("None", run("cat:none")).menu("Icon…", run("icon"));
+        let on: Vec<String> = self.b.tags(&i.id).iter().map(|l| l.id.clone()).collect();
+        let mut lists = NativeMenu::new();
+        for l in &self.b.lists {
+            lists = lists.menu_with_check(l.name.clone(), on.contains(&l.id), run(format!("list:{}", l.id)));
+        }
+        let lists = lists.separator().menu("New list…", run("tag"));
+        let mut when = NativeMenu::new();
+        for w in ["today", "tomorrow", "saturday", "monday", "in 1 week"] {
+            when = when.menu(format!("{}{}", w[..1].to_uppercase(), &w[1..]), run(format!("when:{w}")));
+        }
+        let when = when.separator().menu("Pick…", run("when")).menu("Deadline…", run("deadline")).menu("Off the calendar", run("unschedule"));
+        let mut stage = NativeMenu::new();
+        let now = self.b.stage(&i, &self.today);
+        for s in &STAGES[..4] {
+            stage = stage.menu_with_check(s.1, now == s.0, run(format!("stage:{}", s.0)));
+        }
+        let running = self.b.running.as_ref().is_some_and(|r| r.0 == i.id);
+        let mut m = NativeMenu::new().menu("Open", run("open")).menu("Rename", run("rename"));
+        if i.is_task() {
+            m = m.menu(if i.open() { "Done" } else { "Not done" }, run("done")).menu(if running { "Stop timer" } else { "Start timer" }, run("timer"));
+        }
+        m = m.separator().submenu("When", when).submenu("Category", cats).submenu("Lists", lists).submenu("Stage", stage);
+        m = m.menu_with_check("Urgent", i.urgent, run("urgent")).menu_with_check("Important", i.important, run("important"));
+        if self.b.placed(&i.id, DAY).is_some() {
+            let free = self.b.placed(&i.id, DAY).is_some_and(|p| p.free);
+            m = m.separator().menu(if free { "Back into the day" } else { "Float freely" }, run("float")).menu("One day longer", run("stretch")).menu("One day shorter", run("shrink"));
+        }
+        m = m.separator().menu("Add subtask", run("sub")).menu("Ask the agent about this", run("ask")).menu("Turn into a note", run("make-note")).menu_with_check("Private", i.private, run("private"));
+        m = m.menu("Copy", run("copy")).menu("Won't do", run("wont")).menu("Delete", run("delete"));
+        m.show(at, window, cx);
+    }
+
+    /// Commands that carry a value, such as `cat:buy`. True if this was one.
+    pub fn run_menu(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((verb, arg)) = cmd.split_once(':') else { return false };
+        let id = self.detail.as_ref().map(|d| d.id.clone()).or(self.cur.item.clone());
+        match verb {
+            "panel" => {
+                let Some((p, to)) = arg.split_once('>') else { return true };
+                let Some(p) = Panel::ALL.into_iter().find(|x| x.name() == p) else { return true };
+                match to {
+                    "left" => self.lay.put(p, Side::Left, None),
+                    "right" => self.lay.put(p, Side::Right, None),
+                    "bottom" => self.lay.put(p, Side::Bottom, None),
+                    _ => self.lay.hide(p),
+                }
+                self.lay.save();
+            }
+            "nothing" => {}
+            "prep" | "evlink" | "evcal" => self.event_run(verb, arg, cx),
+            "show" => {
+                self.toggle_cat(arg);
+            }
+            "only" => {
+                self.only_cat(arg);
+            }
+            "add" => {
+                let (ctype, cid) = arg.split_once('|').unwrap_or((arg, ""));
+                self.select(ctype, cid, None, cx);
+                self.begin(Edit::Add { ctype: ctype.into(), cid: cid.into() }, "", window, cx);
+            }
+            _ => {
+                let Some(id) = id else {
+                    self.say("Nothing selected", cx);
+                    return true;
+                };
+                match verb {
+                    "cat" => {
+                        self.act(cx, |s| s.set_category(&id, Some(arg).filter(|a| *a != "none")));
+                    }
+                    "list" => {
+                        let had = self.b.places.iter().any(|p| p.ctype == LIST && p.cid == arg && p.item_id == id);
+                        self.act(cx, |s| if had { s.unplace(&id, LIST, arg) } else { s.drop_on(&id, None, (LIST, arg), None) });
+                    }
+                    "when" => {
+                        let p = tdx_core::parse::parse(arg, now_local());
+                        let d = p.date.map(|d| d.to_string());
+                        self.act(cx, |s| s.schedule(&id, d.as_deref(), None, None));
+                    }
+                    "stage" => {
+                        self.act(cx, |s| s.set_stage(&id, arg, None));
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// A column of cards. Outside the board it takes drops itself: on a card means before
+    /// it, below means last.
+    pub fn column(&self, ctype: &'static str, cid: &str, sx: f32, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
         let ids = self.list(ctype, cid);
         let adding = matches!(&self.edit, Some(Edit::Add { ctype: t, cid: c }) if t == ctype && c == cid);
         let here = self.cur.ctype == ctype && self.cur.cid == cid && self.cur.item.is_none();
-        let (c0, c1) = (cid.to_string(), cid.to_string());
+        let (c0, c1, c2) = (cid.to_string(), cid.to_string(), cid.to_string());
+        let line = match self.drag.as_ref().and_then(|d| d.land.as_ref()) {
+            Some(Land::Dock { day, before, .. }) if ctype == DAY && day == cid => Some(before.clone()),
+            _ => None,
+        };
+        let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
+        let mut rows: Vec<AnyElement> = vec![];
+        for i in ids.into_iter().filter_map(|id| self.b.item(&id).cloned()) {
+            if ctype == DAY && self.b.placed(&i.id, DAY).is_some_and(|p| p.span > 1) {
+                continue;
+            }
+            let (cid, id) = (cid.to_string(), i.id.clone());
+            let mut c = self.card(&i, ctype, &cid, k, cx).flex_none();
+            if ctype == DAY {
+                if self.view == View::Board {
+                    c = c.child(self.stretch_handle(&i.id, k, cx));
+                }
+            } else {
+                c = c.drag_over::<Card>(move |d, _, _, _| d.border_t_4().border_color(k.go)).on_drop(cx.listener(move |t, c: &Card, window, cx| {
+                    cx.stop_propagation();
+                    t.dropped(c, ctype, &cid, Some(&id), window, cx)
+                }));
+            }
+            let c = div().w_full().flex_none().relative().child(c).when(line == Some(Some(i.id.clone())), bar);
+            rows.push(slide(slot(ctype, cid2(ctype, &c2), &i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), c).into_any_element());
+        }
         div()
             .id(SharedString::from(format!("{ctype}:{cid}")))
             .flex_1()
@@ -308,135 +569,296 @@ impl Tdx {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .when(here, |d| d.border_l_2().border_color(k.ink))
-            .children(ids.into_iter().filter_map(|id| self.b.item(&id).cloned()).filter(|i| ctype != DAY || self.b.placed(&i.id, DAY).is_none_or(|p| p.span < 2)).map(|i| {
-                let (cid, id) = (cid.to_string(), i.id.clone());
-                let c = self.card(&i, ctype, &cid, k, cx);
-                c.flex_none().drag_over::<Card>(move |d, _, _, _| d.border_t_2().border_color(k.ink))
-                    .on_drop(cx.listener(move |t, c: &Card, window, cx| {
-                        cx.stop_propagation();
-                        t.dropped(c, ctype, &cid, Some(&id), window, cx)
-                    }))
-                    .when(ctype == DAY, |d| d.child(self.stretch_handle(&i.id, k, cx)))
-            }))
-            .when(adding, |d| d.child(div().flex_none().px_2().py(px(4.)).border_b_1().border_color(k.ink).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
+            .gap(px(4.))
+            .p(px(5.))
+            .when(here, |d| d.border_1().border_color(k.go))
+            .children(rows)
+            .when(line == Some(None), |d| d.child(div().flex_none().h(px(4.)).w_full().bg(k.go)))
+            .when(adding, |d| d.child(div().flex_none().px_2().py(px(6.)).bg(k.sheet).border_2().border_color(k.go).child(Input::new(&self.input).appearance(false).bordered(false).h(px(20.)))))
             .child(
-                // Empty paper: click to write on it.
-                div().id("rest").w_full().min_h(px(44.)).flex_grow(1.).flex_shrink_0().cursor_text().on_click(cx.listener(move |t, _, window, cx| {
-                    t.select(ctype, &c0, None, cx);
-                    if t.edit.is_none() && c0 != "done" {
-                        t.begin(Edit::Add { ctype: ctype.into(), cid: c0.clone() }, "", window, cx)
-                    }
-                })),
+                // Empty paper: click to write on it, right-click for more.
+                div()
+                    .id("rest")
+                    .w_full()
+                    .min_h(px(44.))
+                    .flex_grow(1.)
+                    .flex_shrink_0()
+                    .cursor_text()
+                    .on_click(cx.listener(move |t, _, window, cx| {
+                        t.select(ctype, &c0, None, cx);
+                        if t.edit.is_none() && c0 != "done" {
+                            t.begin(Edit::Add { ctype: ctype.into(), cid: c0.clone() }, "", window, cx)
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let mut m = NativeMenu::new().menu("New task here", run(format!("add:{ctype}|{c1}"))).menu("Paste", run("paste")).separator();
+                        if t.view == View::Board {
+                            m = m.menu("Wider days", run("zoom-in")).menu("Narrower days", run("zoom-out")).menu("Go to today", run("today")).separator();
+                        }
+                        m.menu("Settings…", run("settings")).show(e.position, window, cx);
+                    })),
             )
-            .drag_over::<Card>(move |d, _, _, _| d.bg(k.hover))
-            .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, ctype, &c1, None, window, cx)))
+            .when(ctype != DAY, |d| {
+                d.drag_over::<Card>(move |d, _, _, _| d.bg(k.hover)).on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, ctype, &c2, None, window, cx)))
+            })
     }
 
-    fn dropped(&mut self, c: &Card, ctype: &str, cid: &str, before: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let float = c.free || window.modifiers().alt;
-        if ctype == DAY && float {
-            return self.drop_free(c, window.mouse_position(), cx);
-        }
+    /// Dropped on a list or column: it springs from the hand into its place.
+    pub fn dropped(&mut self, c: &Card, ctype: &str, cid: &str, before: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.motion.borrow_mut().put(&slot(ctype, cid, &c.item), window.mouse_position() - self.grab.get());
         self.drop_card(c, ctype, cid, before, cx);
-        self.select(ctype, cid, Some(c.item.clone()), cx);
+        self.tap(Tap::Land);
+        if ctype != CAT {
+            self.select(ctype, cid, Some(c.item.clone()), cx);
+        }
     }
 
-    // ---- timeline ------------------------------------------------------------------------
+    // ---- moving things on the board --------------------------------------------------------
 
-    fn stretch_handle(&self, id: &str, k: Ink, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Where the dragged card would land with the pointer here, and what it lines up with.
+    fn aim(&mut self, at: Point<Pixels>, exact: bool, cx: &mut Context<Self>) {
+        let b = self.body.get();
+        let over = b.contains(&at);
+        self.over.set(over);
+        let Some(d) = &self.drag else { return };
+        let was = d.land.clone();
+        let c = d.card.clone();
+        let land = over.then(|| {
+            let (w, sx) = (self.lay.day_w, self.scroll_x);
+            let day = self.day_at(((f32::from(at.x - b.origin.x) + sx) / w).floor() as i64);
+            let py = f32::from(at.y);
+            // The day's own rows, as they are on screen.
+            let m = self.motion.borrow();
+            let rows: Vec<(String, Bounds<Pixels>)> = self
+                .list(DAY, &day)
+                .into_iter()
+                .filter(|i| *i != c.item && self.b.placed(i, DAY).is_none_or(|p| p.span < 2 && !p.free))
+                .filter_map(|i| m.seen.get(slot(DAY, "", &i).as_str()).map(|r| (i, *r)))
+                .collect();
+            let top = f32::from(b.origin.y) + HEAD + self.above(&day);
+            let end = rows.iter().map(|r| f32::from(r.1.bottom())).fold(top, f32::max);
+            // Among a day's tasks it joins them; below them it stays wherever it is let go.
+            if !exact && py < end + 26. {
+                let before = rows.iter().find(|r| py < f32::from(r.1.center().y)).map(|r| r.0.clone());
+                return Land::Dock { day, before, y: end };
+            }
+            let g = self.grab.get();
+            let (cw, ch) = (c.w * w, c.h);
+            let mut x = f32::from(at.x - b.origin.x) + sx - f32::from(g.x).min(cw - 12.);
+            let mut y = f32::from(at.y - b.origin.y) - f32::from(g.y).min(ch - 8.);
+            let mut lines = (None, None);
+            if !exact {
+                let (ox, oy) = match &was {
+                    Some(Land::Free { lines, .. }) => *lines,
+                    _ => (None, None),
+                };
+                let first = (x / w).floor();
+                let mut xs: Vec<(f32, f32)> = (-1..=((cw / w).ceil() as i32 + 1)).flat_map(|n| [(w * (first + n as f32), 5.), (w * (first + n as f32), -cw - 5.)]).collect();
+                let mut ys = vec![(end - f32::from(b.origin.y) + 4., 0.)];
+                for p in self.b.places.iter().filter(|p| p.ctype == DAY && p.free && p.item_id != c.item) {
+                    let l = (self.day_index(&p.cid) as f32 + p.x as f32) * w;
+                    let r = l + p.w as f32 * w;
+                    if r > x - w && l < x + cw + w {
+                        xs.extend([(l, 0.), (r, -cw), (r, 6.), (l, -cw - 6.)]);
+                        ys.extend([(p.y as f32, 0.), ((p.y + p.h) as f32, 6.), ((p.y + p.h) as f32, -ch)]);
+                    }
+                }
+                // The nearest line wins; one already held keeps hold a little longer.
+                let pick = |v: &[(f32, f32)], at: f32, held: Option<f32>| {
+                    v.iter().map(|(l, o)| (*l, l + o, (l + o - at).abs())).filter(|(l, _, d)| *d < if held == Some(*l) { LOOSE } else { NEAR }).min_by(|a, b| a.2.total_cmp(&b.2))
+                };
+                if let Some((l, to, _)) = pick(&xs, x, ox) {
+                    (x, lines.0) = (to, Some(l));
+                }
+                if let Some((l, to, _)) = pick(&ys, y, oy) {
+                    (y, lines.1) = (to, Some(l));
+                }
+            }
+            Land::Free { x: x / w, y: y.clamp(HEAD + 2., (f32::from(b.size.height) - 30.).max(HEAD + 2.)), w: c.w, h: ch, lines }
+        });
+        let new = match (&was, &land) {
+            (Some(Land::Free { lines: a, .. }), Some(Land::Free { lines: b, .. })) => (b.0.is_some() && a.0 != b.0) || (b.1.is_some() && a.1 != b.1),
+            (Some(Land::Dock { day: a, before: x, .. }), Some(Land::Dock { day: b, before: y, .. })) => a != b || x != y,
+            (_, None) => false,
+            _ => true,
+        };
+        if new {
+            self.tap(Tap::Snap);
+        }
+        if was != land {
+            if let Some(d) = &mut self.drag {
+                d.land = land;
+            }
+            cx.notify();
+        }
+    }
+
+    fn land(&mut self, c: &Card, window: &mut Window, cx: &mut Context<Self>) {
+        self.drag.get_or_insert(Drag { card: c.clone(), land: None });
+        self.aim(window.mouse_position(), window.modifiers().platform, cx);
+        let Some(l) = self.drag.take().and_then(|d| d.land) else { return };
+        self.over.set(false);
+        self.tap(Tap::Land);
+        let from = [DAY, LIST, IMPORTANT, TRAY].contains(&c.ctype.as_str()).then_some((c.ctype.clone(), c.cid.clone()));
+        match l {
+            Land::Dock { day, before, .. } => {
+                self.motion.borrow_mut().put(&slot(DAY, "", &c.item), window.mouse_position() - self.grab.get() + point(px(self.scroll_x), px(0.)));
+                self.drop_card(c, DAY, &day, before.as_deref(), cx);
+                self.select(DAY, &day, Some(c.item.clone()), cx);
+            }
+            Land::Free { x, y, w, h, .. } => {
+                // It is already where it belongs, so it only settles.
+                let at = self.body.get().origin + point(px(x * self.lay.day_w), px(y - 7.));
+                self.motion.borrow_mut().put(&format!("free|{}", c.item), at);
+                let today = self.today.clone();
+                let day = self.act(cx, |s| s.float(&c.item, from.as_ref().map(|f| (f.0.as_str(), f.1.as_str())), &today, (x as f64, y as f64, w as f64, h as f64)));
+                if let Some(d) = day {
+                    self.select(DAY, &d, Some(c.item.clone()), cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn stretch_handle(&self, id: &str, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = id.to_string();
-        div()
-            .id("stretch")
-            .absolute()
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .w(px(5.))
-            .cursor_ew_resize()
-            .hover(|d| d.bg(k.ink))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, _, cx| {
+        div().id("stretch").absolute().right_0().top_0().bottom_0().w(px(6.)).cursor_ew_resize().hover(|d| d.bg(k.ink)).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |t, _, _, cx| {
                 cx.stop_propagation();
                 if let Some(p) = t.b.placed(&id, DAY) {
-                    t.pull = Some(Pull::Span { item: id.clone(), day: p.cid.clone(), span: p.span });
+                    t.pull = Some(Pull::Span { item: id.clone(), day: p.cid.clone(), w: p.span as f32 * t.lay.day_w, span: p.span });
                     cx.notify();
                 }
-            }))
+            }),
+        )
     }
 
-    fn pull_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let (left, sx, w) = (self.body.get().origin.x, self.scroll_x, self.day_w);
-        let idx = ((f32::from(e.position.x - left) + sx) / w).floor() as i64;
-        match &self.pull {
-            Some(Pull::Span { day, .. }) => {
-                let n = (idx - self.day_index(day) + 1).clamp(1, 60);
-                if let Some(Pull::Span { span, .. }) = &mut self.pull {
-                    *span = n;
+    fn pull_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (left, sx, dw) = (self.body.get().origin.x, self.scroll_x, self.lay.day_w);
+        let at = f32::from(e.position.x - left) + sx;
+        let exact = e.modifiers.platform;
+        let mut hit = false;
+        let today = self.today.clone();
+        match &mut self.pull {
+            Some(Pull::Span { day, w, span, .. }) => {
+                let start = late_days(&today, day) as f32 * dw;
+                *w = (at - start).clamp(40., 60. * dw);
+                // Past a third of a day it means that day too.
+                let n = ((*w / dw - 0.33).ceil() as i64).clamp(1, 60);
+                hit = n != *span;
+                *span = n;
+            }
+            Some(Pull::Free { edge, from, was, now, .. }) => {
+                let d = e.position - *from;
+                let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                let old = *now;
+                // An edge near a day's line takes it.
+                let line = |x: f32, gap: f32| {
+                    let l = (x / dw).round() * dw + gap;
+                    if !exact && (l - x).abs() < NEAR { l } else { x }
+                };
+                match edge {
+                    Edge::Left => {
+                        let r = was[0] + was[2];
+                        now[0] = line(was[0] + dx, 5.).min(r - 60.);
+                        now[2] = r - now[0];
+                    }
+                    Edge::Right => now[2] = (line(was[0] + was[2] + dx, -5.) - was[0]).max(60.),
+                    Edge::Bottom => now[3] = (was[3] + dy).max(34.),
+                    Edge::Corner => {
+                        now[2] = (line(was[0] + was[2] + dx, -5.) - was[0]).max(60.);
+                        now[3] = (was[3] + dy).max(34.);
+                    }
+                }
+                let on = |r: &[f32; 4]| [r[0] - 5., r[0] + r[2] + 5.].map(|x| (x / dw - (x / dw).round()).abs() < 0.001);
+                hit = on(now).iter().zip(on(&old)).any(|(a, b)| *a && !b);
+            }
+            Some(Pull::Dock(s, from, was)) => {
+                let d = e.position - *from;
+                let max = f32::from(window.viewport_size().width) * 0.45;
+                match s {
+                    Side::Left => self.lay.left_w = (*was + f32::from(d.x)).clamp(200., max),
+                    Side::Right => self.lay.right_w = (*was - f32::from(d.x)).clamp(200., max),
+                    Side::Bottom => self.lay.bottom_h = (*was - f32::from(d.y)).clamp(90., f32::from(window.viewport_size().height) - 260.),
                 }
             }
-            Some(Pull::Free { .. }) => {
-                if let Some(Pull::Free { w0, h0, from, w, h, .. }) = &mut self.pull {
-                    *w = (*w0 + f32::from(e.position.x - from.x)).max(60.);
-                    *h = (*h0 + f32::from(e.position.y - from.y)).max(28.);
-                }
-            }
-            Some(Pull::Lower { from, h0 }) => self.lower_h = (h0 + from - f32::from(e.position.y)).clamp(80., 700.),
+            Some(Pull::Split(_, top, height)) => self.lay.split = ((f32::from(e.position.y) - *top) / height.max(1.)).clamp(0.15, 0.85),
+            Some(Pull::SideW(from, was)) => self.lay.side_w = (*was + f32::from(e.position.x) - *from).clamp(180., 420.),
+            Some(Pull::AgentW(from, was)) => self.lay.agent_w = (*was - f32::from(e.position.x) + *from).clamp(280., 720.),
             None => return,
+        }
+        if hit {
+            self.tap(Tap::Snap);
         }
         cx.notify();
     }
 
     fn pull_end(&mut self, cx: &mut Context<Self>) {
+        let dw = self.lay.day_w;
         match self.pull.take() {
-            Some(Pull::Span { item, day, span }) => {
+            Some(Pull::Span { item, day, span, w }) => {
+                self.settle = Some((item.clone(), std::time::Instant::now(), w - span as f32 * dw, 0.));
                 self.act(cx, |s| s.set_span(&item, &day, span));
+                self.tap(Tap::Land);
             }
-            Some(Pull::Free { item, day, w, h, .. }) => {
-                if let Some(p) = self.b.placed(&item, DAY).cloned() {
-                    self.act(cx, |s| s.set_free(&item, &day, Some((p.x, p.y, w as f64, h as f64))));
-                }
+            Some(Pull::Free { item, was, now, .. }) if was != now => {
+                let r = ((now[0] / dw) as f64, now[1] as f64, (now[2] / dw) as f64, now[3] as f64);
+                // The edge lets go of the last few points on its own.
+                let bump = |a: f32, b: f32| (b - a).clamp(-10., 10.);
+                self.settle = Some((item.clone(), std::time::Instant::now(), bump(was[2], now[2]), bump(was[3], now[3])));
+                self.motion.borrow_mut().forget(&format!("free|{item}"));
+                let today = self.today.clone();
+                self.act(cx, |s| s.float(&item, None, &today, r));
+                self.tap(Tap::Land);
             }
+            Some(Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),
             _ => {}
         }
         cx.notify();
     }
 
-    fn drop_free(&mut self, c: &Card, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let b = self.body.get();
-        let x = f32::from(at.x - b.origin.x) + self.scroll_x - if c.free { f32::from(self.grab_at.x) } else { 20. };
-        let y = (f32::from(at.y - b.origin.y) - if c.free { f32::from(self.grab_at.y) } else { 10. }).max(0.);
-        let i = (x / self.day_w).floor() as i64;
-        let day = self.day_at(i);
-        let old = self.b.placed(&c.item, DAY).cloned().unwrap_or_default();
-        let r = ((x - i as f32 * self.day_w) as f64, y as f64, if old.w > 0. { old.w } else { 190. }, if old.h > 0. { old.h } else { 80. });
-        let from = (c.ctype.clone(), c.cid.clone());
-        self.act(cx, |s| {
-            s.batch("move", |s| {
-                s.drop_on(&c.item, Some((from.0.as_str(), from.1.as_str())).filter(|f| [DAY, LIST, TRAY, IMPORTANT].contains(&f.0)), (DAY, &day), None)?;
-                s.set_span(&c.item, &day, 1)?;
-                s.set_free(&c.item, &day, Some(r))
-            })
-        });
-        self.select(DAY, &day, Some(c.item.clone()), cx);
+    /// Points a stretched card still has to spring back, sideways and down.
+    fn settling(&self, id: &str, window: &mut Window, cx: &App) -> (f32, f32) {
+        match &self.settle {
+            Some((i, t, dx, dy)) if i == id => (self.moving(Some((*t, *dx)), window, cx), self.moving(Some((*t, *dy)), window, cx)),
+            _ => (0., 0.),
+        }
     }
 
-    /// Rows for stretched cards, packed so none overlap.
-    fn lanes(&self, from: i64, to: i64) -> Vec<(usize, i64, i64, String)> {
-        let mut bars: Vec<(i64, i64, String)> = self
-            .b
-            .places
-            .iter()
-            .filter(|p| p.ctype == DAY && !p.free)
-            .filter_map(|p| {
-                let mut n = p.span;
-                if let Some(Pull::Span { item, span, .. }) = &self.pull && *item == p.item_id {
-                    n = *span;
-                }
-                (n > 1).then(|| (self.day_index(&p.cid), n, p.item_id.clone()))
-            })
-            .filter(|(s, n, _)| *s <= to && s + n > from)
-            .collect();
-        bars.sort();
+    pub fn zoom(&mut self, w: f32, about: f32, cx: &mut Context<Self>) {
+        let w = w.clamp(130., 560.);
+        let day = (self.scroll_x + about) / self.lay.day_w;
+        self.scroll_x = day * w - about;
+        self.lay.day_w = w;
+        self.glide = None;
+        self.lay.save();
+        cx.notify();
+    }
+
+    // ---- timeline ------------------------------------------------------------------------
+
+    /// Rows for stretched cards and events that last days, packed so none overlap.
+    /// (row, first day, days, item id or event index)
+    fn lanes(&self, from: i64, to: i64) -> Vec<(usize, i64, i64, Result<String, usize>)> {
+        let mut bars: Vec<(i64, i64, Result<String, usize>)> = vec![];
+        for p in self.b.places.iter().filter(|p| p.ctype == DAY && !p.free && self.lit(&p.item_id)) {
+            let mut n = p.span;
+            if let Some(Pull::Span { item, span, .. }) = &self.pull && *item == p.item_id {
+                // Keep it a bar while the hand is on it.
+                n = (*span).max(2);
+            }
+            if n > 1 {
+                bars.push((self.day_index(&p.cid), n, Ok(p.item_id.clone())));
+            }
+        }
+        for (i, e) in self.events.iter().enumerate().filter(|(_, e)| !e.quiet && e.day != e.last && !self.lay.hide_events) {
+            let s = self.day_index(&e.day);
+            bars.push((s, self.day_index(&e.last) - s + 1, Err(i)));
+        }
+        bars.retain(|(s, n, _)| *s <= to && s + n > from);
+        bars.sort_by(|a, b| (a.0, -a.1).cmp(&(b.0, -b.1)));
         let mut ends: Vec<i64> = vec![];
         bars.into_iter()
             .map(|(s, n, id)| {
@@ -450,95 +872,114 @@ impl Tdx {
             .collect()
     }
 
+    pub fn events_on(&self, day: &str) -> Vec<&Event> {
+        if self.lay.hide_events {
+            return vec![];
+        }
+        self.events.iter().filter(|e| e.day.as_str() <= day && day <= e.last.as_str()).collect()
+    }
+
+    /// Height taken above a day's tasks by bars and events.
+    fn above(&self, day: &str) -> f32 {
+        let n = self.events_on(day).iter().filter(|e| !e.quiet && e.day == e.last).count().min(4);
+        self.lane_h + n as f32 * 24.
+    }
+
     pub fn render_board(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let w = self.day_w;
-        let sx = self.scroll_x - self.glide.and_then(|(t, d)| moook(t, d)).unwrap_or(0.);
-        let width = f32::from(window.viewport_size().width);
+        let w = self.lay.day_w;
+        let body = self.body.get();
+        // Holding a card at the edge scrolls the days past.
+        if self.drag.is_some() && self.over.get() {
+            let at = window.mouse_position();
+            let (l, r) = (f32::from(at.x - body.left()), f32::from(body.right() - at.x));
+            let push = if l < 36. { l - 36. } else if r < 36. { 36. - r } else { 0. };
+            if push != 0. {
+                self.scroll_x += push * 0.35;
+                window.request_animation_frame();
+                self.aim(at, window.modifiers().platform, cx);
+            }
+        }
+        let sx = self.scroll_x - self.moving(self.glide, window, cx);
+        let width = f32::from(body.size.width).max(300.);
         let (first, last) = ((sx / w).floor() as i64, ((sx + width) / w).ceil() as i64);
         let bars = self.lanes(first, last);
         let rows = bars.iter().map(|b| b.0 + 1).max().unwrap_or(0);
-        const LANE: f32 = 26.;
-        const HEAD: f32 = 32.;
+        self.lane_h = if rows > 0 { rows as f32 * LANE + 4. } else { 0. };
         let body = self.body.clone();
-        let frees: Vec<Placement> = self.b.places.iter().filter(|p| p.ctype == DAY && p.free).filter(|p| (first - 3..=last).contains(&self.day_index(&p.cid))).cloned().collect();
+        let now = now_local().format("%H:%M").to_string();
 
-        let days = (first..=last).map(|i| {
-            let d = self.day_at(i);
-            let date: chrono::NaiveDate = d.parse().unwrap_or_default();
-            let is = i == 0;
-            div()
-                .absolute()
-                .left(px(i as f32 * w - sx))
-                .top_0()
-                .bottom_0()
-                .w(px(w))
-                .border_r_1()
-                .border_color(k.rule)
-                .flex()
-                .flex_col()
-                .child(
-                    div().h(px(HEAD)).px_2().pt_2().flex_none().flex().items_baseline().gap_2().border_b_1().border_color(if is { k.ink } else { k.rule }).when(is, |d| d.border_b_2())
-                        .child(chicago(date.format("%A").to_string()).text_size(px(13.)).text_color(if i < 0 { k.faint } else { k.ink }))
-                        .child(div().text_size(px(12.)).text_color(k.soft).child(date.format("%-d %b").to_string())),
-                )
-                .child(div().h(px(if rows > 0 { rows as f32 * LANE + 3. } else { 0. })).flex_none())
-                .child(self.column(DAY, &d, k, cx).when(date.format("%u").to_string().parse::<u8>().unwrap_or(1) > 5, |x| x.bg(k.hover.opacity(0.45))))
-        });
-        let days: Vec<_> = days.collect();
-
-        let bars: Vec<_> = bars
-            .into_iter()
-            .filter_map(|(lane, start, n, id)| {
-                let i = self.b.item(&id)?.clone();
-                let day = self.day_at(start);
-                let here = self.cur.item.as_deref() == Some(&id) && self.cur.ctype == DAY;
-                let bg = self.b.color(&i).and_then(|c| k.tint(&c)).unwrap_or(k.hover);
-                let left = start as f32 * w - sx + 3.;
-                // Keep the title on screen while its card starts off to the left.
-                let inset = (-left).clamp(0., n as f32 * w - 80.);
-                let (id1, day1) = (id.clone(), day.clone());
-                let drag = Card { item: id.clone(), ctype: DAY.into(), cid: day.clone(), title: i.title.clone(), free: false };
-                Some(
-                    div()
-                        .id(SharedString::from(format!("bar-{id}")))
-                        .absolute()
-                        .top(px(HEAD + 2. + lane as f32 * LANE))
-                        .left(px(left))
-                        .w(px(n as f32 * w - 6.))
-                        .h(px(LANE - 3.))
-                        .px_2()
-                        .pl(px(8. + inset))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .bg(bg)
-                        .border_1()
-                        .border_color(if here { k.ink } else { k.faint })
-                        .text_color(if i.open() { k.ink } else { k.faint })
-                        .child(self.circle(&i, k, cx))
-                        .child(div().truncate().child(i.title.clone()))
-                        .child(div().text_size(px(11.5)).text_color(k.soft).flex_none().child(format!("{n}d")))
-                        .child(self.stretch_handle(&id, k, cx))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |t, e: &MouseDownEvent, _, _| {
-                            let x = f32::from(e.position.x - t.body.get().origin.x) + t.scroll_x;
-                            t.grab_day = (x / t.day_w).floor() as i64 - start;
-                        }))
-                        .on_click(cx.listener(move |t, _, window, cx| {
-                            t.select(DAY, &day1, Some(id1.clone()), cx);
-                            t.open(&id1, window, cx)
-                        }))
-                        .on_drag(drag, |c, _, _, cx| cx.new(|_| Ghost { title: c.title.clone() })),
-                )
+        let days: Vec<_> = (first..=last)
+            .map(|i| {
+                let d = self.day_at(i);
+                let date: chrono::NaiveDate = d.parse().unwrap_or_default();
+                let is = i == 0;
+                let ev: Vec<Event> = self.events_on(&d).into_iter().cloned().collect();
+                let quiet: Vec<&str> = ev.iter().filter(|e| e.quiet).map(|e| e.title.as_str()).collect();
+                let near = self.drag.as_ref().and_then(|x| x.land.as_ref()).is_some_and(|l| match l {
+                    Land::Dock { day, .. } => *day == d,
+                    Land::Free { x, w, .. } => {
+                        let (a, n) = cover(*x as f64, *w as f64);
+                        (a..a + n).contains(&i)
+                    }
+                });
+                let real: Vec<Event> = ev.iter().filter(|e| !e.quiet && e.day == e.last).cloned().collect();
+                let more = real.len().saturating_sub(4);
+                div()
+                    .absolute()
+                    .left(px(i as f32 * w - sx))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(w))
+                    .border_r_1()
+                    .border_color(k.rule)
+                    .when(date.format("%u").to_string().as_str() > "5", |d| d.bg(k.hover.opacity(0.5)))
+                    .when(near, |d| d.bg(k.go.opacity(0.10)))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(HEAD))
+                            .px_2()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(k.rule)
+                            .when(is, |d| d.bg(k.today).text_color(black()))
+                            .when(near && !is, |d| d.bg(k.go).text_color(k.on_go))
+                            .child(chicago(date.format(if w < 190. { "%a" } else { "%A" }).to_string()).text_size(px(13.)))
+                            .child(chicago(date.format(if date.format("%-d").to_string() == "1" || i == first { "%-d %b" } else { "%-d" }).to_string()).text_size(px(13.)).when(!is && !near, |d| d.text_color(k.soft)))
+                            .when(!quiet.is_empty(), |x| {
+                                let t = quiet.join(", ");
+                                x.child(div().flex_1()).child(div().id(SharedString::from(format!("q{i}"))).min_w_0().flex().items_center().gap_1().text_size(px(11.)).when(!is, |d| d.text_color(k.soft)).child(pix("gift", 16.)).child(div().truncate().child(t)))
+                            }),
+                    )
+                    .child(div().h(px(self.lane_h)).flex_none())
+                    .children(real.iter().take(4 - (more > 0) as usize).map(|e| self.event_row(e, is && !e.until.is_empty() && e.until < now, k, cx)))
+                    .when(more > 0, |x| x.child(div().h(px(24.)).px_2().flex_none().text_size(px(11.5)).text_color(k.soft).child(format!("+{} more", more + 1))))
+                    .child(self.column(DAY, &d, sx, k, cx))
             })
             .collect();
 
-        let frees: Vec<_> = frees.into_iter().filter_map(|p| self.free_card(&p, sx, k, cx)).collect();
-        let timeline = div()
+        let bars: Vec<_> = bars.into_iter().filter_map(|(lane, start, n, what)| self.bar(lane, start, n, what, sx, k, window, cx)).collect();
+        let frees: Vec<Placement> = self
+            .b
+            .places
+            .iter()
+            .filter(|p| p.ctype == DAY && p.free && self.lit(&p.item_id))
+            .filter(|p| {
+                let l = self.day_index(&p.cid) as f32 + p.x as f32;
+                l <= last as f32 && l + p.w as f32 >= first as f32
+            })
+            .cloned()
+            .collect();
+        let frees: Vec<_> = frees.into_iter().filter_map(|p| self.free_card(&p, sx, k, window, cx)).collect();
+
+        div()
             .id("timeline")
             .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
             .overflow_hidden()
             .child(canvas(move |b, _, _| body.set(b), |_, _, _, _| {}).absolute().size_full())
             .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
@@ -550,155 +991,230 @@ impl Tdx {
                     cx.notify();
                 }
             }))
+            .on_pinch(cx.listener(|t, e: &PinchEvent, _, cx| {
+                let at = f32::from(e.position.x - t.body.get().origin.x);
+                t.zoom(t.lay.day_w * (1. + e.delta), at, cx)
+            }))
+            .on_drag_move(cx.listener(|t, e: &DragMoveEvent<Card>, _, cx| {
+                if t.drag.is_none() {
+                    t.drag = Some(Drag { card: e.drag(cx).clone(), land: None });
+                }
+                t.aim(e.event.position, e.event.modifiers.platform, cx)
+            }))
+            .on_drop(cx.listener(|t, c: &Card, window, cx| t.land(c, window, cx)))
             .on_drop(cx.listener(|t, f: &ExternalPaths, window, cx| {
                 let (at, b) = (window.mouse_position(), t.body.get());
-                let x = f32::from(at.x - b.origin.x) + t.scroll_x;
-                let i = (x / t.day_w).floor();
-                let day = t.day_at(i as i64);
-                t.add_files(f.paths().to_vec(), &day, x - i * t.day_w, f32::from(at.y - b.origin.y), cx)
+                let x = (f32::from(at.x - b.origin.x) + t.scroll_x) / t.lay.day_w;
+                let day = t.day_at(x.floor() as i64);
+                t.add_files(f.paths().to_vec(), &day, x - x.floor(), f32::from(at.y - b.origin.y), cx)
             }))
             .children(days)
             .children(bars)
-            .children(frees);
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(timeline)
-            .when(self.show_lower, |d| {
-                d.child(
-                    div().id("split").h(px(5.)).flex_none().w_full().border_t_1().border_color(k.ink).cursor_ns_resize().on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|t, e: &MouseDownEvent, _, _| t.pull = Some(Pull::Lower { from: f32::from(e.position.y), h0: t.lower_h })),
-                    ),
-                )
-                .child(self.render_lower(k, cx))
-            })
+            .children(frees)
+            .children(self.landing(sx, k))
             .into_any_element()
     }
 
-    fn free_card(&self, p: &Placement, sx: f32, k: Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let i = self.b.item(&p.item_id)?.clone();
-        let (mut w, mut h) = (p.w as f32, p.h as f32);
-        if let Some(Pull::Free { item, w: pw, h: ph, .. }) = &self.pull && *item == p.item_id {
-            (w, h) = (*pw, *ph);
+    /// The card where it would come to rest, and the lines it has found.
+    fn landing(&self, sx: f32, k: Ink) -> Vec<AnyElement> {
+        let Some(Drag { card, land: Some(Land::Free { x, y, w, h, lines }) }) = &self.drag else { return vec![] };
+        let dw = self.lay.day_w;
+        let Some(i) = self.b.item(&card.item) else { return vec![] };
+        let (icon, colour) = self.face(i);
+        let (a, n) = cover(*x as f64, *w as f64);
+        let day = |i: i64| self.day_at(i).parse::<chrono::NaiveDate>().unwrap_or_default().format("%a %-d").to_string();
+        let mut v = vec![];
+        if let Some(l) = lines.0 {
+            v.push(div().absolute().left(px(l - sx - 1.)).top_0().bottom_0().w(px(2.)).bg(rgb(0xffdd33)).into_any_element());
         }
-        let here = self.cur.item.as_deref() == Some(&i.id) && self.cur.ctype == DAY;
-        let left = self.day_index(&p.cid) as f32 * self.day_w - sx + p.x as f32;
-        let (id, day, id2, day2) = (i.id.clone(), p.cid.clone(), i.id.clone(), p.cid.clone());
-        let drag = Card { item: i.id.clone(), ctype: DAY.into(), cid: p.cid.clone(), title: i.title.clone(), free: true };
-        let bg = self.b.color(&i).and_then(|c| k.tint(&c)).unwrap_or(k.paper);
-        Some(
+        if let Some(l) = lines.1 {
+            v.push(div().absolute().top(px(l - 3.)).left_0().right_0().h(px(2.)).bg(rgb(0xffdd33)).into_any_element());
+        }
+        v.push(
             div()
-                .id(SharedString::from(format!("free-{}", i.id)))
-                .occlude()
                 .absolute()
-                .left(px(left))
-                .top(px(p.y as f32))
-                .w(px(w))
-                .h(px(h))
+                .left(px(x * dw - sx))
+                .top(px(*y))
+                .w(px(w * dw))
+                .h(px(*h))
                 .overflow_hidden()
-                .bg(bg)
-                .border_1()
-                .border_color(if here { k.ink } else { k.faint })
-                .when(here, |d| d.border_2())
-                .text_color(if i.open() { k.ink } else { k.faint })
+                .bg(self.tint_of(i, k))
+                .border_2()
+                .border_color(k.go)
+                .shadow_lg()
                 .child(match &i.image {
                     Some(n) => img(blob_dir().join(n)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                    None => div().p_2().flex().gap_2().when(i.is_task(), |d| d.child(self.circle(&i, k, cx))).child(div().flex_1().min_w_0().child(i.title.clone())).into_any_element(),
-                })
-                .on_mouse_down(MouseButton::Left, cx.listener(move |t, e: &MouseDownEvent, _, _| {
-                    let b = t.body.get();
-                    if let Some(p) = t.b.placed(&id, DAY) {
-                        let left = t.day_index(&p.cid) as f32 * t.day_w - t.scroll_x + p.x as f32;
-                        t.grab_at = point(e.position.x - b.origin.x - px(left), e.position.y - b.origin.y - px(p.y as f32));
-                    }
-                }))
-                .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
-                    t.select(DAY, &day, Some(id2.clone()), cx);
-                    window.focus(&t.focus, cx);
-                    if e.click_count() > 1 {
-                        t.open(&id2, window, cx)
-                    }
-                }))
-                // This card hides the board from the mouse, so it has to pass resizing on itself.
-                .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| t.pull_move(e, cx)))
-                .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx)))
-                .on_drag(drag, |c, _, _, cx| cx.new(|_| Ghost { title: c.title.clone() }))
-                .child({
-                    let id = i.id.clone();
-                    div().id("size").absolute().right_0().bottom_0().size(px(12.)).cursor_nwse_resize().hover(|d| d.bg(k.ink)).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |t, e: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            t.pull = Some(Pull::Free { item: id.clone(), day: day2.clone(), w0: w, h0: h, from: e.position, w, h });
-                        }),
-                    )
+                    None => div().p_2().flex().gap_2().child(tile(&icon, colour, 20., k)).child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(card.title.clone())).into_any_element(),
                 })
                 .into_any_element(),
-        )
+        );
+        // Say which days it now means, right where the eye is.
+        v.push(div().absolute().left(px(x * dw - sx)).top(px((y - 22.).max(0.))).px_2().py(px(2.)).bg(k.go).text_color(k.on_go).child(chicago(if n > 1 { format!("{} – {}", day(a), day(a + n - 1)) } else { day(a) })).into_any_element());
+        v
     }
 
-    // ---- lists ---------------------------------------------------------------------------
-
-    fn render_lower(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement {
-        let col = |title: String, tint: Option<Hsla>, ctype: &'static str, cid: &str, cx: &mut Context<Self>| {
-            let n = self.list(ctype, cid).iter().filter(|i| self.b.items[*i].open()).count();
-            div()
-                .w(px(220.))
-                .flex_none()
-                .h_full()
-                .border_r_1()
-                .border_color(k.rule)
-                .flex()
-                .flex_col()
-                .child(div().px_2().py_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(k.rule).child(chicago(title).when_some(tint, |d, c| d.bg(c).px_1())).child(div().text_size(px(12.)).text_color(k.soft).child(if n > 0 { n.to_string() } else { String::new() })))
-                .child(self.column(ctype, cid, k, cx))
-        };
-        let mut v = vec![col("★ Important".into(), None, IMPORTANT, "", cx)];
-        for l in &self.b.lists {
-            let name = match &l.emoji { Some(e) if !e.is_empty() => format!("{e} {}", l.name), _ => l.name.clone() };
-            v.push(col(name, l.color.as_deref().and_then(|c| k.tint(c)), LIST, &l.id, cx));
-        }
-        div().id("lower").h(px(self.lower_h)).flex_none().w_full().flex().overflow_x_scroll().children(v)
+    fn tint_of(&self, i: &Item, k: Ink) -> Hsla {
+        self.b.color(i).and_then(|c| k.tint(&c)).or_else(|| self.b.cat(i).and_then(|c| k.tint(c.2))).unwrap_or(k.sheet)
     }
 
-    // ---- scratchpad ------------------------------------------------------------------------
-
-    fn render_pad(&self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let trays: Vec<Named> = self.b.trays.iter().filter(|t| t.id == INBOX || self.b.cards(TRAY, &t.id).iter().any(|p| self.b.items[&p.item_id].open())).cloned().collect();
-        let head = |s: String| div().px_2().py_1().flex_none().border_b_1().border_color(k.rule).child(chicago(s));
-        let cur = if self.cur.ctype == TRAY { self.cur.cid.clone() } else { INBOX.into() };
+    fn event_row(&self, e: &Event, past: bool, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let e2 = e.clone();
         div()
-            .w(px(272.))
+            .id(SharedString::from(format!("ev-{}", e.id)))
+            .h(px(24.))
             .flex_none()
-            .h_full()
-            .border_r_1()
-            .border_color(k.ink)
+            .mx(px(5.))
             .flex()
-            .flex_col()
-            .child(head("Scratchpad".into()))
-            .child(div().h(relative(0.4)).flex_none().px_1().child(Textarea::new(&self.pad).appearance(false).bordered(false).h(relative(1.))))
-            .child(
-                div().flex().flex_wrap().flex_none().border_t_1().border_b_1().border_color(k.ink).children(trays.into_iter().map(|t| {
-                    let on = t.id == cur;
-                    let (id, id2) = (t.id.clone(), t.id.clone());
-                    div()
-                        .id(SharedString::from(format!("tray-{}", t.id)))
-                        .px_2()
-                        .py_1()
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(k.ink).text_color(k.paper))
-                        .child(chicago(t.name))
-                        .on_click(cx.listener(move |t, _, _, cx| {
-                            let i = t.list(TRAY, &id).first().cloned();
-                            t.select(TRAY, &id, i, cx)
-                        }))
-                        .drag_over::<Card>(move |d, _, _, _| d.bg(k.faint))
-                        .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, TRAY, &id2, None, window, cx)))
-                })),
-            )
-            .child(self.column(TRAY, &cur, k, cx))
+            .items_center()
+            .gap_2()
+            .text_size(px(12.5))
+            .text_color(if past { k.faint } else { k.ink })
+            .cursor_pointer()
+            .hover(|d| d.bg(k.hover))
+            .child(div().w(px(4.)).h(px(16.)).flex_none().bg(k.solid(&e.color).0))
+            .when(!e.at.is_empty(), |d| d.child(div().flex_none().text_color(if past { k.faint } else { k.soft }).child(format_time(&e.at))))
+            .child(div().min_w_0().truncate().child(e.title.clone()))
+            .on_click(cx.listener(move |t, c: &ClickEvent, window, cx| t.event_menu(&e2, c.position(), window, cx)))
     }
+
+    fn bar(&self, lane: usize, start: i64, n: i64, what: Result<String, usize>, sx: f32, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let w = self.lay.day_w;
+        let left = start as f32 * w - sx + 5.;
+        // Keep the title on screen while its card starts off to the left.
+        let inset = (-left).clamp(0., (n as f32 * w - 90.).max(0.));
+        let at = |d: Stateful<Div>, wide: f32| d.absolute().top(px(HEAD + 4. + lane as f32 * LANE)).left(px(left)).w(px(wide)).h(px(LANE - 4.)).pl(px(7. + inset)).pr_2().flex().items_center().gap(px(7.));
+        let id = match what {
+            Err(i) => {
+                let e = self.events.get(i)?.clone();
+                let e2 = e.clone();
+                return Some(
+                    at(div().id(SharedString::from(format!("evb-{}", e.id))), n as f32 * w - 10.)
+                        .bg(k.tint(&e.color).unwrap_or(k.hover))
+                        .border_l_4()
+                        .border_color(k.solid(&e.color).0)
+                        .cursor_pointer()
+                        .child(div().truncate().child(e.title))
+                        .on_click(cx.listener(move |t, c: &ClickEvent, window, cx| t.event_menu(&e2, c.position(), window, cx)))
+                        .into_any_element(),
+                );
+            }
+            Ok(id) => id,
+        };
+        let i = self.b.item(&id)?.clone();
+        let day = self.day_at(start);
+        let here = self.cur.item.as_deref() == Some(&id) && self.cur.ctype == DAY;
+        let lifted = self.drag.as_ref().is_some_and(|d| d.card.item == id);
+        let mut wide = n as f32 * w - 10. + self.settling(&id, window, cx).0;
+        if let Some(Pull::Span { item, w: pw, .. }) = &self.pull && *item == id {
+            wide = pw - 5.;
+        }
+        let (icon, colour) = self.face(&i);
+        let (id1, day1) = (id.clone(), day.clone());
+        let (id2, day2) = (id.clone(), day.clone());
+        let ink = if here { k.on_go } else if i.open() { k.ink } else { k.faint };
+        let d = at(div().id(SharedString::from(format!("bar-{id}"))), wide.max(40.))
+            .bg(if here { k.go } else { self.tint_of(&i, k) })
+            .border_1()
+            .border_color(if here { k.go } else { k.faint })
+            .text_color(ink)
+            .when(lifted, |d| d.opacity(0.35))
+            .child(self.check(&i, if here { k.on_go } else { k.soft }, k, cx))
+            .child(tile(&icon, colour, 20., k))
+            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(i.title.clone()))
+            .child(div().text_size(px(11.5)).flex_none().when(!here, |d| d.text_color(k.soft)).child(format!("{n} days")))
+            .child(self.stretch_handle(&id, k, cx))
+            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
+                window.focus(&t.focus, cx);
+                t.select(DAY, &day1, Some(id1.clone()), cx);
+                if e.click_count() > 1 {
+                    t.open(&id1, window, cx)
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                t.select(DAY, &day2, Some(id2.clone()), cx);
+                t.item_menu(e.position, window, cx)
+            }));
+        let card = Card { item: id.clone(), ctype: DAY.into(), cid: day, title: i.title.clone(), free: false, w: n as f32 - 0.06, h: 60. };
+        Some(slide(format!("day|{id}"), &self.motion, point(px(sx), px(0.)), false, self.draggable(d, &i, card)).into_any_element())
+    }
+
+    fn free_card(&self, p: &Placement, sx: f32, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let i = self.b.item(&p.item_id)?.clone();
+        let dw = self.lay.day_w;
+        let (sw, sh) = self.settling(&i.id, window, cx);
+        let mut r = [(self.day_index(&p.cid) as f32 + p.x as f32) * dw, p.y as f32, p.w as f32 * dw + sw, p.h as f32 + sh];
+        let mut held = false;
+        if let Some(Pull::Free { item, now, .. }) = &self.pull && *item == p.item_id {
+            (r, held) = (*now, true);
+        }
+        let here = self.cur.item.as_deref() == Some(&i.id) && self.cur.ctype == DAY;
+        let lifted = self.drag.as_ref().is_some_and(|d| d.card.item == i.id);
+        let (id, day) = (i.id.clone(), p.cid.clone());
+        let (id2, day2) = (i.id.clone(), p.cid.clone());
+        let (icon, colour) = self.face(&i);
+        let meta = self.meta(&i, DAY, &p.cid, None, k);
+        let edge = |e: Edge, d: Stateful<Div>, cx: &mut Context<Self>| {
+            let (id, day) = (i.id.clone(), p.cid.clone());
+            d.absolute().hover(|d| d.bg(k.go)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    t.pull = Some(Pull::Free { item: id.clone(), day: day.clone(), edge: e, from: ev.position, was: r, now: r });
+                    cx.notify()
+                }),
+            )
+        };
+        let edges = [
+            edge(Edge::Left, div().id("l").left_0().top_0().bottom_0().w(px(5.)).cursor_ew_resize(), cx),
+            edge(Edge::Right, div().id("r").right_0().top_0().bottom_0().w(px(5.)).cursor_ew_resize(), cx),
+            edge(Edge::Bottom, div().id("b").left_0().right_0().bottom_0().h(px(5.)).cursor_ns_resize(), cx),
+            edge(Edge::Corner, div().id("c").right_0().bottom_0().size(px(12.)).cursor_nwse_resize(), cx),
+        ];
+        let card = Card { item: i.id.clone(), ctype: DAY.into(), cid: p.cid.clone(), title: i.title.clone(), free: true, w: p.w as f32, h: p.h as f32 };
+        let d = div()
+            .id(SharedString::from(format!("free-{}", i.id)))
+            .occlude()
+            .absolute()
+            .left(px(r[0] - sx))
+            .top(px(r[1]))
+            .w(px(r[2].max(30.)))
+            .h(px(r[3].max(24.)))
+            .overflow_hidden()
+            .bg(if i.open() { self.tint_of(&i, k) } else { k.hover })
+            .border_2()
+            .border_color(if here { k.go } else { k.faint })
+            .text_color(if i.open() { k.ink } else { k.faint })
+            .when(lifted, |d| d.opacity(0.25))
+            .child(match &i.image {
+                Some(n) => img(blob_dir().join(n)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                None => div()
+                    .p_2()
+                    .flex()
+                    .gap_2()
+                    .when(i.is_task(), |d| d.child(self.check(&i, k.soft, k, cx)))
+                    .child(tile(&icon, colour, 20., k))
+                    .child(div().flex_1().min_w_0().child(div().pt(px(1.)).font_weight(FontWeight::MEDIUM).child(i.title.clone())).child(div().flex().flex_wrap().gap_x_2().text_size(px(11.5)).children(meta)).when(!i.body.is_empty(), |d| d.child(div().pt_1().text_size(px(12.5)).text_color(k.soft).child(i.body.chars().take(400).collect::<String>()))))
+                    .into_any_element(),
+            })
+            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
+                window.focus(&t.focus, cx);
+                t.select(DAY, &day, Some(id.clone()), cx);
+                if e.click_count() > 1 {
+                    t.open(&id, window, cx)
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                t.select(DAY, &day2, Some(id2.clone()), cx);
+                t.item_menu(e.position, window, cx)
+            }));
+        let d = self.draggable(d, &i, card).children(edges);
+        Some(if held { d.into_any_element() } else { slide(format!("free|{}", i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), d).into_any_element() })
+    }
+}
+
+/// Lists can show the same card twice, so their name is part of its place.
+fn cid2<'a>(ctype: &str, cid: &'a str) -> &'a str {
+    if ctype == LIST { cid } else { "" }
 }

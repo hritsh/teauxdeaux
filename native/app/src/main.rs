@@ -1,13 +1,27 @@
+mod agent;
 mod app;
 mod board;
+mod brain;
+mod canvas;
+mod docks;
 mod docview;
 mod keys;
+mod layout;
+mod month;
+mod motion;
+mod notes;
 mod overlay;
 mod panes;
 mod pi;
+mod pix;
+mod settings;
+mod sweep;
 mod theme;
+mod views;
+mod vim;
 
 use gpui_kit::*;
+use tdx_core::APP;
 
 fn main() {
     let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
@@ -20,40 +34,36 @@ fn main() {
     app.run(|cx| {
         gpui_kit::init(cx);
         theme::fonts(cx);
-        cx.bind_keys(keys::bindings());
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-w", CloseWindow, None)]);
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-w", CloseWindow, None), KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("cmd-m", Minimise, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &Minimise, cx| {
+            if let Some(w) = cx.active_window() {
+                w.update(cx, |_, w, _| w.minimize_window()).ok();
+            }
+        });
+        let go = |name: &'static str, cmd: &'static str| MenuItem::action(name, keys::Run(cmd.into()));
         cx.set_menus([
-            Menu::new("teauxdeaux").items([MenuItem::action("Quit teauxdeaux", Quit)]),
-            Menu::new("File").items([
-                MenuItem::action("New Task", keys::Run("new-inbox")),
-                MenuItem::action("Open Markdown…", keys::Run("import")),
-                MenuItem::action("Close Window", CloseWindow),
-            ]),
-            Menu::new("View").items([
-                MenuItem::action("Board", keys::Run("view-0")),
-                MenuItem::action("Kanban", keys::Run("view-1")),
-                MenuItem::action("Matrix", keys::Run("view-2")),
-                MenuItem::action("Shelf", keys::Run("view-3")),
-                MenuItem::separator(),
-                MenuItem::action("Scratchpad", keys::Run("toggle-pad")),
-                MenuItem::action("Pi", keys::Run("pi")),
-                MenuItem::action("Commands", keys::Run("palette")),
-            ]),
+            Menu::new(APP).items([go("Settings…", "settings"), go("What changed", "changelog"), MenuItem::separator(), MenuItem::action(format!("Hide {APP}"), Hide), MenuItem::action(format!("Quit {APP}"), Quit)]),
+            Menu::new("File").items([go("New Task", "new-inbox"), go("New Note", "new-note"), go("New Canvas", "new-canvas"), go("Open Markdown…", "import"), MenuItem::separator(), MenuItem::action("Close Window", CloseWindow)]),
+            Menu::new("Edit").items([go("Undo", "undo"), go("Redo", "redo"), MenuItem::separator(), go("Paste", "paste")]),
+            Menu::new("View").items(app::VIEWS.iter().enumerate().map(|(i, v)| MenuItem::action(v.name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
+            Menu::new("Window").items([MenuItem::action("Minimise", Minimise)]),
+            Menu::new("Help").items([go("Shortcuts", "help")]),
         ]);
         open(cx);
-        if std::env::var_os("GPUI_KIT_DRIVER").is_none() {
+        if std::env::var_os("GPUI_KIT_DRIVER").is_none() || std::env::var_os("BEDROQ_FRONT").is_some() {
             cx.activate(true);
         }
     });
 }
 
-actions!(tdx, [Quit, CloseWindow]);
+actions!(tdx, [Quit, CloseWindow, Hide, Minimise]);
 
 fn open(cx: &mut App) {
     let o = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1320.), px(840.)), cx))),
-        titlebar: Some(TitlebarOptions { title: Some("teauxdeaux".into()), appears_transparent: true, traffic_light_position: Some(point(px(12.), px(12.))) }),
+        titlebar: Some(TitlebarOptions { title: Some(APP.into()), appears_transparent: true, traffic_light_position: Some(point(px(12.), px(12.))) }),
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     };

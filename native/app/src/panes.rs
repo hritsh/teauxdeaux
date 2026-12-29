@@ -1,18 +1,19 @@
 //! Kanban, the Eisenhower matrix, and the shelf of things to read and look into.
 
-use crate::{app::*, board::chicago, docview, theme::*};
+use crate::{app::*, docview, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
 use tdx_core::{model::*, reader};
 
 impl Tdx {
     pub fn render_kanban(&mut self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let today = self.today.clone();
+        const LOOK: [(&str, &str); 5] = [("moon", "slate"), ("flag", "yellow"), ("clock", "red"), ("coffee", "purple"), ("check", "green")];
         div()
             .size_full()
             .flex()
-            .children(STAGES.iter().map(|(id, name)| {
-                let items = self.b.column(id, &today);
-                let ms: i64 = items.iter().map(|i| self.b.focus_ms(&i.id)).sum();
+            .children(STAGES.iter().zip(LOOK).map(|((id, name), (icon, colour))| {
+                let ids = self.list(STAGE, id);
+                let ms: i64 = ids.iter().map(|i| self.b.focus_ms(i)).sum();
+                let (bg, on) = k.solid(colour);
                 div()
                     .flex_1()
                     .min_w(px(150.))
@@ -21,23 +22,22 @@ impl Tdx {
                     .border_color(k.rule)
                     .flex()
                     .flex_col()
-                    .when(*id == "doing", |d| d.flex_grow(1.5).border_l_1().border_color(k.ink))
+                    .when(*id == "doing", |d| d.flex_grow(1.4).bg(k.sheet))
                     .child(
-                        div().px_2().pt_2().pb_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(if *id == "doing" { k.ink } else { k.rule }).child(chicago(*name).text_size(px(13.))).child(
-                            div().text_size(px(12.)).text_color(k.soft).child(match (items.len(), ms / 60_000) {
-                                (0, _) => String::new(),
-                                (n, 0) => n.to_string(),
-                                (n, _) => format!("{n} · {} focused", clock(ms)),
-                            }),
-                        ),
+                        div().h(px(36.)).px_2().flex_none().flex().gap_2().items_center().bg(bg).text_color(on).child(pix(icon, 16.)).child(chicago(*name).text_size(px(13.))).child(div().flex_1()).child(chicago(match (ids.len(), ms / 60_000) {
+                            (0, _) => String::new(),
+                            (n, 0) => n.to_string(),
+                            (n, _) => format!("{} · {n}", clock(ms)),
+                        })),
                     )
-                    .child(self.column(STAGE, id, k, cx))
+                    .child(self.column(STAGE, id, 0., k, cx))
             }))
             .into_any_element()
     }
 
     pub fn render_matrix(&mut self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let cell = |q: usize, name: &'static str, hint: &'static str, cx: &mut Context<Self>| {
+        let cell = |q: usize, name: &'static str, hint: &'static str, colour: &str, cx: &mut Context<Self>| {
+            let (bg, on) = k.solid(colour);
             div()
                 .flex_1()
                 .min_w_0()
@@ -45,18 +45,18 @@ impl Tdx {
                 .h_full()
                 .border_r_1()
                 .border_b_1()
-                .border_color(k.ink)
+                .border_color(k.rule)
                 .flex()
                 .flex_col()
-                .child(div().px_2().pt_2().pb_1().flex_none().flex().gap_2().items_baseline().border_b_1().border_color(k.rule).child(chicago(name).text_size(px(13.))).child(div().text_size(px(12.)).text_color(k.soft).child(hint)))
-                .child(self.column(QUAD, &q.to_string(), k, cx))
+                .child(div().h(px(32.)).px_2().flex_none().flex().gap_2().items_center().bg(bg).text_color(on).child(chicago(name).text_size(px(13.))).child(div().text_size(px(12.)).child(hint)))
+                .child(self.column(QUAD, &q.to_string(), 0., k, cx))
         };
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().flex().child(cell(0, "Now", "urgent and important", cx)).child(cell(1, "Plan it", "important, not urgent", cx)))
-            .child(div().flex_1().min_h_0().flex().child(cell(2, "Quick, or hand it off", "urgent, not important", cx)).child(cell(3, "Probably not", "neither", cx)))
+            .child(div().flex_1().min_h_0().flex().child(cell(0, "Now", "urgent and important", "red", cx)).child(cell(1, "Plan it", "important, not urgent", "blue", cx)))
+            .child(div().flex_1().min_h_0().flex().child(cell(2, "Quick, or hand it off", "urgent, not important", "orange", cx)).child(cell(3, "Probably not", "neither", "slate", cx)))
             .into_any_element()
     }
 
@@ -70,7 +70,8 @@ impl Tdx {
             if i.kind != last {
                 last = &i.kind;
                 let name = match last { "doc" => "To read", "research" => "Research", "idea" => "Ideas", _ => "Notes" };
-                rows.push(div().px_2().pt_3().pb_1().border_b_1().border_color(k.rule).child(chicago(name)).into_any_element());
+                let (icon, colour) = match last { "doc" => ("book", "blue"), "research" => ("search", "cyan"), "idea" => ("bulb", "purple"), _ => ("note", "slate") };
+                rows.push(div().px_2().pt_3().pb_1().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(tile(icon, Some(colour), 20., k)).child(chicago(name)).into_any_element());
             }
             let on = sel.as_ref().is_some_and(|s| s.id == i.id);
             let id = i.id.clone();
@@ -83,10 +84,10 @@ impl Tdx {
                     .border_b_1()
                     .border_color(k.rule)
                     .cursor_pointer()
-                    .when(on, |d| d.bg(k.ink).text_color(k.paper))
+                    .when(on, |d| d.bg(k.go).text_color(k.on_go))
                     .when(!on, |d| d.hover(|d| d.bg(k.hover)).when(read, |d| d.text_color(k.soft)))
                     .child(div().child(if i.title.is_empty() { "Untitled".into() } else { i.title.clone() }))
-                    .when(i.kind == "doc", |d| d.child(div().text_size(px(11.5)).text_color(if on { k.paper } else { k.soft }).child(format!("{} min", (reader::words(&i.body) / 230).max(1)))))
+                    .when(i.kind == "doc", |d| d.child(div().text_size(px(11.5)).text_color(if on { k.on_go } else { k.soft }).child(format!("{} min", (reader::words(&i.body) / 230).max(1)))))
                     .on_click(cx.listener(move |t, _, window, cx| {
                         t.save_detail(cx);
                         window.focus(&t.focus, cx);
@@ -118,9 +119,9 @@ impl Tdx {
             .into_any_element()
     }
 
-    fn render_doc(&self, i: &Item, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_doc(&self, i: &Item, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = i.id.clone();
-        let raw: Option<String> = self.store.conn.query_row("SELECT text FROM capture WHERE id=(SELECT capture_id FROM item WHERE id=?1)", [&i.id], |r| r.get(0)).ok();
+        let raw = self.doc_raw.clone().filter(|_| self.doc.as_deref() == Some(&i.id));
         let button = |name: &'static str, cmd: &'static str, cx: &mut Context<Self>| {
             let id = i.id.clone();
             div().id(name).px_2().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(name)).on_click(cx.listener(move |t, _, window, cx| {

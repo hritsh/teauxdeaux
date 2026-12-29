@@ -1,26 +1,50 @@
 //! State and every command. Rendering lives in `board`, `panes` and `overlay`.
 
-use crate::{keys::Run, pi::{Line, Pi}, theme::*};
+use crate::{brain::{self, Job}, keys::{self, Own, Run}, layout::*, motion::{Motion, Stage, Tap, moook, ms, tap}, pi::{Line, Pi}, theme::*};
 use anyhow::{Result, bail};
-use chrono::{Duration as Days, NaiveDate};
+use chrono::{Datelike, Duration as Days, NaiveDate};
 use gpui_kit::{component::input::{InputEvent, InputState, TextareaState}, *};
 use serde_json::json;
-use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, time::{Duration, Instant}};
-use tdx_core::{hub::Hub, model::*, parse, poke, reader, store::{Store, data_dir}, v1};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, time::{Duration, Instant}};
+use tdx_core::{helper::Event, hub::Hub, index::Hit, vault::{File, Vault}, model::*, parse, poke, reader, store::{Store, data_dir}, v1};
 
 pub const STAGE: &str = "stage";
 pub const QUAD: &str = "quad";
 pub const SHELF: &str = "shelf";
+/// Dropping on a category in the sidebar.
+pub const CAT: &str = "cat";
 pub const STAGES: [(&str, &str); 5] = [("later", "Later"), ("next", "Up next"), ("doing", "Doing"), ("waiting", "Waiting"), ("done", "Done")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
     Board,
     Kanban,
+    Month,
+    Notes,
+    Canvas,
     Matrix,
     Shelf,
 }
-pub const VIEWS: [(View, &str); 4] = [(View::Board, "Board"), (View::Kanban, "Kanban"), (View::Matrix, "Matrix"), (View::Shelf, "Shelf")];
+
+/// Each view, its icon, and its colour in light and dark with the text that goes on it.
+pub struct Tab {
+    pub view: View,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub go: (u32, u32, u32),
+}
+const fn tab(view: View, name: &'static str, icon: &'static str, go: (u32, u32, u32)) -> Tab {
+    Tab { view, name, icon, go }
+}
+pub const VIEWS: [Tab; 7] = [
+    tab(View::Board, "Board", "board", (0x0066cc, 0x4da3ff, 0xffffff)),
+    tab(View::Kanban, "Kanban", "kanban", (0xc92a1d, 0xff6b57, 0xffffff)),
+    tab(View::Month, "Month", "calendar", (0xb84a00, 0xff9f45, 0xffffff)),
+    tab(View::Notes, "Notes", "note", (0x00735c, 0x2cc9a4, 0xffffff)),
+    tab(View::Canvas, "Canvas", "canvas", (0x6b34c9, 0xb08cff, 0xffffff)),
+    tab(View::Matrix, "Matrix", "matrix", (0xffdd33, 0xffdd33, 0x000000)),
+    tab(View::Shelf, "Shelf", "shelf", (0x4e525e, 0xb9bdc9, 0xffffff)),
+];
 
 /// The keyboard cursor: a container, and a card in it if it has any.
 #[derive(Clone, PartialEq, Debug)]
@@ -35,6 +59,11 @@ pub enum Edit {
     Rename(String),
     Add { ctype: String, cid: String },
     Sub(String),
+    /// A file in the vault, by its path.
+    File(String),
+    /// A new record in a view, and one field of an old one.
+    Record,
+    Cell(String, String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -44,6 +73,9 @@ pub enum Pal {
     When(String),
     Deadline(String),
     Estimate(String),
+    Category(String),
+    Icon(String),
+    Files,
 }
 
 pub struct Palette {
@@ -59,6 +91,9 @@ pub struct Detail {
     pub body: Entity<TextareaState>,
     pub reading: bool,
     pub dirty: bool,
+    /// When work on it first began, and the words it came from.
+    pub since: Option<i64>,
+    pub raw: Option<String>,
 }
 
 /// What a drag carries.
@@ -69,20 +104,61 @@ pub struct Card {
     pub cid: String,
     pub title: String,
     pub free: bool,
+    /// Its size on the board: width in days, height in points.
+    pub w: f32,
+    pub h: f32,
 }
 
+/// Where a card being dragged over the board would land.
+#[derive(Clone, PartialEq)]
+pub enum Land {
+    Dock { day: String, before: Option<String>, y: f32 },
+    /// Left edge and width in days from today; `lines` are what it has lined up with.
+    Free { x: f32, y: f32, w: f32, h: f32, lines: (Option<f32>, Option<f32>) },
+}
+
+pub struct Drag {
+    pub card: Card,
+    pub land: Option<Land>,
+}
+
+/// A panel's header being moved.
+#[derive(Clone)]
+pub struct PanelDrag(pub Panel);
+
 pub enum Pull {
-    /// Stretching a card's right edge over more days.
-    Span { item: String, day: String, span: i64 },
-    /// Resizing a floating card.
-    Free { item: String, day: String, w0: f32, h0: f32, from: Point<Pixels>, w: f32, h: f32 },
-    Lower { from: f32, h0: f32 },
+    /// Stretching a card's right edge over more days; `w` follows the pointer in points.
+    Span { item: String, day: String, w: f32, span: i64 },
+    /// Resizing a floating card by any edge. The rect is (left, top, width, height) in points.
+    Free { item: String, day: String, edge: Edge, from: Point<Pixels>, was: [f32; 4], now: [f32; 4] },
+    /// A divider, and what it measured when the pull began.
+    Dock(Side, Point<Pixels>, f32),
+    Split(Side, f32, f32),
+    SideW(f32, f32),
+    AgentW(f32, f32),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Edge {
+    Left,
+    Right,
+    Bottom,
+    Corner,
 }
 
 pub enum Msg {
     Poke(String),
     Synced(Result<tdx_core::hub::Synced>),
     Imported(Result<reader::Imported>),
+    Labelled(String, String, String),
+    Files(Vec<File>),
+    Indexed,
+    Found(u64, Vec<Hit>),
+    Links(String, Vec<String>),
+    Events(std::result::Result<Vec<Event>, String>),
+    /// Run a command once the window is free.
+    Go(String),
+    Hermes(crate::agent::Say),
 }
 
 pub struct Tdx {
@@ -94,26 +170,53 @@ pub struct Tdx {
     pub cur: Cur,
     pub scroll_x: f32,
     pub glide: Option<(Instant, f32)>,
-    pub day_w: f32,
-    pub lower_h: f32,
-    pub show_pad: bool,
-    pub show_lower: bool,
-    pub show_pi: bool,
+    pub lay: Layout,
+    pub motion: Stage,
+    /// What the frame looked like last time; when it changes, things move without springing.
+    pub frame: u64,
+    pub drag: Option<Drag>,
+    pub grab: Rc<Cell<Point<Pixels>>>,
+    /// The pointer is over the board, which draws the dragged card itself.
+    pub over: Rc<Cell<bool>>,
+    /// A stretched edge springing back to its line: card, start, points still to go.
+    pub settle: Option<(String, Instant, f32, f32)>,
+    pub own: Own,
+    pub events: Vec<Event>,
+    pub events_note: Option<String>,
+    pub files: Vec<File>,
+    pub vault: Option<Vault>,
+    pub go: std::sync::mpsc::Sender<Job>,
+    pub find: (u64, String, Vec<Hit>),
+    pub tray: String,
+    pub month: NaiveDate,
+    pub month_box: Rc<Cell<Bounds<Pixels>>>,
+    pub month_open: Option<String>,
+    pub swipe: (f32, Option<Instant>),
+    pub open_dirs: HashSet<String>,
+    /// Notes that are views: path, name, icon.
+    pub pages: Vec<(String, String, String)>,
+    pub panel_drag: Rc<Cell<bool>>,
+    /// Height of the stretched-card rows above every day.
+    pub lane_h: f32,
+    asked: HashSet<String>,
+    pub n: crate::notes::Files,
+    pub agent: crate::agent::Agent,
     pub pad: Entity<TextareaState>,
     pub pad_dirty: bool,
     pub input: Entity<InputState>,
     pub edit: Option<Edit>,
     pub pal: Option<Palette>,
     pub detail: Option<Detail>,
-    pub help: bool,
+    pub settings: Option<crate::settings::Settings>,
+    pub sweep: Option<crate::sweep::Sweep>,
     pub slide: Option<(Instant, f32)>,
-    pub born: HashMap<String, Instant>,
+    /// Added just now, by hand or by sync: these bounce in.
+    pub born: HashSet<String>,
     pub toast: Option<(String, Instant)>,
     pub pull: Option<Pull>,
-    pub grab_day: i64,
-    pub grab_at: Point<Pixels>,
     pub body: Rc<Cell<Bounds<Pixels>>>,
     pub doc: Option<String>,
+    pub doc_raw: Option<String>,
     pub pi: Pi,
     pub pi_input: Entity<TextareaState>,
     pub pi_out: async_channel::Sender<Line>,
@@ -121,8 +224,8 @@ pub struct Tdx {
     pub tx: async_channel::Sender<Msg>,
     sync_now: Option<std::sync::mpsc::Sender<()>>,
     pub sync_note: Option<String>,
-    ticking: bool,
-    dark: Option<bool>,
+    /// Theme and view the component library was last coloured for.
+    dark: Option<(bool, View)>,
 }
 
 impl Focusable for Tdx {
@@ -148,9 +251,9 @@ impl Tdx {
         let b = Board::load(&store).unwrap_or_default();
 
         let pad_text = store.pad().unwrap_or_default();
-        let pad = cx.new(|cx| TextareaState::new(window, cx).placeholder("Anything. ⌘↵ on a line makes it a task.").default_value(pad_text));
+        let pad = cx.new(|cx| TextareaState::new(window, cx).placeholder("Anything at all").default_value(pad_text));
         let input = cx.new(|cx| InputState::new(window, cx));
-        let pi_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).placeholder("Ask Pi…"));
+        let pi_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).placeholder("Ask…"));
         cx.subscribe_in(&pad, window, |t, _, e: &InputEvent, window, cx| match e {
             InputEvent::Change => t.pad_changed(cx),
             InputEvent::Blur => t.save_pad(cx),
@@ -166,6 +269,7 @@ impl Tdx {
                 if let Some(p) = &mut t.pal {
                     p.sel = 0;
                 }
+                t.find_again(cx);
                 cx.notify();
             }
             _ => {}
@@ -209,12 +313,39 @@ impl Tdx {
         let ear = tx.clone();
         std::thread::spawn(move || poke::listen("app", |m| { ear.send_blocking(Msg::Poke(m)).ok(); }));
         let sync_now = sync_threads(tx.clone());
+        let go = brain::start(tx.clone());
+        let own: Own = store.get("pref", "keys", "value").ok().and_then(|v| serde_json::from_str(v.as_str()?).ok()).unwrap_or_default();
+        cx.bind_keys(keys::bindings(&own, &Own::new()));
 
+        // Before any shortcut: recording a new one, the sweep's letters, vim.
+        let me = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |e, window, cx| {
+            let k = e.keystroke.clone();
+            if me.update(cx, |t, cx| t.first_key(&k, window, cx)).unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
+
+        cx.on_app_quit(|t, cx| {
+            t.flush(cx);
+            async {}
+        })
+        .detach();
+        // Closing the window drops the editors, so this is the last moment to read them.
+        let me = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            me.update(cx, |t, cx| t.flush(cx)).ok();
+            true
+        });
         cx.observe_window_activation(window, |t, window, cx| {
             if window.is_window_active() {
+                t.note_away(false, window, cx);
                 t.new_day(cx);
                 t.sync();
+                t.look(cx);
             } else {
+                t.note_away(true, window, cx);
                 t.save_pad(cx);
                 t.save_detail(cx);
             }
@@ -243,21 +374,109 @@ impl Tdx {
         window.focus(&focus, cx);
         let mut t = Self {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
-            store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, day_w: 220., lower_h: 250.,
-            show_pad: true, show_lower: true, show_pi: false, pad, pad_dirty: false, input, edit: None, pal: None, detail: None, help: false,
-            slide: None, born: HashMap::new(), toast: first.map(|m| (m, Instant::now())), pull: None, grab_day: 0, grab_at: Point::default(),
-            body: Rc::new(Cell::new(Bounds::default())), doc: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
-            sync_note: None, ticking: false, dark: None,
+            store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, lay: Layout::load(),
+            motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
+            events: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
+            slide: None, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
+            body: Rc::new(Cell::new(Bounds::default())), doc: None, doc_raw: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
+            sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
         t.sync();
+        t.look(cx);
+        t.label();
+        t.minute(cx);
         t
     }
 
+    /// Look at what may have changed while away: notes on disk and the calendar.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        self.go.send(Job::Index(Box::new(self.b.clone()))).ok();
+        self.ask_events(cx);
+    }
+
+    fn ask_events(&mut self, _: &mut Context<Self>) {
+        if !self.lay.hide_events {
+            let (a, b) = self.event_window();
+            self.go.send(Job::Events(a, b)).ok();
+        }
+    }
+
+    /// Unlabelled tasks go to the on-device model, once each.
+    fn label(&mut self) {
+        let mut v: Vec<(i64, (String, String, String))> = self
+            .b
+            .items
+            .values()
+            .filter(|i| i.category.is_none() && i.open() && i.is_task() && i.parent_id.is_none() && !i.title.is_empty() && !self.asked.contains(&i.id))
+            .map(|i| (-i.created_at, (i.id.clone(), i.title.clone(), i.body.chars().take(200).collect())))
+            .collect();
+        v.sort_by_key(|x| x.0);
+        self.asked.extend(v.iter().map(|x| x.1.0.clone()));
+        if !v.is_empty() {
+            self.go.send(Job::Label(v.into_iter().map(|x| x.1).collect())).ok();
+        }
+    }
+
+    /// The running timer shows minutes, so it needs one redraw a minute and none when stopped.
+    fn minute(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |t, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60 - now_local().and_utc().timestamp() as u64 % 60)).await;
+                let r = t.update(cx, |t, cx| {
+                    if t.b.running.is_some() {
+                        cx.notify();
+                    }
+                });
+                if r.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
+        self.catch_key(k, cx) || self.pal.is_none() && (bare && self.sweep_key(&k.key, cx) || self.canvas_key(k, window, cx) || self.page_key(k, window, cx) || self.note_key(k, window, cx))
+    }
+
+    /// Ask the search for what is typed in the palette.
+    pub fn find_again(&mut self, cx: &mut Context<Self>) {
+        if self.pal.as_ref().is_none_or(|p| p.kind != Pal::Commands) {
+            return;
+        }
+        let q = self.input.read(cx).value().trim().to_string();
+        if q.len() > 1 && q != self.find.1 {
+            self.find = (self.find.0 + 1, q.clone(), vec![]);
+            self.go.send(Job::Find(self.find.0, q, true)).ok();
+        }
+    }
+
+    pub fn tap(&self, t: Tap) {
+        if self.lay.haptics {
+            tap(t);
+        }
+    }
+
+    pub fn key(&self, cmd: &str) -> String {
+        keys::shown(cmd, &self.own)
+    }
+
+    pub fn tab(&self) -> &'static Tab {
+        VIEWS.iter().find(|t| t.view == self.view).unwrap()
+    }
+
+    /// Whether a card's category is switched on.
+    pub fn lit(&self, id: &str) -> bool {
+        self.lay.hidden.is_empty() || self.b.item(id).is_none_or(|i| !self.lay.hidden.iter().any(|h| h == self.b.cat(i).map_or("none", |c| c.0)))
+    }
+
     pub fn ink(&mut self, cx: &mut Context<Self>) -> Ink {
-        let k = Ink::of(cx);
-        if self.dark != Some(k.dark) {
-            self.dark = Some(k.dark);
+        let g = self.tab().go;
+        let k = Ink::of(cx).accent(g.0, g.1, g.2);
+        if self.dark != Some((k.dark, self.view)) {
+            self.dark = Some((k.dark, self.view));
             k.apply(cx);
         }
         k
@@ -298,52 +517,26 @@ impl Tdx {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Ok(b) = Board::load(&self.store) else { return };
-        // Cards that just appeared somewhere bounce in; the first load doesn't count.
-        for p in &b.places {
-            if !self.b.places.iter().any(|q| q.id == p.id) {
-                self.born.insert(format!("{}|{}|{}", p.item_id, p.ctype, p.cid), Instant::now());
-            }
-        }
+        // What just appeared bounces in, unless it is a whole load arriving from another Mac.
+        let new: Vec<String> = b.items.keys().filter(|i| !self.b.items.contains_key(*i)).cloned().collect();
+        self.born = if new.len() < 7 { new.into_iter().collect() } else { HashSet::new() };
         self.b = b;
         if self.cur.item.as_ref().is_some_and(|i| !self.b.items.contains_key(i)) {
             self.cur.item = None;
         }
-        self.animate(cx);
+        self.label();
         cx.notify();
     }
 
-    /// Redraw at the watch's 30 fps while something is moving, then stop completely.
-    pub fn animate(&mut self, cx: &mut Context<Self>) {
-        self.born.retain(|_, t| !settled(*t));
-        if cx.reduce_motion() {
-            self.born.clear();
-            self.slide = None;
-            self.glide = None;
-        }
-        if self.ticking || (self.born.is_empty() && self.slide.is_none() && self.glide.is_none()) {
-            return;
-        }
-        self.ticking = true;
-        cx.spawn(async move |t, cx| {
-            loop {
-                cx.background_executor().timer(FRAME).await;
-                let more = t.update(cx, |t, cx| {
-                    t.born.retain(|_, x| !settled(*x));
-                    for s in [&mut t.slide, &mut t.glide] {
-                        if s.is_some_and(|s| settled(s.0)) {
-                            *s = None;
-                        }
-                    }
-                    cx.notify();
-                    t.ticking = !t.born.is_empty() || t.slide.is_some() || t.glide.is_some();
-                    t.ticking
-                });
-                if !matches!(more, Ok(true)) {
-                    break;
-                }
+    /// Points still to go for something that began at `t`, asking for another frame if any.
+    pub fn moving(&self, m: Option<(Instant, f32)>, window: &mut Window, cx: &App) -> f32 {
+        match m.filter(|_| !cx.reduce_motion()).and_then(|(t, d)| moook(ms(t), d)) {
+            Some(o) => {
+                window.request_animation_frame();
+                o
             }
-        })
-        .detach();
+            None => 0.,
+        }
     }
 
     fn message(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,6 +587,39 @@ impl Tdx {
                 self.say(m, cx);
             }
             Msg::Imported(Err(e)) => self.say(format!("Could not import: {e}"), cx),
+            Msg::Labelled(id, cat, icon) => {
+                let icon = Some(icon.as_str()).filter(|i| crate::pix::has(i) && *i != "box");
+                if self.store.guess(&id, &cat, icon).unwrap_or(false) {
+                    self.reload(cx);
+                    self.sync();
+                }
+            }
+            Msg::Files(f) => {
+                self.files = f;
+                self.files_changed(window, cx);
+                cx.notify();
+            }
+            Msg::Indexed => self.find_again(cx),
+            Msg::Found(n, hits) => {
+                if n == self.find.0 {
+                    self.find.2 = hits;
+                    cx.notify();
+                }
+            }
+            Msg::Go(c) => self.run(&c, window, cx),
+            Msg::Hermes(s) => self.hermes_said(s, cx),
+            Msg::Links(p, v) => self.got_links(p, v, cx),
+            Msg::Events(Ok(v)) => {
+                self.events_note = None;
+                if self.events != v {
+                    self.events = v;
+                    cx.notify();
+                }
+            }
+            Msg::Events(Err(e)) => {
+                self.events_note = Some(e);
+                cx.notify();
+            }
         }
     }
 
@@ -477,6 +703,12 @@ impl Tdx {
     // ---- moving the cursor ------------------------------------------------------------
 
     pub fn list(&self, ctype: &str, cid: &str) -> Vec<String> {
+        let mut v = self.whole_list(ctype, cid);
+        v.retain(|i| self.lit(i));
+        v
+    }
+
+    fn whole_list(&self, ctype: &str, cid: &str) -> Vec<String> {
         match ctype {
             STAGE => self.b.column(cid, &self.today).iter().map(|i| i.id.clone()).collect(),
             QUAD => self.b.quadrant(cid.parse().unwrap_or(0)).iter().map(|i| i.id.clone()).collect(),
@@ -500,12 +732,25 @@ impl Tdx {
     pub fn select(&mut self, ctype: &str, cid: &str, item: Option<String>, cx: &mut Context<Self>) {
         if ctype == SHELF {
             self.doc = item.clone();
+            self.doc_raw = item.as_ref().and_then(|i| self.said(i));
+        }
+        if ctype == TRAY {
+            self.tray = cid.into();
         }
         self.cur = Cur { ctype: ctype.into(), cid: cid.into(), item };
         if ctype == DAY {
-            self.reveal_day(cx);
+            if self.view == View::Month {
+                self.month_to(cid);
+            } else {
+                self.reveal_day(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// The words an item was made from, if it was spoken or pasted.
+    fn said(&self, id: &str) -> Option<String> {
+        self.store.conn.query_row("SELECT text FROM capture WHERE id=(SELECT capture_id FROM item WHERE id=?1)", [id], |r| r.get(0)).ok()
     }
 
     pub fn day_index(&self, d: &str) -> i64 {
@@ -516,23 +761,23 @@ impl Tdx {
         self.today.parse::<NaiveDate>().map(|d| (d + Days::days(i)).to_string()).unwrap_or_default()
     }
 
-    fn scroll_to(&mut self, x: f32, cx: &mut Context<Self>) {
+    pub fn scroll_to(&mut self, x: f32, cx: &mut Context<Self>) {
         if (x - self.scroll_x).abs() > 1. {
             // The view lands at once; the drawing slides the last few pixels into place.
-            let d = (x - self.scroll_x).signum() * self.day_w.min((x - self.scroll_x).abs());
+            let d = (x - self.scroll_x).signum() * self.lay.day_w.min((x - self.scroll_x).abs());
             self.scroll_x = x;
             self.glide = Some((Instant::now(), d));
-            self.animate(cx);
+            cx.notify();
         }
     }
 
     fn reveal_day(&mut self, cx: &mut Context<Self>) {
-        let x = self.day_index(&self.cur.cid) as f32 * self.day_w;
-        let w = f32::from(self.body.get().size.width).max(self.day_w);
+        let x = self.day_index(&self.cur.cid) as f32 * self.lay.day_w;
+        let w = f32::from(self.body.get().size.width).max(self.lay.day_w);
         if x < self.scroll_x {
             self.scroll_to(x - 8., cx);
-        } else if x + self.day_w > self.scroll_x + w {
-            self.scroll_to(x + self.day_w - w + 8., cx);
+        } else if x + self.lay.day_w > self.scroll_x + w {
+            self.scroll_to(x + self.lay.day_w - w + 8., cx);
         }
     }
 
@@ -580,21 +825,18 @@ impl Tdx {
     }
 
     fn region(&mut self, cx: &mut Context<Self>) {
-        let areas: Vec<(&str, String)> = match self.view {
-            View::Board => {
-                let mut v = vec![(DAY, self.today.clone())];
-                if self.show_lower {
-                    v.push((IMPORTANT, String::new()));
-                }
-                if self.show_pad {
-                    v.push((TRAY, INBOX.into()));
-                }
-                v
-            }
-            View::Kanban => vec![(STAGE, "next".into()), (TRAY, INBOX.into())],
-            View::Matrix => vec![(QUAD, "0".into()), (TRAY, INBOX.into())],
-            View::Shelf => vec![(SHELF, String::new()), (TRAY, INBOX.into())],
-        };
+        let mut areas: Vec<(&str, String)> = vec![match self.view {
+            View::Board | View::Month | View::Notes | View::Canvas => (DAY, self.today.clone()),
+            View::Kanban => (STAGE, "next".into()),
+            View::Matrix => (QUAD, "0".into()),
+            View::Shelf => (SHELF, String::new()),
+        }];
+        if self.lay.shown(Panel::Lists) {
+            areas.push((IMPORTANT, String::new()));
+        }
+        if self.lay.shown(Panel::Inbox) {
+            areas.push((TRAY, self.tray.clone()));
+        }
         let kind = if self.cur.ctype == LIST { IMPORTANT } else { &self.cur.ctype };
         let i = areas.iter().position(|a| a.0 == kind).map_or(0, |i| (i + 1) % areas.len());
         let (t, c) = areas[i].clone();
@@ -606,11 +848,18 @@ impl Tdx {
         if v == self.view {
             return;
         }
-        let i = |v: View| VIEWS.iter().position(|x| x.0 == v).unwrap() as f32;
+        let i = |v: View| VIEWS.iter().position(|x| x.view == v).unwrap() as f32;
         self.slide = Some((Instant::now(), if i(v) > i(self.view) { 40. } else { -40. }));
         self.view = v;
+        self.motion.borrow_mut().clear();
+        self.leave_note(cx);
+        let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
         let (t, c) = match v {
-            View::Board => (DAY, self.today.clone()),
+            View::Board | View::Month => (DAY, day),
+            View::Notes | View::Canvas => {
+                self.enter_files(v);
+                return cx.notify();
+            }
             View::Kanban => (STAGE, if self.b.column("doing", &self.today).is_empty() { "next".into() } else { "doing".to_string() }),
             View::Matrix => (QUAD, "0".into()),
             View::Shelf => (SHELF, String::new()),
@@ -619,17 +868,18 @@ impl Tdx {
         let l = self.list(t, &c);
         let item = self.cur.item.clone().filter(|x| l.contains(x)).or(l.first().cloned());
         self.select(t, &c, item, cx);
-        self.animate(cx);
     }
 
     // ---- commands -----------------------------------------------------------------------
 
     pub fn on_run(&mut self, r: &Run, window: &mut Window, cx: &mut Context<Self>) {
-        self.run(r.0, window, cx);
+        self.run(&r.0, window, cx);
     }
 
     pub fn run(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.help = false;
+        if self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
+            return;
+        }
         let item = self.detail.as_ref().map(|d| d.id.clone()).or(self.cur.item.clone());
         let it = item.as_ref().and_then(|i| self.b.item(i)).cloned();
         match cmd {
@@ -638,8 +888,9 @@ impl Tdx {
                 let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
                 return self.begin(Edit::Add { ctype, cid }, "", window, cx);
             }
+            "new-inbox" if self.view == View::Notes => return self.run("new-note", window, cx),
             "new-inbox" => {
-                self.show_pad = true;
+                self.lay.show(Panel::Inbox);
                 return self.begin(Edit::Add { ctype: TRAY.into(), cid: INBOX.into() }, "", window, cx);
             }
             "down" => return self.step(0, 1, cx),
@@ -650,44 +901,75 @@ impl Tdx {
             "last" => return self.step(0, 100_000, cx),
             "region" => return self.region(cx),
             "today" => {
+                if self.view == View::Month {
+                    let d = self.today.clone();
+                    return self.select(DAY, &d, None, cx);
+                }
                 self.set_view(View::Board, cx);
                 self.scroll_to(-8., cx);
                 let (d, i) = (self.today.clone(), self.list(DAY, &self.today).first().cloned());
                 return self.select(DAY, &d, i, cx);
             }
+            "week-back" | "week-on" if self.view == View::Month => return self.month_step(if cmd == "week-on" { 1 } else { -1 }, cx),
             "week-back" | "week-on" => {
                 let d = if cmd == "week-on" { 7. } else { -7. };
-                return self.scroll_to(self.scroll_x + d * self.day_w, cx);
+                return self.scroll_to(self.scroll_x + d * self.lay.day_w, cx);
             }
             "view-next" | "view-prev" => {
-                let i = VIEWS.iter().position(|v| v.0 == self.view).unwrap();
+                let i = VIEWS.iter().position(|v| v.view == self.view).unwrap();
                 let n = VIEWS.len();
-                return self.set_view(VIEWS[if cmd == "view-next" { (i + 1) % n } else { (i + n - 1) % n }].0, cx);
+                return self.set_view(VIEWS[if cmd == "view-next" { (i + 1) % n } else { (i + n - 1) % n }].view, cx);
             }
-            "view-0" | "view-1" | "view-2" | "view-3" => return self.set_view(VIEWS[cmd.as_bytes()[5] as usize - 48].0, cx),
+            v if v.starts_with("view-") => {
+                if let Some(t) = v[5..].parse::<usize>().ok().and_then(|i| VIEWS.get(i)) {
+                    window.focus(&self.focus, cx);
+                    self.set_view(t.view, cx);
+                }
+                return;
+            }
             "pad" => {
-                self.show_pad = true;
+                self.lay.show(Panel::Pad);
+                self.lay.save();
                 self.pad.update(cx, |p, cx| p.focus(window, cx));
                 return cx.notify();
             }
-            "toggle-pad" => {
-                self.show_pad = !self.show_pad;
+            "toggle-pad" | "toggle-inbox" | "toggle-lists" => {
+                let p = match cmd {
+                    "toggle-pad" => Panel::Pad,
+                    "toggle-inbox" => Panel::Inbox,
+                    _ => Panel::Lists,
+                };
+                if self.lay.shown(p) { self.lay.hide(p) } else { self.lay.show(p) }
+                self.lay.save();
                 window.focus(&self.focus, cx);
                 return cx.notify();
             }
-            "toggle-lower" => {
-                self.show_lower = !self.show_lower;
+            "reset-layout" => {
+                self.lay = Layout { hidden: self.lay.hidden.clone(), ..Layout::default() };
+                self.lay.save();
                 return cx.notify();
             }
-            "pi" => {
-                self.show_pi = !self.show_pi;
-                if self.show_pi {
+            "sidebar" => {
+                self.lay.sidebar = !self.lay.sidebar;
+                self.lay.save();
+                return cx.notify();
+            }
+            "agent" | "pi" => {
+                self.lay.agent = !self.lay.agent;
+                self.lay.save();
+                if self.lay.agent {
                     self.pi_input.update(cx, |p, cx| p.focus(window, cx));
                 } else {
                     window.focus(&self.focus, cx);
                 }
                 return cx.notify();
             }
+            "ask" => {
+                self.lay.agent = true;
+                self.pi_input.update(cx, |p, cx| p.focus(window, cx));
+                return cx.notify();
+            }
+            "files" => return self.open_pal(Pal::Files, None, window, cx),
             "paste" => return self.paste(cx),
             "import" => return self.pick_file(cx),
             "undo" | "redo" => {
@@ -702,9 +984,18 @@ impl Tdx {
                 self.sync();
                 return self.say(if self.has_hub() { "Syncing" } else { "No hub is set up yet (tdx hub)" }, cx);
             }
-            "help" => {
-                self.help = true;
-                return cx.notify();
+            "help" => return self.open_settings(crate::settings::Page::Shortcuts, window, cx),
+            "settings" => return self.open_settings(crate::settings::Page::General, window, cx),
+            "changelog" => return self.open_settings(crate::settings::Page::Changelog, window, cx),
+            "sweep" => return self.start_sweep(window, cx),
+            "zoom-in" | "zoom-out" | "zoom-fit" if self.view == View::Board => {
+                let w = match cmd {
+                    "zoom-in" => self.lay.day_w * 1.2,
+                    "zoom-out" => self.lay.day_w / 1.2,
+                    _ => 230.,
+                };
+                let mid = f32::from(self.body.get().size.width) / 2.;
+                return self.zoom(w, mid, cx);
             }
             "resume" => {
                 // Running, then Doing, then whatever was last timed.
@@ -725,6 +1016,7 @@ impl Tdx {
             "timer" if it.is_none() || self.b.running.is_some() && item.as_ref() == self.b.running.as_ref().map(|r| &r.0) => {
                 if let Some(Some(id)) = self.act(cx, |s| s.stop_timer()) {
                     let m = format!("Stopped at {}", clock(self.b.focus_ms(&id)));
+                    self.tap(Tap::Land);
                     self.say(m, cx);
                 }
                 return;
@@ -770,6 +1062,9 @@ impl Tdx {
             "important" => {
                 self.act(cx, |s| s.set_flags(&id, it.urgent, !it.important));
             }
+            "category" => self.open_pal(Pal::Category(id), None, window, cx),
+            "icon" => self.open_pal(Pal::Icon(id), None, window, cx),
+            "make-note" => self.note_from(&id, window, cx),
             "color" => {
                 let i = it.color.as_ref().and_then(|c| COLORS.iter().position(|x| x == c));
                 let next = match i {
@@ -780,11 +1075,12 @@ impl Tdx {
             }
             "private" => {
                 self.act(cx, |s| s.edit(&id, "private", &[("private", json!(!it.private))]));
-                self.say(if it.private { "Visible to Pi and TickTick again" } else { "Hidden from Pi and TickTick" }, cx);
+                self.say(if it.private { "Agents and TickTick can see it again" } else { "Hidden from agents and TickTick" }, cx);
             }
             "float" => {
                 if let Some(p) = self.b.placed(&id, DAY).cloned() {
-                    let r = if p.free { None } else { Some((12., 40., p.w.max(180.), p.h.max(90.))) };
+                    let y = self.clear_y(&p.cid) as f64;
+                    let r = if p.free { None } else { Some((0.03, y, if p.w > 0.2 { p.w } else { 0.86 }, p.h.max(70.))) };
                     self.act(cx, |s| s.set_free(&id, &p.cid, r));
                 }
             }
@@ -806,7 +1102,7 @@ impl Tdx {
                         let i = v.iter().position(|x| *x == cc).unwrap_or(0) as i64;
                         let to = v[(i + d).clamp(0, v.len() as i64 - 1) as usize].clone();
                         if to != cc {
-                            self.drop_card(&Card { item: id.clone(), ctype: ct.clone(), cid: cc, title: String::new(), free: false }, &ct, &to, None, cx);
+                            self.drop_card(&Card { item: id.clone(), ctype: ct.clone(), cid: cc, title: String::new(), free: false, w: 0.9, h: 40. }, &ct, &to, None, cx);
                             self.select(&ct, &to, Some(id), cx);
                         }
                     }
@@ -817,7 +1113,7 @@ impl Tdx {
                 let l = self.list(&ct, &cc);
                 let Some(i) = l.iter().position(|x| *x == id) else { return };
                 let before = if cmd == "move-up" { if i == 0 { return } else { l.get(i - 1) } } else { if i + 1 >= l.len() { return } else { l.get(i + 2) } }.cloned();
-                self.drop_card(&Card { item: id, ctype: ct.clone(), cid: cc.clone(), title: String::new(), free: false }, &ct, &cc, before.as_deref(), cx);
+                self.drop_card(&Card { item: id, ctype: ct.clone(), cid: cc.clone(), title: String::new(), free: false, w: 0.9, h: 40. }, &ct, &cc, before.as_deref(), cx);
             }
             "copy" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(it.title));
@@ -836,6 +1132,7 @@ impl Tdx {
         // The cursor stays where the work is instead of following the card down.
         let next = if open && self.cur.item.as_deref() == Some(id) { self.neighbour(id) } else { self.cur.item.clone() };
         self.act(cx, |s| s.set_status(id, if open { "done" } else { "open" }));
+        self.tap(Tap::Land);
         self.cur.item = next.or(Some(id.into()));
     }
 
@@ -853,6 +1150,9 @@ impl Tdx {
         match ctype {
             STAGE => {
                 self.act(cx, |s| s.set_stage(&c.item, cid, before));
+            }
+            CAT => {
+                self.act(cx, |s| s.set_category(&c.item, Some(cid)));
             }
             QUAD => {
                 let q: usize = cid.parse().unwrap_or(3);
@@ -892,6 +1192,12 @@ impl Tdx {
         }
         let mut again = None;
         match &e {
+            Edit::File(p) => self.rename_file(p, &v, window, cx),
+            Edit::Cell(p, f) => self.commit_cell(p, f, &v, cx),
+            Edit::Record => {
+                self.commit_record(&v, cx);
+                again = Some(e.clone());
+            }
             Edit::Rename(id) => {
                 self.act(cx, |s| s.edit(id, "rename", &[("title", json!(v))]));
             }
@@ -940,9 +1246,7 @@ impl Tdx {
     }
 
     pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pal.take().is_some() || self.edit.take().is_some() {
-        } else if self.help {
-            self.help = false;
+        if self.pal.take().is_some() || self.edit.take().is_some() || self.close_settings(cx) || self.sweep.take().is_some() || self.note_escape(window, cx) {
         } else if self.detail.is_some() && !self.pi_input.read(cx).focus_handle(cx).is_focused(window) {
             self.close_detail(window, cx);
         }
@@ -978,10 +1282,14 @@ impl Tdx {
             }
         })
         .detach();
-        self.detail = Some(Detail { id: id.into(), title, body, reading: !i.body.is_empty(), dirty: false });
+        self.detail = Some(Detail { id: id.into(), title, body, reading: !i.body.is_empty(), dirty: false, since: self.began(id), raw: self.said(id) });
         self.slide = None;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn began(&self, id: &str) -> Option<i64> {
+        self.store.conn.query_row("SELECT at FROM stage_log WHERE item_id=?1 AND stage='doing' AND deleted_at IS NULL ORDER BY at LIMIT 1", [id], |r| r.get(0)).ok()
     }
 
     fn detail_changed(&mut self, cx: &mut Context<Self>) {
@@ -1026,6 +1334,9 @@ impl Tdx {
             Pal::When(_) => "friday 3pm, tomorrow morning, jan 9, in 2 weeks…",
             Pal::Deadline(_) => "The day it is really due, or none",
             Pal::Estimate(_) => "30m, 2h, or none",
+            Pal::Category(_) => "What is it about?",
+            Pal::Icon(_) => "Icon",
+            Pal::Files => "Go to a note",
         };
         self.pal = Some(Palette { kind, sel: 0, at });
         self.input.update(cx, |i, cx| {
@@ -1048,23 +1359,26 @@ impl Tdx {
 
     /// Just under a day's rows, so something pasted never hides a task.
     fn clear_y(&self, day: &str) -> f32 {
-        (self.b.cards(DAY, day).iter().filter(|p| !p.free).count() + 2) as f32 * 27.
+        crate::board::HEAD + self.b.cards(DAY, day).len() as f32 * 40. + 16.
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(c) = cx.read_from_clipboard() else { return };
+        if self.view == View::Canvas && self.paste_canvas(&c, cx) {
+            return;
+        }
         for e in c.entries() {
             match e {
                 ClipboardEntry::Image(i) => {
                     let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
                     let bytes = i.bytes().to_vec();
                     let y = self.clear_y(&day);
-                    return self.add_image(&bytes, "Pasted image", &day, 16., y, cx);
+                    return self.add_image(&bytes, "Pasted image", &day, 0.04, y, cx);
                 }
                 ClipboardEntry::ExternalPaths(p) => {
                     let (paths, day) = (p.paths().to_vec(), self.today.clone());
                     let y = self.clear_y(&day);
-                    return self.add_files(paths, &day, 16., y, cx);
+                    return self.add_files(paths, &day, 0.04, y, cx);
                 }
                 _ => {}
             }
@@ -1100,7 +1414,7 @@ impl Tdx {
             if let Ok(Ok(Some(paths))) = rx.await {
                 t.update(cx, |t, cx| {
                     let day = t.today.clone();
-                    t.add_files(paths, &day, 16., 60., cx)
+                    t.add_files(paths, &day, 0.04, 60., cx)
                 })
                 .ok();
             }
@@ -1123,7 +1437,7 @@ impl Tdx {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        self.add_image(&b, &name, day, x + n as f32 * 24., y + n as f32 * 24., cx)
+                        self.add_image(&b, &name, day, x + n as f32 * 0.1, y + n as f32 * 24., cx)
                     }
                     Err(e) => self.say(e.to_string(), cx),
                 }
@@ -1133,7 +1447,8 @@ impl Tdx {
 
     fn add_image(&mut self, bytes: &[u8], title: &str, day: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let ratio = imagesize::blob_size(bytes).map_or(0.75, |s| s.height as f64 / s.width.max(1) as f64);
-        let w = 200f64;
+        let w = 0.86f64;
+        let h = w * self.lay.day_w as f64 * ratio;
         let title = title.to_string();
         let id = self.act(cx, |s| {
             let name = reader::save_blob(bytes)?;
@@ -1141,7 +1456,7 @@ impl Tdx {
                 let id = s.add("image", &parse::Parsed { title, ..Default::default() }, "app")?;
                 s.edit(&id, "", &[("image", json!(name))])?;
                 s.schedule(&id, Some(day), None, None)?;
-                s.set_free(&id, day, Some((x as f64, y as f64, w, w * ratio)))?;
+                s.set_free(&id, day, Some((x as f64, y as f64, w, h)))?;
                 Ok(id)
             })
         });
@@ -1153,15 +1468,18 @@ impl Tdx {
 
     // ---- pi --------------------------------------------------------------------------------
 
-    fn ask_pi(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_pi(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let q = self.pi_input.read(cx).value().trim().to_string();
         if q.is_empty() {
             return;
         }
         self.pi_input.update(cx, |p, cx| p.set_value("", window, cx));
-        // The date saves a round trip and carries nothing about the list.
-        let out = self.pi_out.clone();
-        self.pi.ask(&q, out);
+        if self.agent.hermes {
+            self.ask_hermes(&q, cx);
+        } else {
+            let (_, text) = self.context(cx);
+            self.pi.ask(&q, &text, self.pi_out.clone());
+        }
         self.pi_scroll.scroll_to_bottom();
         cx.notify();
     }
