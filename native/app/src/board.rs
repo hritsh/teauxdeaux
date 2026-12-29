@@ -415,7 +415,7 @@ impl Tdx {
                     t.item_menu(e.position, window, cx)
                 })),
             i,
-            Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), free: false, w: 0.94, h: 60. },
+            Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), w: 0.94, h: 60. },
         )
     }
 
@@ -784,7 +784,7 @@ impl Tdx {
                     Side::Bottom => self.lay.bottom_h = (*was - f32::from(d.y)).clamp(90., f32::from(window.viewport_size().height) - 260.),
                 }
             }
-            Some(Pull::Split(_, top, height)) => self.lay.split = ((f32::from(e.position.y) - *top) / height.max(1.)).clamp(0.15, 0.85),
+            Some(Pull::Split(top, height)) => self.lay.split = ((f32::from(e.position.y) - *top) / height.max(1.)).clamp(0.15, 0.85),
             Some(Pull::SideW(from, was)) => self.lay.side_w = (*was + f32::from(e.position.x) - *from).clamp(180., 420.),
             Some(Pull::AgentW(from, was)) => self.lay.agent_w = (*was - f32::from(e.position.x) + *from).clamp(280., 720.),
             None => return,
@@ -1135,7 +1135,7 @@ impl Tdx {
                 t.select(DAY, &day2, Some(id2.clone()), cx);
                 t.item_menu(e.position, window, cx)
             }));
-        let card = Card { item: id.clone(), ctype: DAY.into(), cid: day, title: i.title.clone(), free: false, w: n as f32 - 0.06, h: 60. };
+        let card = Card { item: id.clone(), ctype: DAY.into(), cid: day, title: i.title.clone(), w: n as f32 - 0.06, h: 60. };
         Some(slide(format!("day|{id}"), &self.motion, point(px(sx), px(0.)), false, self.draggable(d, &i, card)).into_any_element())
     }
 
@@ -1155,12 +1155,12 @@ impl Tdx {
         let (icon, colour) = self.face(&i);
         let meta = self.meta(&i, DAY, &p.cid, None, k);
         let edge = |e: Edge, d: Stateful<Div>, cx: &mut Context<Self>| {
-            let (id, day) = (i.id.clone(), p.cid.clone());
+            let id = i.id.clone();
             d.absolute().hover(|d| d.bg(k.go)).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    t.pull = Some(Pull::Free { item: id.clone(), day: day.clone(), edge: e, from: ev.position, was: r, now: r });
+                    t.pull = Some(Pull::Free { item: id.clone(), edge: e, from: ev.position, was: r, now: r });
                     cx.notify()
                 }),
             )
@@ -1171,7 +1171,7 @@ impl Tdx {
             edge(Edge::Bottom, div().id("b").left_0().right_0().bottom_0().h(px(5.)).cursor_ns_resize(), cx),
             edge(Edge::Corner, div().id("c").right_0().bottom_0().size(px(12.)).cursor_nwse_resize(), cx),
         ];
-        let card = Card { item: i.id.clone(), ctype: DAY.into(), cid: p.cid.clone(), title: i.title.clone(), free: true, w: p.w as f32, h: p.h as f32 };
+        let card = Card { item: i.id.clone(), ctype: DAY.into(), cid: p.cid.clone(), title: i.title.clone(), w: p.w as f32, h: p.h as f32 };
         let d = div()
             .id(SharedString::from(format!("free-{}", i.id)))
             .occlude()

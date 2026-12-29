@@ -158,7 +158,10 @@ impl Hub {
 fn plain(e: ureq::Error) -> anyhow::Error {
     match e {
         ureq::Error::Status(401, _) => anyhow!("the hub refused the token"),
-        ureq::Error::Status(c, _) => anyhow!("the hub answered {c}"),
+        ureq::Error::Status(c, r) => match r.into_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(String::from)) {
+            Some(e) => anyhow!("{e}"),
+            None => anyhow!("the hub answered {c}"),
+        },
         ureq::Error::Transport(t) => anyhow!("hub unreachable ({})", t.kind()),
     }
 }

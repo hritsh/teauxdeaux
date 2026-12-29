@@ -8129,8 +8129,10 @@ dependencies = [
  "chrono-tz",
  "libc",
  "serde_json",
+ "serde_yaml_ng",
  "tdx-core",
  "tiny_http",
+ "ureq",
 ]
 
 [[package]]

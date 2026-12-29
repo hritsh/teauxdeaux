@@ -1,13 +1,13 @@
-//! `tdx`: everything the app can do to your data, for scripts, Raymarch, Hermes and Pi.
+//! `tdx`, also installed as `bedroq`: everything the app can do to your data, for scripts, Raymarch, Hermes and Pi.
 
 mod serve;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::io::Read;
-use tdx_core::{hub::Hub, model::*, parse::{self, Parsed}, poke, reader, split::{self, Piece}, store::{Store, data_dir, new_id}, v1};
+use tdx_core::{helper::Helper, hub::Hub, index::Index, model::*, vault::{self, Saved, Vault}, parse::{self, Parsed}, poke, reader, split::{self, Piece}, store::{Store, data_dir, new_id}, v1};
 
-const HELP: &str = "tdx — teauxdeaux from the terminal
+const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
 
   add <text>                 one task: \"call mum tm 4pm #personal !imp\"
   capture [text|-]           split a ramble into tasks, notes and ideas
@@ -17,7 +17,10 @@ const HELP: &str = "tdx — teauxdeaux from the terminal
   go [task]                  bring the app up, on one item if named
   running                    just the title on the timer, or nothing
   list [today|tomorrow|week|late|inbox|important|doing|ideas|research|docs|all|<date>|<list>]
-  find <words>               search titles and notes
+  find <words>               search task titles and notes
+  search <words>             search tasks and the whole vault, by words and meaning
+  read <note>                print a note from the vault, by path or name
+  save <path> [--append]     write stdin to a new note, or onto the end of one
   show <task>                one item in full, as Markdown
   done|open|drop <task>      complete, reopen, won't do
   start <task> | stop        focus timer; start also moves it to Doing
@@ -31,7 +34,7 @@ const HELP: &str = "tdx — teauxdeaux from the terminal
   pad [text]                 print the scratchpad, or append a line
   import <file.md|-|clip>    save a document to read later
   undo | redo | history
-  lists | search is `find`
+  lists
   sync | hub <url>           sync now; point this Mac at the hub (token on stdin)
   import-v1 [db]             copy the old database in (read-only, repeatable)
   backup <file>              consistent copy of the database
@@ -54,6 +57,7 @@ impl Args {
         while let Some(x) = it.next() {
             match x.as_str() {
                 "--json" => a.json = true,
+                "--append" => a.opts.push(("append".into(), String::new())),
                 "--source" | "--id" | "--pieces" | "--as" | "--title" => a.opts.push((x[2..].into(), it.next().unwrap_or_default())),
                 "--" => a.pos.extend(it.by_ref()),
                 _ => a.pos.push(x),
@@ -283,7 +287,7 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
                     return Ok(Value::Null);
                 }
                 if n == 0 {
-                    std::process::Command::new("/usr/bin/open").args(["-a", "teauxdeaux"]).status().ok();
+                    std::process::Command::new("/usr/bin/open").args(["-b", "com.hritish.bedroq"]).status().ok();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -321,6 +325,54 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             let b = load(s)?;
             let v = if cmd == "find" { search(&b, &words) } else { view(&b, words.trim())? };
             if a.json { json!(v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()) } else if v.is_empty() { json!("nothing here") } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+        }
+        "search" => {
+            if words.trim().is_empty() {
+                bail!("search for what?");
+            }
+            let mut x = Index::open()?;
+            // The whole board, or private items would drop out of the index.
+            x.refresh(Vault::open().as_ref(), &Board::load(s)?)?;
+            let near = Helper::start().and_then(|mut h| h.embed(&[words.clone()]).ok()).and_then(|v| v.into_iter().next());
+            let v = x.search(&words, near.as_deref(), PRIVATE_HIDDEN.get() == Some(&true), 10)?;
+            if a.json {
+                json!(v.iter().map(|h| json!({"at": h.key, "title": h.title, "heading": h.heading, "text": h.text})).collect::<Vec<_>>())
+            } else if v.is_empty() {
+                json!("nothing found")
+            } else {
+                json!(v.iter().map(|h| format!("{}{}\n  {}\n  {}", h.title, if h.heading.is_empty() { String::new() } else { format!(" > {}", h.heading) }, h.key, h.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect::<String>())).collect::<Vec<_>>().join("\n\n"))
+            }
+        }
+        "read" => {
+            let v = Vault::open().context("no vault on this Mac")?;
+            let files = v.files();
+            let f = files.iter().find(|f| f.path == words).or_else(|| vault::resolve(&files, &words)).with_context(|| format!("no note called \"{words}\""))?;
+            let t = v.read(&f.path)?;
+            if PRIVATE_HIDDEN.get() == Some(&true) && v.private(&f.path, &t) {
+                bail!("that note is private");
+            }
+            json!(t)
+        }
+        "save" => {
+            let v = Vault::open().context("no vault on this Mac")?;
+            let mut to = words.trim().to_string();
+            if vault::ext(&to) != "md" {
+                to += ".md";
+            }
+            let (text, agent) = (stdin()?, PRIVATE_HIDDEN.get() == Some(&true));
+            let old = if a.opt("append").is_some() { Some(v.read(&to)?) } else { None };
+            if agent && v.private(&to, old.as_deref().unwrap_or(&text)) {
+                bail!("that place is private");
+            }
+            let (new, was) = match &old {
+                Some(o) => (format!("{}\n\n{}\n", o.trim_end(), text.trim()), Some(vault::hash(o))),
+                None => (text, None),
+            };
+            match v.write(&to, &new, was.as_deref())? {
+                Saved::Ok(_) => json!(format!("saved {to}")),
+                Saved::Changed(_) if old.is_none() => bail!("{to} already exists; use --append or another name"),
+                Saved::Changed(_) => bail!("{to} changed while saving; try again"),
+            }
         }
         "lists" => {
             let b = load(s)?;

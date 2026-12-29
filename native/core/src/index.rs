@@ -207,16 +207,30 @@ impl Index {
             }
         }
         if let Some(q) = near {
-            let mut v: Vec<(f32, i64)> = vec![];
-            let mut st = self.c.prepare_cached("SELECT id,v FROM vec")?;
-            let mut rows = st.query([])?;
-            while let Some(r) = rows.next()? {
-                let b = r.get_ref(1)?.as_blob()?;
-                let dot = b.chunks_exact(4).zip(q).map(|(x, y)| f32::from_le_bytes([x[0], x[1], x[2], x[3]]) * y).sum::<f32>();
-                v.push((dot, r.get(0)?));
+            let all: Vec<(i64, Vec<f32>)> = self.c.prepare_cached("SELECT id,v FROM vec")?.query_map([], |r| Ok((r.get(0)?, r.get_ref(1)?.as_blob()?.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect())))?.collect::<Result<_, _>>()?;
+            // Every passage points much the same way until what they share is taken out.
+            let mut mid = vec![0f32; q.len()];
+            for (_, x) in &all {
+                mid.iter_mut().zip(x).for_each(|(m, x)| *m += x / all.len() as f32);
             }
+            let lean = |v: &[f32]| {
+                let w: Vec<f32> = v.iter().zip(&mid).map(|(a, b)| a - b).collect();
+                let n = w.iter().map(|a| a * a).sum::<f32>().sqrt().max(1e-6);
+                (w, n)
+            };
+            let (w, wn) = lean(q);
+            let few = all.len() < 8;
+            let mut v: Vec<(f32, i64)> = all
+                .iter()
+                .map(|(id, x)| {
+                    let (y, yn) = lean(x);
+                    (if few { x.iter().zip(q).map(|(a, b)| a * b).sum() } else { y.iter().zip(&w).map(|(a, b)| a * b).sum::<f32>() / (wn * yn) }, *id)
+                })
+                .collect();
             v.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (n, (_, id)) in v.iter().take(40).enumerate() {
+            // Far from the best, or not close at all, is not an answer.
+            let floor = v.first().map_or(0., |x| (x.0 - 0.18).max(0.3));
+            for (n, (_, id)) in v.iter().take(40).filter(|x| x.0 >= floor).enumerate() {
                 *rank.entry(*id).or_default() += 1. / (60. + n as f64);
             }
         }

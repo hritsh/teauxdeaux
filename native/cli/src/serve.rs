@@ -125,6 +125,14 @@ fn handle(sh: &Shared, mut req: Request) {
             return;
         }
         (Method::Get, "/health") => health(sh),
+        (Method::Get, "/hermes/health") => hermes("GET", "/health", vec![]).and_then(|r| Ok(r.into_json()?)),
+        (Method::Post, "/hermes/v1/chat/completions") => match read(&mut req, 1 << 20).and_then(|b| hermes("POST", "/v1/chat/completions", b)) {
+            Ok(r) => {
+                pass(req, r).ok();
+                return;
+            }
+            Err(e) => Err(e),
+        },
         (Method::Get, p) if p.starts_with("/blob/") => {
             let name = &p[6..];
             let file = reader::valid_blob(name).then(|| std::fs::File::open(reader::blob_dir().join(name)).ok()).flatten();
@@ -154,6 +162,46 @@ fn handle(sh: &Shared, mut req: Request) {
     };
     let h = Header::from_bytes("Content-Type", "application/json").unwrap();
     req.respond(Response::from_string(body.to_string()).with_status_code(code).with_header(h)).ok();
+}
+
+/// Hermes on this machine. Its key stays here: the Macs only ever hold the hub's token.
+fn hermes(method: &str, path: &str, body: Vec<u8>) -> Result<ureq::Response> {
+    let home = std::env::var("HOME")?;
+    let c: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(format!("{home}/.hermes/config.yaml")).context("Hermes is not set up on the hub")?)?;
+    let x = &c["platforms"]["api_server"]["extra"];
+    let key = x["key"].as_str().context("Hermes has no API key in its config")?;
+    let port = x["port"].as_u64().unwrap_or(8642);
+    let r = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout_read(Duration::from_secs(600))
+        .build()
+        .request(method, &format!("http://127.0.0.1:{port}{path}"))
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("Content-Type", "application/json");
+    match if body.is_empty() { r.call() } else { r.send_bytes(&body) } {
+        Ok(r) => Ok(r),
+        Err(ureq::Error::Status(n, r)) => {
+            let v: Value = r.into_json().unwrap_or_default();
+            anyhow::bail!("Hermes said {n}: {}", v["error"]["message"].as_str().unwrap_or("no reason given"))
+        }
+        Err(_) => anyhow::bail!("Hermes is not running on the Air"),
+    }
+}
+
+/// Hand an answer on as it is written. The server's own responses wait to fill a buffer.
+fn pass(req: Request, r: ureq::Response) -> std::io::Result<()> {
+    use std::io::Write;
+    let kind = r.content_type().to_string();
+    let (mut from, mut to) = (r.into_reader(), req.into_writer());
+    write!(to, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+    let mut b = [0; 4096];
+    loop {
+        match from.read(&mut b)? {
+            0 => return to.flush(),
+            n => to.write_all(&b[..n])?,
+        }
+        to.flush()?;
+    }
 }
 
 fn read(req: &mut Request, max: u64) -> Result<Vec<u8>> {

@@ -8,15 +8,17 @@ impl Tdx {
     pub fn render_kanban(&mut self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         const LOOK: [(&str, &str); 5] = [("moon", "slate"), ("flag", "yellow"), ("clock", "red"), ("coffee", "purple"), ("check", "green")];
         div()
+            .id("kanban")
             .size_full()
             .flex()
+            .overflow_x_scroll()
             .children(STAGES.iter().zip(LOOK).map(|((id, name), (icon, colour))| {
                 let ids = self.list(STAGE, id);
                 let ms: i64 = ids.iter().map(|i| self.b.focus_ms(i)).sum();
                 let (bg, on) = k.solid(colour);
                 div()
                     .flex_1()
-                    .min_w(px(150.))
+                    .min_w(px(184.))
                     .h_full()
                     .border_r_1()
                     .border_color(k.rule)

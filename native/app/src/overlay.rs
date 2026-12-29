@@ -75,7 +75,8 @@ impl Tdx {
                     if self.find.1 == raw {
                         for (n, h) in self.find.2.iter().enumerate() {
                             let known = |a: &Act| matches!(a, Act::Open(i) if h.key.strip_prefix("item:") == Some(i)) || matches!(a, Act::File(p) if *p == h.key);
-                            if v.iter().any(|x| known(&x.1.act)) {
+                            // A locked note must not say what is in it, and three letters mean nothing.
+                            if v.iter().any(|x| known(&x.1.act)) || self.shut_note(&h.key) || q.len() < 4 {
                                 continue;
                             }
                             match h.key.strip_prefix("item:") {

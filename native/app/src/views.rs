@@ -201,7 +201,7 @@ impl Tdx {
             return true;
         }
         match k.key.as_str() {
-            "n" if !k.modifiers.shift => self.begin(Edit::Record, "", window, cx),
+            "n" => self.begin(Edit::Record, "", window, cx),
             "r" if !k.modifiers.shift && p.spec.review.is_some() => self.start_deck(cx),
             "tab" => p.look = (p.look + 1) % p.spec.looks.len(),
             _ => return false,

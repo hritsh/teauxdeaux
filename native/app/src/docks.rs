@@ -28,7 +28,7 @@ impl Tdx {
                 kids.push(
                     div().id(("split", i)).h(px(5.)).flex_none().w_full().cursor_ns_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
                         let h = f32::from(window.viewport_size().height) - 36.;
-                        t.pull = Some(Pull::Split(side, 36., h));
+                        t.pull = Some(Pull::Split(36., h));
                         cx.notify()
                     })).into_any_element(),
                 );

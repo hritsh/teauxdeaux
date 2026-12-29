@@ -15,7 +15,7 @@ pub enum Tool {
 
 enum Act {
     Pan(Point<Pixels>, (f32, f32)),
-    Move { from: (f32, f32), was: Vec<(String, f32, f32)> },
+    Move { from: (f32, f32), was: Vec<(String, f32, f32)>, moved: bool },
     Size { id: String, from: (f32, f32), was: (f32, f32) },
     Box { from: (f32, f32), to: (f32, f32) },
     Join { from: String, to: (f32, f32) },
@@ -490,6 +490,8 @@ impl Tdx {
     // ---- the pointer -----------------------------------------------------------------------
 
     fn canvas_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The window would take the focus back from a card this click starts editing.
+        window.prevent_default();
         window.focus(&self.focus, cx);
         self.end_edit(cx);
         let Some(c) = &mut self.n.canvas else { return };
@@ -545,7 +547,7 @@ impl Tdx {
                     ids.extend(c.doc.nodes.iter().filter(|n| n.x >= g.x && n.y >= g.y && n.x + n.w <= g.x + g.w && n.y + n.h <= g.y + g.h).map(|n| n.id.clone()));
                 }
                 let was = c.doc.nodes.iter().filter(|n| ids.contains(&n.id)).map(|n| (n.id.clone(), n.x, n.y)).collect();
-                c.act = Some(Act::Move { from: p, was });
+                c.act = Some(Act::Move { from: p, was, moved: false });
             }
             (_, Some(id)) => c.sel = HashSet::from([id]),
             _ if e.click_count == 2 || c.tool == Tool::Text => {
@@ -595,9 +597,9 @@ impl Tdx {
                 }
                 c.dirty = true;
             }
-            Act::Move { from, was } => {
+            Act::Move { from, was, moved } => {
                 let (mut dx, mut dy) = (p.0 - from.0, p.1 - from.1);
-                if (dx.hypot(dy)) * z < 3. && !c.dirty {
+                if (dx.hypot(dy)) * z < 3. && !*moved {
                     return;
                 }
                 first = true;
@@ -629,17 +631,9 @@ impl Tdx {
                         }
                     }
                 }
-                if !c.dirty || c.undo.last().is_none_or(|u| was.iter().all(|w| u.node(&w.0).is_some_and(|n| n.x != w.1 || n.y != w.2))) {
-                    let mut old = c.doc.clone();
-                    for (id, x, y) in was.iter() {
-                        if let Some(n) = old.nodes.iter_mut().find(|n| n.id == *id) {
-                            (n.x, n.y) = (*x, *y);
-                        }
-                    }
-                    if c.undo.last() != Some(&old) {
-                        c.undo.push(old);
-                        c.redo.clear();
-                    }
+                if !std::mem::replace(moved, true) {
+                    c.undo.push(c.doc.clone());
+                    c.redo.clear();
                 }
                 for (id, x, y) in was.iter() {
                     if let Some(n) = c.doc.nodes.iter_mut().find(|n| n.id == *id) {

@@ -103,7 +103,6 @@ pub struct Card {
     pub ctype: String,
     pub cid: String,
     pub title: String,
-    pub free: bool,
     /// Its size on the board: width in days, height in points.
     pub w: f32,
     pub h: f32,
@@ -130,10 +129,10 @@ pub enum Pull {
     /// Stretching a card's right edge over more days; `w` follows the pointer in points.
     Span { item: String, day: String, w: f32, span: i64 },
     /// Resizing a floating card by any edge. The rect is (left, top, width, height) in points.
-    Free { item: String, day: String, edge: Edge, from: Point<Pixels>, was: [f32; 4], now: [f32; 4] },
+    Free { item: String, edge: Edge, from: Point<Pixels>, was: [f32; 4], now: [f32; 4] },
     /// A divider, and what it measured when the pull began.
     Dock(Side, Point<Pixels>, f32),
-    Split(Side, f32, f32),
+    Split(f32, f32),
     SideW(f32, f32),
     AgentW(f32, f32),
 }
@@ -696,7 +695,8 @@ impl Tdx {
             self.pad.update(cx, |p, cx| p.set_value(rest, window, cx));
             self.pad_dirty = true;
             self.save_pad(cx);
-            self.say(if n.len() == 1 { "Added".into() } else { format!("Added {}", n.len()) }, cx);
+            let hidden = if self.lay.hidden.is_empty() { "" } else { ". Hidden categories stay hidden" };
+            self.say(if n.len() == 1 { format!("Added{hidden}") } else { format!("Added {}{hidden}", n.len()) }, cx);
         }
     }
 
@@ -1102,7 +1102,7 @@ impl Tdx {
                         let i = v.iter().position(|x| *x == cc).unwrap_or(0) as i64;
                         let to = v[(i + d).clamp(0, v.len() as i64 - 1) as usize].clone();
                         if to != cc {
-                            self.drop_card(&Card { item: id.clone(), ctype: ct.clone(), cid: cc, title: String::new(), free: false, w: 0.9, h: 40. }, &ct, &to, None, cx);
+                            self.drop_card(&Card { item: id.clone(), ctype: ct.clone(), cid: cc, title: String::new(), w: 0.9, h: 40. }, &ct, &to, None, cx);
                             self.select(&ct, &to, Some(id), cx);
                         }
                     }
@@ -1113,7 +1113,7 @@ impl Tdx {
                 let l = self.list(&ct, &cc);
                 let Some(i) = l.iter().position(|x| *x == id) else { return };
                 let before = if cmd == "move-up" { if i == 0 { return } else { l.get(i - 1) } } else { if i + 1 >= l.len() { return } else { l.get(i + 2) } }.cloned();
-                self.drop_card(&Card { item: id, ctype: ct.clone(), cid: cc.clone(), title: String::new(), free: false, w: 0.9, h: 40. }, &ct, &cc, before.as_deref(), cx);
+                self.drop_card(&Card { item: id, ctype: ct.clone(), cid: cc.clone(), title: String::new(), w: 0.9, h: 40. }, &ct, &cc, before.as_deref(), cx);
             }
             "copy" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(it.title));

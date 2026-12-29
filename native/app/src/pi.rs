@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{io::{BufRead, BufReader, Write}, path::PathBuf, process::{Child, ChildStdin, Command, Stdio}};
 
-const EXTENSION: &str = include_str!("../pi/teauxdeaux.ts");
+const EXTENSION: &str = include_str!("../pi/bedroq.ts");
 const PROMPT: &str = include_str!("../pi/prompt.md");
 
 #[derive(Clone, PartialEq)]
@@ -42,7 +42,7 @@ impl Pi {
     fn start(&mut self, out: async_channel::Sender<Line>) -> Result<()> {
         let dir = std::path::absolute(tdx_core::store::data_dir())?.join("pi");
         std::fs::create_dir_all(&dir)?;
-        let ext = dir.join("teauxdeaux.ts");
+        let ext = dir.join("bedroq.ts");
         std::fs::write(&ext, EXTENSION)?;
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         let tdx = std::env::current_exe()?.with_file_name("tdx");

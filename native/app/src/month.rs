@@ -235,7 +235,7 @@ impl Tdx {
                     t.item_menu(e.position, w, cx)
                 }));
             let place = self.b.placed(&id, DAY).map(|p| p.cid.clone()).unwrap_or(d.clone());
-            rows.push(self.draggable(row, i, Card { item: id.clone(), ctype: DAY.into(), cid: place, title: i.title.clone(), free: false, w: 0.94, h: 60. }).into_any_element());
+            rows.push(self.draggable(row, i, Card { item: id.clone(), ctype: DAY.into(), cid: place, title: i.title.clone(), w: 0.94, h: 60. }).into_any_element());
         }
         let n = rows.len();
         let more = if n > room { n - room.saturating_sub(1) } else { 0 };

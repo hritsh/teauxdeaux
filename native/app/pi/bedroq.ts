@@ -1,4 +1,5 @@
-// Two tools for Pi: read the board, and propose changes that a person approves.
+// Pi's tools: read the board, search and read the vault, and propose changes a person approves.
+// Private tasks and notes never come through `--as pi`.
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -7,12 +8,13 @@ const BIN = process.env.TDX_BIN || "tdx";
 const READ = new Set(["now", "list", "find", "show", "lists", "history", "pad"]);
 const WRITE = new Set(["add", "done", "open", "drop", "start", "stop", "stage", "when", "flag", "tag", "rename", "note", "sub", "delete", "undo"]);
 
-function tdx(args: string[]): Promise<string> {
+function tdx(args: string[], input?: string, flags: string[] = []): Promise<string> {
 	return new Promise((resolve) => {
 		// "--" keeps task text that starts with a dash from being read as an option.
-		execFile(BIN, ["--as", "pi", "--json", "--", ...args], { timeout: 20000, maxBuffer: 4 << 20 }, (err, out, stderr) =>
+		const child = execFile(BIN, ["--as", "pi", "--json", ...flags, "--", ...args], { timeout: 20000, maxBuffer: 4 << 20 }, (err, out, stderr) =>
 			resolve(err ? `error: ${(stderr || err.message).trim()}` : out.trim() || "ok"),
 		);
+		if (input !== undefined) child.stdin?.end(input);
 	});
 }
 
@@ -59,6 +61,38 @@ export default function (pi: ExtensionAPI) {
 			const out: string[] = [];
 			for (const c of commands) out.push(await tdx(c));
 			return say(out.join("\n"));
+		},
+	});
+
+	pi.registerTool({
+		name: "search",
+		label: "Search",
+		description: "Search every task and every note in the vault, by words and by meaning. Returns passages with where each one is. Use it before answering anything about what the person wrote, planned or decided.",
+		parameters: Type.Object({ query: Type.String() }),
+		async execute(_id, { query }) {
+			return say(await tdx(["search", query]));
+		},
+	});
+
+	pi.registerTool({
+		name: "read_note",
+		label: "Read note",
+		description: "Read one note in full, by the path that search gave.",
+		parameters: Type.Object({ path: Type.String() }),
+		async execute(_id, { path }) {
+			const t = await tdx(["read", path]);
+			return say(t.startsWith('"') ? JSON.parse(t) : t);
+		},
+	});
+
+	pi.registerTool({
+		name: "save_note",
+		label: "Save note",
+		description: "Write a new Markdown note, or add to the end of one. The person approves it first. It cannot replace what is already written.",
+		parameters: Type.Object({ path: Type.String({ description: "Path in the vault, such as uni/Tides.md" }), text: Type.String(), append: Type.Optional(Type.Boolean()) }),
+		async execute(_id, { path, text, append }, _signal, _update, ctx) {
+			if (!(await ctx.ui.confirm(append ? `Add to ${path}` : `New note ${path}`, text))) return say("declined by the person");
+			return say(await tdx(["save", path], text, append ? ["--append"] : []));
 		},
 	});
 }
