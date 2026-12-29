@@ -581,6 +581,9 @@ impl Tdx {
         };
         let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
         let mut rows: Vec<AnyElement> = vec![];
+        // What was placed by hand over this day. The list flows past it, so it covers nothing.
+        let (mut y, mut unsure) = (HEAD + self.above(cid) + 5., false);
+        let blocks = if ctype == DAY && self.view == View::Board { self.blocks(cid) } else { vec![] };
         for i in ids.into_iter().filter_map(|id| self.b.item(&id).cloned()) {
             if ctype == DAY && self.b.placed(&i.id, DAY).is_some_and(|p| p.span > 1) {
                 continue;
@@ -597,8 +600,20 @@ impl Tdx {
                     t.dropped(c, ctype, &cid, Some(&id), window, cx)
                 }));
             }
-            let c = div().w_full().flex_none().relative().child(c).when(line == Some(Some(i.id.clone())), bar);
+            let mut skip = 0.;
+            if !blocks.is_empty() {
+                let h = self.motion.borrow().seen.get(slot(DAY, "", &i.id).as_str()).map(|b| f32::from(b.size.height));
+                unsure |= h.is_none();
+                let h = h.unwrap_or(34.);
+                skip = past(y, h, &blocks);
+                y += skip + h + 4.;
+            }
+            let c = div().w_full().flex_none().relative().mt(px(skip)).child(c).when(line == Some(Some(i.id.clone())), bar);
             rows.push(slide(slot(ctype, cid2(ctype, &c2), &i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), c).into_any_element());
+        }
+        if unsure {
+            // Heights are known once drawn, so draw once more.
+            cx.spawn(async move |t, cx| t.update(cx, |_, cx| cx.notify()).ok()).detach();
         }
         div()
             .id(SharedString::from(format!("{ctype}:{cid}")))
@@ -641,6 +656,25 @@ impl Tdx {
             .when(ctype != DAY, |d| {
                 d.drag_over::<Card>(move |d, _, _, _| d.bg(k.hover)).on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, ctype, &c2, None, window, cx)))
             })
+    }
+
+    /// Top and bottom of the cards placed by hand that reach into a day, highest first.
+    fn blocks(&self, day: &str) -> Vec<(f32, f32)> {
+        let (w, at) = (self.lay.day_w, self.day_index(day) as f32);
+        let held = self.drag.as_ref().map(|d| d.card.item.as_str());
+        let mut v: Vec<(f32, f32)> = self
+            .b
+            .places
+            .iter()
+            .filter(|p| p.ctype == DAY && p.free && held != Some(&p.item_id) && self.lit(&p.item_id))
+            .filter_map(|p| {
+                let l = (self.day_index(&p.cid) as f32 + p.x as f32 - at) * w;
+                // A sliver over the edge of the day is not in the way.
+                (l.max(5.) + 14. < (l + p.w as f32 * w).min(w - 5.)).then_some((p.y as f32, (p.y + p.h) as f32))
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
     }
 
     /// Dropped on a list or column: it springs from the hand into its place.
@@ -1253,7 +1287,28 @@ impl Tdx {
     }
 }
 
+/// How far down something `h` tall at `y` has to go to miss every block.
+fn past(y: f32, h: f32, blocks: &[(f32, f32)]) -> f32 {
+    let at = blocks.iter().fold(y, |at, (top, end)| if at < end + 4. && at + h > top - 4. { end + 4. } else { at });
+    at - y
+}
+
 /// Lists can show the same card twice, so their name is part of its place.
 fn cid2<'a>(ctype: &str, cid: &'a str) -> &'a str {
     if ctype == LIST { cid } else { "" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::past;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_list_flows_past_what_is_in_its_way() {
+        let b = [(100., 150.), (160., 200.)];
+        assert_eq!(past(40., 30., &b), 0., "fits above");
+        assert_eq!(past(80., 30., &b), 124., "past both: the gap is too small");
+        assert_eq!(past(210., 30., &b), 0., "already below");
+        assert_eq!(past(40., 30., &[]), 0.);
+    }
 }
