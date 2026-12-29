@@ -2,7 +2,7 @@
 //! screen wants another arrangement.
 
 use serde::{Deserialize, Serialize};
-use tdx_core::store::data_dir;
+use tdx_core::{models::Choice, store::data_dir};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Panel {
@@ -63,6 +63,12 @@ pub struct Layout {
     pub vim: bool,
     /// Where the window was: x, y, width, height.
     pub window: Option<[f32; 4]>,
+    /// The agent panel is on Hermes, not Pi.
+    pub hermes: bool,
+    /// The models chosen here for Pi and for Hermes. Empty leaves it to them.
+    pub minds: [Choice; 2],
+    /// Models chosen lately, newest first.
+    pub lately: Vec<String>,
 }
 
 impl Default for Layout {
@@ -87,6 +93,9 @@ impl Default for Layout {
             reading: false,
             vim: obsidian_vim(),
             window: None,
+            hermes: false,
+            minds: Default::default(),
+            lately: vec![],
         }
     }
 }

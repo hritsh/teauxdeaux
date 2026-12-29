@@ -81,6 +81,9 @@ pub enum Pal {
     Category(String),
     Icon(String),
     Files,
+    /// Which model, and how hard it thinks: Pi's, or (true) Hermes'.
+    Model(bool),
+    Effort(bool),
 }
 
 pub struct Palette {
@@ -163,6 +166,7 @@ pub enum Msg {
     /// Run a command once the window is free.
     Go(String),
     Hermes(crate::agent::Say),
+    Models(Result<serde_json::Value>),
 }
 
 pub struct Tdx {
@@ -327,6 +331,7 @@ impl Tdx {
         std::thread::spawn(move || poke::listen("app", |m| { ear.send_blocking(Msg::Poke(m)).ok(); }));
         let sync_now = sync_threads(tx.clone());
         let go = brain::start(tx.clone());
+        let lay = Layout::load();
         let own: Own = store.get("pref", "keys", "value").ok().and_then(|v| serde_json::from_str(v.as_str()?).ok()).unwrap_or_default();
         cx.bind_keys(keys::bindings(&own, &Own::new()));
 
@@ -396,11 +401,11 @@ impl Tdx {
         window.focus(&focus, cx);
         let mut t = Self {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
-            store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, lay: Layout::load(),
+            store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
             motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
-            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
+            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
@@ -630,6 +635,7 @@ impl Tdx {
             }
             Msg::Go(c) => self.run(&c, window, cx),
             Msg::Hermes(s) => self.hermes_said(s, cx),
+            Msg::Models(r) => self.hermes_models(r, cx),
             Msg::Links(p, v) => self.got_links(p, v, cx),
             Msg::Events(Ok((v, cals))) => {
                 self.events_note = None;
@@ -1057,6 +1063,12 @@ impl Tdx {
                 self.pi_input.update(cx, |p, cx| p.focus(window, cx));
                 return cx.notify();
             }
+            "agent-model" | "agent-effort" => {
+                self.lay.agent = true;
+                self.ask_models(cx);
+                let h = self.lay.hermes;
+                return self.open_pal(if cmd == "agent-model" { Pal::Model(h) } else { Pal::Effort(h) }, None, window, cx);
+            }
             "files" => return self.open_pal(Pal::Files, None, window, cx),
             "paste" => return self.paste(cx),
             "import" => return self.pick_file(cx),
@@ -1430,6 +1442,8 @@ impl Tdx {
             Pal::Category(_) => "What is it about?",
             Pal::Icon(_) => "Icon",
             Pal::Files => "Go to a note",
+            Pal::Model(_) => "Which model? Prices are for a million tokens",
+            Pal::Effort(_) => "How hard should it think?",
         };
         self.pal = Some(Palette { kind, sel: 0, at });
         self.input.update(cx, |i, cx| {
@@ -1567,7 +1581,7 @@ impl Tdx {
             return;
         }
         self.pi_input.update(cx, |p, cx| p.set_value("", window, cx));
-        if self.agent.hermes {
+        if self.lay.hermes {
             self.ask_hermes(&q, cx);
         } else {
             let (_, text) = self.context(cx);

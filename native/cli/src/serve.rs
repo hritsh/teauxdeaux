@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{io::Read, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
-use tdx_core::{hub::{PAGE, SyncReq, SyncRes}, poke, reader, store::{Store, data_dir, new_id}, ticktick};
+use tdx_core::{hub::{PAGE, SyncReq, SyncRes}, models, poke, reader, store::{Store, data_dir, new_id}, ticktick};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 struct Shared {
@@ -126,6 +126,7 @@ fn handle(sh: &Shared, mut req: Request) {
         }
         (Method::Get, "/health") => health(sh),
         (Method::Get, "/hermes/health") => hermes("GET", "/health", vec![]).and_then(|r| Ok(r.into_json()?)),
+        (Method::Get, "/hermes/models") => std::env::var("HOME").map_err(Into::into).and_then(|h| models::hermes(std::path::Path::new(&h).join(".hermes").as_path())).map(|(now, v)| json!({"now": now, "models": v})),
         (Method::Post, "/hermes/v1/chat/completions") => match read(&mut req, 1 << 20).and_then(|b| hermes("POST", "/v1/chat/completions", b)) {
             Ok(r) => {
                 pass(req, r).ok();

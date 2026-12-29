@@ -3,7 +3,7 @@
 use crate::{app::*, docview, keys::KEYS, pix::{self, tile}, theme::*};
 use gpui_kit::{component::input::{Input, Textarea}, prelude::FluentBuilder, *};
 use serde_json::json;
-use tdx_core::{model::*, parse};
+use tdx_core::{model::*, models::{Choice, short}, parse};
 
 pub struct Row {
     pub label: String,
@@ -25,6 +25,7 @@ pub enum Act {
     When(String, parse::Parsed),
     Unschedule(String),
     Set(String, &'static str, serde_json::Value),
+    Mind(bool, Choice),
     Nothing,
 }
 
@@ -109,6 +110,33 @@ impl Tdx {
                     v.push(row(format!("New note “{raw}”"), String::new(), Act::File(format!("+{raw}"))));
                 }
                 v
+            }
+            Pal::Model(h) => {
+                let m = self.mind(*h);
+                let (picked, lately) = (&self.lay.minds[*h as usize], &self.lay.lately);
+                let mut v: Vec<(i32, usize, Row)> = m.models.iter().filter_map(|x| {
+                    let full = format!("{}/{}", x.provider, x.id);
+                    let s = if q.is_empty() { 0 } else { score(&x.id, &q).max(score(&x.name, &q))?.max(1) };
+                    let now = m.now.model == x.id && m.now.provider == x.provider;
+                    let near = if now { 0 } else { lately.iter().position(|l| *l == full).map_or(if x.plan { 50 } else { 99 }, |i| i + 1) };
+                    let size = if x.window > 0 { short(x.window) } else { String::new() };
+                    let right = [size, x.price()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                    Some((s, near, Row { icon: Some((if now { "check" } else if near < 50 { "clock" } else { "agent" }.into(), None)), ..row(x.id.clone(), right, Act::Mind(*h, Choice { provider: x.provider.clone(), model: x.id.clone(), effort: picked.effort.clone() })) }))
+                }).collect();
+                v.sort_by_key(|x| (-x.0, x.1));
+                let mut v: Vec<Row> = v.into_iter().map(|x| x.2).collect();
+                if m.models.is_empty() {
+                    v.push(row(if self.agent.asking[*h as usize] { "Asking which models there are…" } else { "It gave no list of models" }.into(), String::new(), Act::Nothing));
+                }
+                if q.is_empty() && !picked.model.is_empty() {
+                    v.push(row(format!("Leave it to {}", if *h { "Hermes" } else { "Pi" }), String::new(), Act::Mind(*h, Choice { effort: picked.effort.clone(), ..Default::default() })));
+                }
+                v
+            }
+            Pal::Effort(h) => {
+                let picked = self.lay.minds[*h as usize].clone();
+                let now = &self.mind(*h).now.effort;
+                self.efforts(*h).into_iter().filter(|e| q.is_empty() || e.contains(&q)).map(|e| row(e.clone(), if *now == e { "✓".into() } else { String::new() }, Act::Mind(*h, Choice { effort: e, ..picked.clone() }))).collect()
             }
             Pal::Category(id) => {
                 let now = self.b.item(id).and_then(|i| self.b.cat(i)).map(|c| c.0);
@@ -231,6 +259,7 @@ impl Tdx {
             Act::Set(id, col, v) => {
                 self.act(cx, |s| s.edit(&id, col, &[(col, v)]));
             }
+            Act::Mind(h, c) => self.set_mind(h, c, cx),
             Act::Nothing => {}
         }
         cx.notify();
@@ -250,7 +279,7 @@ impl Tdx {
         // Tall lists scroll by keeping the selected row inside a 12-row window.
         let from = sel.saturating_sub(11);
         let title = match &p.kind {
-            Pal::Commands | Pal::Files => None,
+            Pal::Commands | Pal::Files | Pal::Model(_) | Pal::Effort(_) => None,
             Pal::Tag(i) | Pal::When(i) | Pal::Deadline(i) | Pal::Estimate(i) | Pal::Category(i) | Pal::Icon(i) => self.b.item(i).map(|i| i.title.clone()),
         };
         Some(

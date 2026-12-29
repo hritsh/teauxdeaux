@@ -36,6 +36,8 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ("sidebar", "cmd-s", "Sidebar: categories, tags, files", "Panels"),
     ("agent", "cmd-b", "Agent", "Panels"),
     ("ask", "cmd-l", "Ask the agent about this", "Panels"),
+    ("agent-model", "", "Agent: which model", "Panels"),
+    ("agent-effort", "", "Agent: how hard it thinks", "Panels"),
     ("toggle-pad", "", "Show / hide the scratchpad", "Panels"),
     ("toggle-inbox", "", "Show / hide the inbox", "Panels"),
     ("toggle-lists", "b", "Show / hide the lists", "Panels"),

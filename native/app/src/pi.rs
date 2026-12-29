@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
+use tdx_core::models::{Choice, Mind, Model, Used};
 use std::{io::{BufRead, BufReader, Write}, path::PathBuf, process::{Child, ChildStdin, Command, Stdio}};
 
 const EXTENSION: &str = include_str!("../pi/bedroq.ts");
@@ -22,7 +23,9 @@ pub struct Pi {
     stdin: Option<ChildStdin>,
     pub log: Vec<(Who, String)>,
     pub busy: bool,
-    pub model: String,
+    pub mind: Mind,
+    /// What was picked here; empty leaves it to Pi's own settings.
+    want: Choice,
     /// A change waiting for yes or no: request id, title, details.
     pub ask: Option<(String, String, String)>,
     /// Bumped per process, so lines from a killed one are ignored.
@@ -35,8 +38,8 @@ pub enum Line {
 }
 
 impl Pi {
-    pub fn new() -> Self {
-        Self { child: None, stdin: None, log: vec![], busy: false, model: String::new(), ask: None, run: 0 }
+    pub fn new(want: Choice) -> Self {
+        Self { child: None, stdin: None, log: vec![], busy: false, mind: Mind { now: want.clone(), ..Default::default() }, want, ask: None, run: 0 }
     }
 
     fn start(&mut self, out: async_channel::Sender<Line>) -> Result<()> {
@@ -74,7 +77,43 @@ impl Pi {
             }
             out.send_blocking(Line::Closed(run)).ok();
         });
-        self.send(json!({"id": "state", "type": "get_state"}))
+        self.apply()?;
+        self.send(json!({"type": "get_available_models"}))
+    }
+
+    /// Tell a running Pi what was picked, then ask what it made of it. Its own settings file
+    /// is not touched.
+    fn apply(&mut self) -> Result<()> {
+        let w = self.want.clone();
+        if !w.model.is_empty() {
+            self.send(json!({"type": "set_model", "provider": w.provider, "modelId": w.model}))?;
+        }
+        if !w.effort.is_empty() {
+            self.send(json!({"type": "set_thinking_level", "level": w.effort}))?;
+        }
+        self.send(json!({"type": "get_available_thinking_levels"}))?;
+        self.send(json!({"type": "get_state"}))
+    }
+
+    /// Start it without asking anything, so it can say which models it has.
+    pub fn wake(&mut self, out: async_channel::Sender<Line>) {
+        if self.child.is_none() && let Err(e) = self.start(out) {
+            self.log.push((Who::Error, e.to_string()));
+        }
+    }
+
+    pub fn choose(&mut self, want: Choice) {
+        let back = want.model.is_empty() && !self.want.model.is_empty();
+        self.want = want;
+        if back && self.log.is_empty() {
+            // Only a fresh start finds its own default again.
+            self.reset();
+            self.mind.now = Choice::default();
+        } else if self.child.is_some() {
+            self.apply().ok();
+        } else {
+            self.mind.now = self.want.clone();
+        }
     }
 
     fn send(&mut self, v: Value) -> Result<()> {
@@ -123,6 +162,7 @@ impl Pi {
         self.log.clear();
         self.busy = false;
         self.ask = None;
+        self.mind.used = Used::default();
     }
 
     pub fn event(&mut self, l: Line) {
@@ -168,10 +208,29 @@ impl Pi {
                 let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
                 self.ask = Some((s("id"), s("title"), s("message")));
             }
-            "agent_settled" => self.busy = false,
+            "agent_settled" => {
+                self.busy = false;
+                self.send(json!({"type": "get_session_stats"})).ok();
+            }
             "response" if v["command"] == "get_state" => {
                 let m = &v["data"]["model"];
-                self.model = m["id"].as_str().or(m.as_str()).unwrap_or("").to_string();
+                let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+                self.mind.now = Choice { provider: s(&m["provider"]), model: s(&m["id"]), effort: s(&v["data"]["thinkingLevel"]) };
+            }
+            // Switching takes a moment, so what it is now is asked again once it has.
+            "response" if (v["command"] == "set_model" || v["command"] == "set_thinking_level") && v["success"] == json!(true) => {
+                self.send(json!({"type": "get_available_thinking_levels"})).ok();
+                self.send(json!({"type": "get_state"})).ok();
+            }
+            "response" if v["command"] == "get_available_models" && v["success"] == json!(true) => {
+                self.mind.models = v["data"]["models"].as_array().into_iter().flatten().filter_map(Model::from_pi).collect();
+            }
+            "response" if v["command"] == "get_available_thinking_levels" && v["success"] == json!(true) => {
+                self.mind.efforts = v["data"]["levels"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+            }
+            "response" if v["command"] == "get_session_stats" => {
+                let (d, c) = (&v["data"], &v["data"]["contextUsage"]);
+                self.mind.used = Used { tokens: c["tokens"].as_u64().unwrap_or(0), window: c["contextWindow"].as_u64().unwrap_or(0), cost: d["cost"].as_f64().unwrap_or(0.) };
             }
             "response" if v["success"] == json!(false) => {
                 self.busy = false;
@@ -179,11 +238,6 @@ impl Pi {
             }
             _ => {}
         }
-    }
-
-    /// Free routes on OpenRouter may keep prompts; the panel says so.
-    pub fn may_log(&self) -> bool {
-        self.model.contains(":free") || self.model.ends_with("/free")
     }
 }
 

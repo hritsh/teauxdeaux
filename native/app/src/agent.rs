@@ -6,11 +6,14 @@ use crate::{app::{*, View}, docview, pi::Who, pix::pix, theme::*};
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder, *};
 use std::collections::HashSet;
 use serde_json::{Value, json};
-use tdx_core::{hub::Hub, model::*, vault};
+use tdx_core::{hub::Hub, model::*, models::{Choice, Mind, Used, money, short}, vault};
 
 #[derive(Default)]
 pub struct Agent {
-    pub hermes: bool,
+    /// Hermes' model. Pi keeps its own.
+    mind: Mind,
+    /// Waiting for a list of models.
+    pub asking: [bool; 2],
     log: Vec<(Who, String)>,
     busy: bool,
     /// Bumped when a conversation is cleared, so a late answer is dropped.
@@ -24,6 +27,8 @@ pub struct Agent {
 pub enum Say {
     Text(u64, String),
     Tool(u64, String),
+    /// Tokens read and written.
+    Used(u64, u64, u64),
     Done(u64, Option<String>),
 }
 
@@ -121,10 +126,18 @@ impl Tdx {
             l["content"] = json!(format!("<screen>\n{screen}\n</screen>\n\n{q}"));
         }
         let (tx, run) = (self.tx.clone(), a.run);
+        let mut body = json!({"model": "hermes-agent", "stream": true, "messages": m});
+        let c = &self.lay.minds[1];
+        if !c.model.is_empty() {
+            (body["provider"], body["model"]) = (json!(c.provider), json!(c.model));
+        }
+        if !c.effort.is_empty() {
+            body["model_options"] = json!({"reasoning_effort": c.effort});
+        }
         std::thread::spawn(move || {
             let mut event = String::new();
             let mut fail = None;
-            let r = hub.stream("/hermes/v1/chat/completions", json!({"model": "hermes-agent", "stream": true, "messages": m}), |l| {
+            let r = hub.stream("/hermes/v1/chat/completions", body, |l| {
                 if let Some(e) = l.strip_prefix("event: ") {
                     event = e.into();
                 } else if l == "data: [DONE]" {
@@ -134,6 +147,10 @@ impl Tdx {
                     let say = if event == "hermes.tool.progress" {
                         (v["status"] != "completed").then(|| Say::Tool(run, v["label"].as_str().or(v["tool"].as_str()).unwrap_or("a tool").chars().take(90).collect()))
                     } else {
+                        let u = |k: &str| v["usage"][k].as_u64();
+                        if let Some((i, o)) = u("prompt_tokens").zip(u("completion_tokens")) {
+                            tx.send_blocking(Msg::Hermes(Say::Used(run, i, o))).ok();
+                        }
                         fail = fail.take().or(v["error"]["message"].as_str().map(|e| e.chars().take(300).collect::<String>()));
                         v["choices"][0]["delta"]["content"].as_str().filter(|t| !t.is_empty()).map(|t| Say::Text(run, t.into()))
                     };
@@ -157,6 +174,10 @@ impl Tdx {
                 _ => a.log.push((Who::Pi, t)),
             },
             Say::Tool(r, t) if r == a.run => a.log.push((Who::Tool, t)),
+            Say::Used(r, i, o) if r == a.run => {
+                a.mind.used.tokens += i + o;
+                a.mind.used.cost += a.mind.model().map_or(0., |m| m.spent(i, o));
+            }
             Say::Done(r, e) if r == a.run => {
                 a.busy = false;
                 a.log.extend(e.map(|e| (Who::Error, e)));
@@ -169,12 +190,120 @@ impl Tdx {
         cx.notify();
     }
 
+    // ---- which model ---------------------------------------------------------------------------
+
+    pub fn mind(&self, hermes: bool) -> &Mind {
+        if hermes { &self.agent.mind } else { &self.pi.mind }
+    }
+
+    pub fn efforts(&self, hermes: bool) -> Vec<String> {
+        let m = self.mind(hermes);
+        let own = m.model().map(|m| m.efforts.clone()).unwrap_or_default();
+        if !own.is_empty() {
+            own
+        } else if !m.efforts.is_empty() {
+            m.efforts.clone()
+        } else {
+            ["low", "medium", "high"].map(String::from).to_vec()
+        }
+    }
+
+    /// Fetch the list if there is none yet. Costs no tokens.
+    pub fn ask_models(&mut self, cx: &mut Context<Self>) {
+        if !self.mind(self.lay.hermes).models.is_empty() {
+            return;
+        }
+        if !self.lay.hermes {
+            self.agent.asking[0] = true;
+            return self.pi.wake(self.pi_out.clone());
+        }
+        let Some(hub) = Hub::configured().filter(|_| !self.agent.asking[1]) else { return };
+        self.agent.asking[1] = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || tx.send_blocking(Msg::Models(hub.ask("GET", "/hermes/models", None))).ok());
+        cx.notify();
+    }
+
+    pub fn hermes_models(&mut self, r: anyhow::Result<Value>, cx: &mut Context<Self>) {
+        self.agent.asking[1] = false;
+        match r {
+            Ok(v) => {
+                let m = &mut self.agent.mind;
+                m.models = serde_json::from_value(v["models"].clone()).unwrap_or_default();
+                let own: Choice = serde_json::from_value(v["now"].clone()).unwrap_or_default();
+                m.now = self.lay.minds[1].clone();
+                if m.now.model.is_empty() {
+                    (m.now.provider, m.now.model) = (own.provider, own.model);
+                }
+                if m.now.effort.is_empty() {
+                    m.now.effort = own.effort;
+                }
+            }
+            Err(e) => self.say(format!("No list of models from Hermes: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    /// Picked in the panel. It holds here, on this Mac; the agent's own settings stay as they are.
+    pub fn set_mind(&mut self, hermes: bool, c: Choice, cx: &mut Context<Self>) {
+        if !c.model.is_empty() {
+            let full = format!("{}/{}", c.provider, c.model);
+            self.lay.lately.retain(|l| *l != full);
+            self.lay.lately.insert(0, full);
+            self.lay.lately.truncate(8);
+        }
+        self.lay.minds[hermes as usize] = c.clone();
+        self.lay.save();
+        if hermes {
+            if c.model.is_empty() || c.effort.is_empty() {
+                // Ask again what it uses when left alone.
+                self.agent.mind.models.clear();
+                self.ask_models(cx);
+            } else {
+                self.agent.mind.now = c;
+            }
+        } else {
+            self.pi.choose(c);
+        }
+        cx.notify();
+    }
+
+    /// The model, how hard it thinks, and what this conversation has used.
+    fn render_mind(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let h = self.lay.hermes;
+        let m = self.mind(h);
+        let Used { tokens, window, cost } = m.used;
+        let name = m.now.model.rsplit('/').next().unwrap_or("").to_string();
+        let b = |id: &'static str, t: String, cmd: &'static str| div().id(id).h_full().px_2().flex().items_center().gap_1().min_w_0().cursor_pointer().hover(|d| d.bg(k.hover).text_color(k.ink)).child(div().min_w_0().truncate().child(t)).child(div().flex_none().text_size(px(9.)).child("▼")).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)));
+        let mut said = vec![];
+        if tokens > 0 {
+            said.push(if window > 0 { format!("{} / {}", short(tokens), short(window)) } else { format!("{} tokens", short(tokens)) });
+            said.push(if m.model().is_some_and(|m| m.plan) { "on your plan".into() } else { money(cost) });
+        }
+        let full = (window > 0 && tokens > 0).then(|| (tokens as f32 / window as f32 * 6.).ceil().clamp(1., 6.) as usize);
+        div()
+            .h(px(26.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(k.rule)
+            .text_size(px(12.))
+            .text_color(k.soft)
+            .child(b("model", if name.is_empty() { "Choose a model".into() } else { name }, "agent-model"))
+            .child(b("effort", if m.now.effort.is_empty() { "thinking".into() } else { m.now.effort.clone() }, "agent-effort").flex_none())
+            .child(div().flex_1())
+            // How full its memory is, in six blocks.
+            .children(full.map(|n| div().flex().flex_none().gap(px(1.)).children((0..6).map(|i| div().w(px(4.)).h(px(8.)).bg(if i >= n { k.rule } else if n > 4 { k.red } else { k.go })))))
+            .child(div().flex_none().px_2().child(said.join(" · ")))
+    }
+
     /// Keep an answer in the vault, where search will find it.
     fn keep(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(v) = self.vault.clone() else { return self.say("No vault here to put it in", cx) };
         let name: String = text.lines().map(|l| l.trim_start_matches(['#', '*', '-', ' '])).find(|l| l.len() > 3).unwrap_or("Answer").chars().take(60).collect();
         let p = v.fresh("Library/AI", &name, "md");
-        match v.write(&p, &format!("---\nsource: {}\nsaved: {}\n---\n{text}\n", if self.agent.hermes { "Hermes" } else { "Pi" }, self.today), None) {
+        match v.write(&p, &format!("---\nsource: {}\nsaved: {}\n---\n{text}\n", if self.lay.hermes { "Hermes" } else { "Pi" }, self.today), None) {
             Ok(_) => {
                 self.added(&p);
                 self.say(format!("Saved as {}", vault::stem(&p)), cx);
@@ -184,18 +313,23 @@ impl Tdx {
     }
 
     pub fn render_agent(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let hermes = self.agent.hermes;
+        let hermes = self.lay.hermes;
         let (log, busy) = if hermes { (&self.agent.log, self.agent.busy) } else { (&self.pi.log, self.pi.busy) };
         let last = log.len().saturating_sub(1);
         let pick = |id: &'static str, icon: &'static str, on: bool, to: bool| div().id(id).h_full().px_3().flex().items_center().gap_2().cursor_pointer().when(on, |d| d.bg(k.ink).text_color(k.paper)).when(!on, |d| d.hover(|d| d.bg(k.rule))).child(pix(icon, 16.)).child(chicago(id)).on_click(cx.listener(move |t, _, _, cx| {
-            t.agent.hermes = to;
+            t.lay.hermes = to;
+            t.lay.save();
+            if to {
+                t.ask_models(cx);
+            }
             t.agent.told.clear();
             cx.notify()
         }));
-        let head = div().h(px(32.)).flex_none().flex().items_center().bg(k.hover).border_b_1().border_color(k.rule).child(pick("Pi", "agent", !hermes, false)).child(pick("Hermes", "hermes", hermes, true)).child(div().flex_1().px_2().min_w_0().truncate().text_size(px(11.5)).text_color(k.soft).child(if hermes { "on the Air".to_string() } else { self.pi.model.clone() })).child(
+        let head = div().h(px(32.)).flex_none().flex().items_center().bg(k.hover).border_b_1().border_color(k.rule).child(pick("Pi", "agent", !hermes, false)).child(pick("Hermes", "hermes", hermes, true)).child(div().flex_1()).child(
             div().id("clear").px_2().h_full().flex().items_center().cursor_pointer().hover(|d| d.bg(k.rule)).child(chicago("New")).on_click(cx.listener(|t, _, _, cx| {
-                if t.agent.hermes {
+                if t.lay.hermes {
                     t.agent.log.clear();
+                    t.agent.mind.used = Used::default();
                     (t.agent.busy, t.agent.run) = (false, t.agent.run + 1);
                 } else {
                     t.pi.reset();
@@ -211,7 +345,7 @@ impl Tdx {
             Who::Pi => {
                 let whole = t.clone();
                 div().id(("a", i)).group("a").py_1().child(docview::view(("say", i), &vault::to_markdown(&self.files, t), k)).when(i < last || !busy, |d| {
-                    d.child(div().id("keep").flex().text_size(px(12.)).text_color(k.faint).cursor_pointer().hover(|d| d.text_color(k.ink)).child("Keep in vault").on_click(cx.listener(move |t, _, _, cx| t.keep(&whole, cx))))
+                    d.child(div().id("keep").flex().text_size(px(12.)).text_color(k.faint).cursor_pointer().hover(|d| d.text_color(k.ink)).child("Keep in notes").on_click(cx.listener(move |t, _, _, cx| t.keep(&whole, cx))))
                 }).into_any_element()
             }
         }).collect();
@@ -246,7 +380,7 @@ impl Tdx {
             }
             div().py_2().flex().gap_1().children((0..3).map(|i| div().size(px(8.)).bg(if i < n { k.go } else { k.rule })))
         });
-        let may_log = !hermes && self.pi.may_log();
+        let may_log = self.mind(hermes).free();
         div()
             .w(px(self.lay.agent_w))
             .h_full()
@@ -267,6 +401,7 @@ impl Tdx {
                     .flex()
                     .flex_col()
                     .child(head)
+                    .child(self.render_mind(k, cx))
                     .child(
                         div().id("log").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.pi_scroll).px_3().py_2().when(empty, |d| {
                             d.child(div().pt_4().text_color(k.soft).child(if hermes { "Hermes, with its own memory and tools on the Air. It gets what is ticked below." } else { "Pi can search your notes and tasks, and shows you every change before making it. It gets what is ticked below." })).children(["What should I do now?", "What did I write about this before?", "Break this into steps"].map(|q| div().id(q).mt_2().px_2().py_1().border_1().border_color(k.rule).cursor_pointer().hover(|d| d.bg(k.hover)).child(q).on_click(cx.listener(move |t, _, w, cx| {

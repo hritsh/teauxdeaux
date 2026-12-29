@@ -5,6 +5,7 @@ pub mod helper;
 pub mod hub;
 pub mod index;
 pub mod model;
+pub mod models;
 pub mod parse;
 pub mod poke;
 pub mod reader;
