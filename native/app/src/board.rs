@@ -185,7 +185,7 @@ impl Render for Tdx {
             .children(self.render_settings(k, window, cx))
             .children(self.render_palette(k, window, cx))
             .children(self.toast.clone().map(|(m, _)| {
-                div().absolute().bottom(px(18. - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
+                div().absolute().bottom(px(if self.view == View::Canvas { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
             }))
             // While something is being resized the pointer belongs to it, wherever it goes.
             .when(self.pull.is_some(), |d| {
