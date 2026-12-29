@@ -73,6 +73,8 @@ impl Index {
         let c = Connection::open(p)?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "journal_mode", "WAL").ok();
+        // A note that was deleted, or sealed in the Vault, must not linger in here.
+        c.pragma_update(None, "secure_delete", true).ok();
         c.execute_batch(
             "CREATE TABLE IF NOT EXISTS doc(key TEXT PRIMARY KEY, title TEXT, stamp INTEGER, private INTEGER);
              CREATE TABLE IF NOT EXISTS link(src TEXT, dst TEXT); CREATE INDEX IF NOT EXISTS link_src ON link(src);
@@ -81,6 +83,9 @@ impl Index {
              CREATE INDEX IF NOT EXISTS part_key ON part(key);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, heading, text, tokenize='porter unicode61');",
         )?;
+        if c.query_row("SELECT 1 FROM fts_config WHERE k='secure-delete'", [], |_| Ok(())).is_err() {
+            c.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)", [])?;
+        }
         Ok(Self { c })
     }
 
@@ -115,7 +120,7 @@ impl Index {
     pub fn refresh(&mut self, v: Option<&Vault>, b: &Board) -> Result<usize> {
         let have: HashMap<String, i64> = self.c.prepare("SELECT key,stamp FROM doc")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         let mut seen = HashSet::new();
-        let mut n = 0;
+        let (mut n, mut gone) = (0, false);
         self.c.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| -> Result<()> {
             if let Some(v) = v {
@@ -142,11 +147,16 @@ impl Index {
             // Without a vault in reach, its notes are out of sight, not deleted.
             for k in have.keys().filter(|k| !seen.contains(*k) && (v.is_some() || k.starts_with("item:"))) {
                 self.drop_doc(k)?;
+                gone = true;
                 n += 1;
             }
             Ok(())
         })();
         self.c.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        if gone {
+            // The journal holds copies too.
+            self.c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).ok();
+        }
         r.map(|_| n)
     }
 

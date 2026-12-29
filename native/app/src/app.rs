@@ -1400,6 +1400,10 @@ impl Tdx {
                     })
                 });
                 if let Some(id) = id {
+                    // A date in the words takes it out of sight, so say where it went.
+                    if let Some(d) = p.date.map(|d| d.to_string()).filter(|d| ctype != DAY || *d != cid) {
+                        self.say(format!("“{}” is on {}", p.title, short_date(&d, &self.today)), cx);
+                    }
                     if ctype == SHELF {
                         self.select(SHELF, "", Some(id), cx);
                     } else {

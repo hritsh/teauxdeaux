@@ -106,6 +106,11 @@ impl Tdx {
             .child(chicago(p.name()))
             .when(n > 0, |d| d.child(div().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
             .child(div().flex_1())
+            .when(p == Panel::Inbox, |d| {
+                d.child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
+                    if matches!(t.view, View::Notes | View::Canvas) { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
+                })))
+            })
             .when(p == Panel::Pad, |d| d.child(div().text_size(px(11.)).text_color(k.soft).child(format!("{} here, ⌘↵ sends", self.key("pad")))))
             .on_drag(PanelDrag(p), move |d, _, _, cx| {
                 moving.set(true);

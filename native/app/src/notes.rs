@@ -1184,17 +1184,17 @@ impl Tdx {
                     v.push(step(at.clone(), s.to_string().into_any_element()).into_any_element());
                 }
                 v.push(div().text_color(k.faint).child("/").into_any_element());
-                div().flex().items_center().flex_none().text_color(k.soft).children(v)
+                div().flex().items_center().min_w(px(40.)).flex_shrink(1.).overflow_hidden().text_color(k.soft).children(v)
             }))
             .child(if naming {
                 div().flex_1().child(Input::new(&self.input).appearance(false).bordered(false).h(px(26.))).into_any_element()
             } else {
                 let p = path.clone();
-                div().id("title").px_1().min_w_0().truncate().cursor_text().hover(|d| d.bg(k.hover)).child(chicago(title.clone()).text_size(px(14.))).on_click(cx.listener(move |t, _, w, cx| t.begin(Edit::File(p.clone()), &title, w, cx))).into_any_element()
+                div().id("title").px_1().min_w(px(110.)).flex_shrink(0.2).truncate().cursor_text().hover(|d| d.bg(k.hover)).child(chicago(title.clone()).text_size(px(14.))).on_click(cx.listener(move |t, _, w, cx| t.begin(Edit::File(p.clone()), &title, w, cx))).into_any_element()
             })
             .when(n.private, |d| d.child(pix("lock", 16.)))
             .when(!naming, |d| d.child(div().flex_1()))
-            .child(div().text_size(px(12.)).text_color(k.soft).flex_none().child(if n.dirty { "saving…".to_string() } else { format!("{words} words") }))
+            .child(div().text_size(px(12.)).text_color(k.soft).min_w_0().flex_shrink(4.).truncate().child(if n.dirty { "saving…".to_string() } else { format!("{words} words") }))
             .children(mode.map(|(m, c)| div().px(px(5.)).flex_none().bg(k.solid(c).0).text_color(k.solid(c).1).child(chicago(m).text_size(px(11.)))))
             .child(
                 div().id("mode").px_2().h(px(24.)).flex().items_center().flex_none().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(match (n.reading, n.page.is_some()) { (true, true) => "Edit view", (true, _) => "Edit", _ => "Read" })).tooltip(self.tip("read")).on_click(cx.listener(|t, _, w, cx| t.run("read", w, cx))),
