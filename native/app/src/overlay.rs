@@ -58,10 +58,13 @@ impl Tdx {
             Pal::Commands => {
                 let mut v: Vec<(i32, Row)> = KEYS
                     .iter()
-                    .filter(|k| !k.2.is_empty() && k.0 != "vault")
+                    .filter(|k| !k.2.is_empty() && !matches!(k.0, "vault" | "palette"))
                     .filter_map(|(c, _, name, _)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
-                if !q.is_empty() {
+                if q.is_empty() {
+                    const FIRST: [&str; 6] = ["new-inbox", "files", "today", "ask", "sweep", "help"];
+                    v.sort_by_key(|(_, r)| if let Act::Cmd(c) = &r.act { FIRST.iter().position(|f| f == c).unwrap_or(9) } else { 9 });
+                } else {
                     for i in self.b.items.values() {
                         let s = score(&i.title, &q).or_else(|| (q.len() > 3 && i.body.to_lowercase().contains(&q)).then_some(3));
                         if let Some(s) = s {
@@ -405,7 +408,7 @@ impl Tdx {
                 .cursor_pointer()
                 .hover(|d| d.bg(k.hover))
                 .child(div().w(px(80.)).flex_none().text_color(k.soft).child(name))
-                .child(div().flex_1().min_w_0().when(v.is_empty(), |d| d.text_color(k.faint)).child(if v.is_empty() { "–".into() } else { v }))
+                .child(div().flex_1().min_w_0().when(v.is_empty(), |d| d.text_color(k.faint)).child(if v.is_empty() { "Add".into() } else { v }))
                 .child(div().text_color(k.faint).child(self.key(cmd)))
                 .on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
         };
@@ -447,6 +450,13 @@ impl Tdx {
                         div().id("close").px_2().cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child("×").on_click(cx.listener(|t, _, w, cx| t.close_detail(w, cx))),
                     ),
                 )
+                .when(i.is_task(), |d| {
+                    let running = self.b.running.as_ref().is_some_and(|r| r.0 == i.id);
+                    let act = |name: &'static str, icon: &'static str, cmd: &'static str, on: bool| {
+                        div().id(name).px_2().h(px(26.)).flex().gap_1().items_center().border_1().border_color(if on { k.go } else { k.rule }).cursor_pointer().when(on, |d| d.bg(k.go).text_color(k.on_go)).when(!on, |d| d.hover(|d| d.bg(k.hover))).child(crate::pix::pix(icon, 16.)).child(chicago(name)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
+                    };
+                    d.child(div().px_3().pt_2().flex().flex_wrap().gap_1().child(act(if running { "Stop" } else { "Start" }, "clock", "timer", running)).child(act("Urgent", "warning", "urgent", i.urgent)).child(act("Important", "star", "important", i.important)).child(act("Delete", "trash", "delete", false)))
+                })
                 .child(
                     div().py_1().border_b_1().border_color(k.rule)
                         .child(fact("When", when, "when", cx))

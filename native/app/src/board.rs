@@ -278,11 +278,12 @@ impl Tdx {
                         }
                     }))
             }))
-            .when(quiet > 4, |d| {
+            .when(quiet > 0, |d| {
                 d.child(div().id("quiet").px_2().h_full().flex().items_center().gap_1().cursor_pointer().hover(|d| d.bg(rgb(0x2b2d34))).text_color(grey).child(pix("sweep", 16.)).child(chicago(quiet.to_string())).tooltip(self.tip("sweep")).on_click(cx.listener(|t, _, w, cx| t.run("sweep", w, cx))))
             })
             .child(icon("search", "palette", false))
             .child(icon("agent", "agent", self.lay.agent))
+            .child(icon("key", "help", false))
             .child(icon("settings", "settings", false))
     }
 
@@ -1085,6 +1086,12 @@ impl Tdx {
             .children(bars)
             .children(frees)
             .children(self.landing(sx, k))
+            // A way home once today has gone off the side.
+            .when(sx > w * 0.9 || sx < -width + w * 0.3, |d| {
+                let past = sx < 0.;
+                let b = div().id("home").absolute().bottom(px(14.)).px_3().h(px(30.)).flex().items_center().occlude().bg(k.today).text_color(black()).cursor_pointer().child(chicago(if past { "Today →" } else { "← Today" })).tooltip(self.tip("today")).on_click(cx.listener(|t, _, w, cx| t.run("today", w, cx)));
+                d.child(if past { b.right(px(14.)) } else { b.left(px(14.)) })
+            })
             .into_any_element()
     }
 

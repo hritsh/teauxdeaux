@@ -291,6 +291,7 @@ impl Tdx {
             );
         }
         v.push(row("Trackpad taps", "A small tap when a card lines up or lands", flag("haptics", self.lay.haptics, cx, |l| l.haptics = !l.haptics)).into_any_element());
+        v.push(row("Vim keys in notes", "Off is an ordinary editor. It starts the way Obsidian is set.", flag("vim", self.lay.vim, cx, |l| l.vim = !l.vim)).into_any_element());
         v.push(row("Day width", "Pinch the board, or ⌘+ and ⌘−", button("dayw".into(), format!("{:.0}", self.lay.day_w), false).on_click(cx.listener(|t, _, w, cx| {
             t.lay.day_w = 230.;
             t.lay.save();

@@ -51,6 +51,7 @@ impl Tdx {
                 .flex()
                 .flex_col()
                 .child(div().h(px(32.)).px_2().flex_none().flex().gap_2().items_center().bg(bg).text_color(on).child(chicago(name).text_size(px(13.))).child(div().text_size(px(12.)).child(hint)))
+                .when(self.list(QUAD, &q.to_string()).is_empty(), |d| d.child(div().px_3().pt_3().text_color(k.soft).child(["Drag a task here, or press ! and * on it", "Drag a task here, or press * on it", "Drag a task here, or press ! on it", "Nothing left over"][q])))
                 .child(self.column(QUAD, &q.to_string(), 0., k, cx))
         };
         div()

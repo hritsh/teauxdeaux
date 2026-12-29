@@ -855,7 +855,7 @@ impl Tdx {
         };
         let path = c.path.clone();
         let bar = div().absolute().bottom(px(14.)).left_0().right_0().flex().justify_center().child(
-            div().occlude().flex().bg(k.sheet).border_2().border_color(k.ink).child(hot("c-pick", "arrow", "Pick and move  V", tool == Tool::Pick)).child(hot("c-text", "text", "Text  T, or double-click", tool == Tool::Text)).child(hot("c-pen", "pencil", "Pen  P", tool == Tool::Pen)).child(hot("c-note", "doc", "New note", false)).child(hot("c-group", "box", "Group  G", false)).child(hot("zoom-fit", "eye", "Fit everything  ⌘0", false)).child(div().px_2().flex().items_center().child(chicago(format!("{:.0}%", z * 100.)))),
+            div().occlude().flex().bg(k.sheet).border_2().border_color(k.ink).child(hot("c-pick", "arrow", "Pick and move  V", tool == Tool::Pick)).child(hot("c-text", "text", "Text  T, or double-click", tool == Tool::Text)).child(hot("c-pen", "pencil", "Pen  P", tool == Tool::Pen)).child(hot("c-note", "doc", "New note", false)).child(hot("c-group", "box", "Group  G", false)).child(hot("zoom-fit", "eye", "Fit everything  ⌘0", false)).child(div().id("c-zoom").px_2().flex().items_center().cursor_pointer().hover(|d| d.bg(k.hover)).tooltip(self.tip("zoom-fit")).child(chicago(format!("{:.0}%", z * 100.))).on_click(cx.listener(|t, _, w, cx| t.run("zoom-fit", w, cx)))),
         );
         let title = div().absolute().top(px(10.)).left(px(12.)).flex().occlude().child(if naming {
             div().w(px(260.)).bg(k.sheet).border_2().border_color(k.go).child(gpui_kit::component::input::Input::new(&self.input).appearance(false).bordered(false).h(px(26.))).into_any_element()
