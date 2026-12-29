@@ -54,6 +54,8 @@ pub struct Layout {
     pub day_w: f32,
     /// Categories not shown.
     pub hidden: Vec<String>,
+    /// Categories picked to look at. None picked is all of them.
+    pub picked: Vec<String>,
     pub hide_events: bool,
     /// Calendars not shown, as account/name.
     pub cals_off: Vec<String>,
@@ -87,6 +89,7 @@ impl Default for Layout {
             agent: false,
             day_w: 230.,
             hidden: vec![],
+            picked: vec![],
             hide_events: false,
             cals_off: vec![],
             haptics: true,
@@ -146,6 +149,14 @@ impl Layout {
             Side::Right => &mut self.right,
             Side::Bottom => &mut self.bottom,
         }
+    }
+
+    pub fn sifted(&self) -> bool {
+        !self.hidden.is_empty() || !self.picked.is_empty()
+    }
+
+    pub fn shows(&self, cat: &str) -> bool {
+        !self.hidden.iter().any(|h| h == cat) && (self.picked.is_empty() || self.picked.iter().any(|p| p == cat))
     }
 
     pub fn shown(&self, p: Panel) -> bool {

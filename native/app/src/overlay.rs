@@ -26,6 +26,8 @@ pub enum Act {
     Unschedule(String),
     Set(String, &'static str, serde_json::Value),
     Mind(bool, Choice),
+    /// Another folder, in the same list.
+    Folder(String),
     Nothing,
 }
 
@@ -108,6 +110,26 @@ impl Tdx {
                 let mut v: Vec<Row> = v.into_iter().map(|x| x.2).collect();
                 if !q.is_empty() {
                     v.push(row(format!("New note “{raw}”"), String::new(), Act::File(format!("+{raw}"))));
+                }
+                v
+            }
+            Pal::Folder(dir) => {
+                let (dirs, notes) = tdx_core::vault::inside(&self.files, dir);
+                let under = |d: &str| if dir.is_empty() { d.to_string() } else { format!("{dir}/{d}") };
+                let hit = |n: &str| q.is_empty() || score(n, &q).is_some();
+                let mut v = vec![];
+                if q.is_empty() && !dir.is_empty() {
+                    let up = dir.rsplit_once('/').map_or("", |d| d.0);
+                    v.push(Row { icon: Some(("back".into(), None)), ..row(if up.is_empty() { "All notes".into() } else { up.rsplit('/').next().unwrap_or(up).to_string() }, "⌫".into(), Act::Folder(up.into())) });
+                }
+                v.extend(dirs.iter().filter(|d| hit(d)).map(|d| {
+                    let p = under(d);
+                    let n = self.files.iter().filter(|f| f.path.strip_prefix(&p).is_some_and(|r| r.starts_with('/'))).count();
+                    Row { icon: Some(("folder".into(), None)), ..row(d.clone(), n.to_string(), Act::Folder(p)) }
+                }));
+                v.extend(notes.iter().filter(|p| !tdx_core::vault::is_image(p) && hit(tdx_core::vault::stem(p))).map(|p| Row { right: if self.note_path() == Some(p) { "here".into() } else { String::new() }, ..self.file_row(p) }));
+                if !q.is_empty() {
+                    v.push(row(format!("New note “{raw}” here"), String::new(), Act::File(format!("+{}", under(&raw)))));
                 }
                 v
             }
@@ -210,7 +232,7 @@ impl Tdx {
     }
 
     pub fn pal_pick(&mut self, a: Act, window: &mut Window, cx: &mut Context<Self>) {
-        let keep = matches!(a, Act::Tag(..) | Act::Nothing);
+        let keep = matches!(a, Act::Tag(..) | Act::Folder(_) | Act::Nothing);
         if !keep {
             self.pal = None;
             window.focus(&self.focus, cx);
@@ -259,6 +281,10 @@ impl Tdx {
             Act::Set(id, col, v) => {
                 self.act(cx, |s| s.edit(&id, col, &[(col, v)]));
             }
+            Act::Folder(d) => {
+                let at = self.pal.as_ref().and_then(|p| p.at);
+                self.open_pal(Pal::Folder(d), at, window, cx)
+            }
             Act::Mind(h, c) => self.set_mind(h, c, cx),
             Act::Nothing => {}
         }
@@ -271,7 +297,7 @@ impl Tdx {
         let n = rows.len();
         let sel = p.sel.min(n.saturating_sub(1));
         let view = window.viewport_size();
-        let w = if p.at.is_some() { 240. } else { 560. };
+        let w = if matches!(p.kind, Pal::Folder(_)) { 380. } else if p.at.is_some() { 240. } else { 560. };
         let (x, y) = match p.at {
             Some(a) => (f32::from(a.x).min(f32::from(view.width) - w - 8.), (f32::from(a.y) + 12.).min(f32::from(view.height) - 260.)),
             None => ((f32::from(view.width) - w) / 2., 90.),
@@ -280,6 +306,7 @@ impl Tdx {
         let from = sel.saturating_sub(11);
         let title = match &p.kind {
             Pal::Commands | Pal::Files | Pal::Model(_) | Pal::Effort(_) => None,
+            Pal::Folder(d) => Some(if d.is_empty() { "All notes".into() } else { d.replace('/', "  /  ") }),
             Pal::Tag(i) | Pal::When(i) | Pal::Deadline(i) | Pal::Estimate(i) | Pal::Category(i) | Pal::Icon(i) => self.b.item(i).map(|i| i.title.clone()),
         };
         Some(
@@ -302,8 +329,16 @@ impl Tdx {
                         .shadow_lg()
                         .occlude()
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .capture_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+                        .capture_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                             let s = &e.keystroke;
+                            let up = match t.pal.as_ref().map(|p| &p.kind) {
+                                Some(Pal::Folder(d)) if s.key == "backspace" && !d.is_empty() && t.input.read(cx).value().is_empty() => Some(d.rsplit_once('/').map_or(String::new(), |d| d.0.into())),
+                                _ => None,
+                            };
+                            if let Some(d) = up {
+                                cx.stop_propagation();
+                                return t.pal_pick(Act::Folder(d), w, cx);
+                            }
                             let d = match (s.key.as_str(), s.modifiers.control) {
                                 ("down", _) | ("n" | "j", true) => 1,
                                 ("up", _) | ("p" | "k", true) => n.max(1) - 1,

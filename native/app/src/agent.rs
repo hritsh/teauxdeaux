@@ -208,6 +208,13 @@ impl Tdx {
         }
     }
 
+    /// Hermes says which model it uses as soon as its panel is there. Pi only once it runs.
+    pub fn wake_mind(&mut self, cx: &mut Context<Self>) {
+        if self.lay.hermes {
+            self.ask_models(cx);
+        }
+    }
+
     /// Fetch the list if there is none yet. Costs no tokens.
     pub fn ask_models(&mut self, cx: &mut Context<Self>) {
         if !self.mind(self.lay.hermes).models.is_empty() {

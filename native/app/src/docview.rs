@@ -118,6 +118,8 @@ pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
         .on_link_click(|url, _, window, cx| {
             if let Some(p) = url.strip_prefix("note:") {
                 window.dispatch_action(crate::keys::run(format!("goto:{}", percent(p))), cx);
+            } else if let Some(p) = url.strip_prefix("path:") {
+                window.dispatch_action(crate::keys::run(format!("place:{}", percent(p))), cx);
             } else if url.starts_with("https://") || url.starts_with("http://") {
                 cx.open_url(url);
             }

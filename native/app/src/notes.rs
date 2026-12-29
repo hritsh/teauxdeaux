@@ -6,7 +6,7 @@ use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, keys::run, pix:
 use gpui_kit::{component::{input::{Editor, EditorState, Input, InputEvent, Redo, TextDecoration, TextDecorationCollection, Undo}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use regex::Regex;
 use std::{collections::HashSet, ops::Range, sync::LazyLock, time::{Duration, Instant}};
-use tdx_core::{helper::Helper, vault::{self, Saved, hash}};
+use tdx_core::{helper::Helper, vault::{self, Place, Saved, hash}};
 
 /// A note in the Vault has this before its id, and no file.
 pub const SEALED: &str = "sealed:";
@@ -573,6 +573,7 @@ impl Tdx {
         let here = self.note_path().map(String::from);
         if let Some((verb, p)) = cmd.split_once(':') {
             match verb {
+                "place" => self.go_place(p, window, cx),
                 "goto" => match p.strip_prefix('?') {
                     Some(name) => self.new_note(name, window, cx),
                     None => self.open_file(p, window, cx),
@@ -726,6 +727,10 @@ impl Tdx {
                 self.run_file(&format!("goto:{to}"), window, cx);
             }
             Some((u, false)) => cx.open_url(&u),
+            None if vault::path_at(&text, at).is_some() => {
+                let p = vault::path_at(&text, at).unwrap_or_default();
+                self.go_place(&p, window, cx);
+            }
             None => {
                 let b = text[..at].rfind('\n').map_or(0, |i| i + 1);
                 let l = text[b..].lines().next().unwrap_or("");
@@ -733,6 +738,23 @@ impl Tdx {
                 self.tick_box(&text, i + 3, window, cx);
             }
         }
+    }
+
+    /// A path written in a note: a note opens, a folder is listed, and anything else on this
+    /// Mac is shown in Finder. Nothing is ever launched from here.
+    fn go_place(&mut self, p: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let near = self.folder();
+        match self.vault.as_ref().and_then(|v| vault::place(v, &self.files, p, &near)) {
+            Some(Place::Note(p)) => self.open_file(&p, window, cx),
+            Some(Place::Folder(d)) => self.open_pal(Pal::Folder(d), None, window, cx),
+            Some(Place::Disk(p)) => cx.reveal_path(&p),
+            None => self.say(format!("Nothing at {p}"), cx),
+        }
+    }
+
+    /// The folder of the note or canvas in front, "" for the top.
+    pub fn folder(&self) -> String {
+        self.note_path().filter(|p| !p.starts_with(SEALED)).and_then(|p| p.rsplit_once('/')).map_or(String::new(), |d| d.0.into())
     }
 
     fn tick_box(&mut self, text: &str, at: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -866,6 +888,11 @@ impl Tdx {
                 cur = text[..sel.end].char_indices().next_back().map_or(sel.start, |c| c.0);
             }
             _ => {}
+        }
+        // As in vim-vinegar: up to the folder this note is in.
+        if key == "-" && n.vim.mode == Mode::Normal {
+            self.run("folder", window, cx);
+            return true;
         }
         if key == "." && n.vim.mode == Mode::Normal {
             let keys = n.vim.repeat();
@@ -1120,13 +1147,12 @@ impl Tdx {
 
     fn note_head(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let n = self.n.note.as_ref().unwrap();
-        let b = |name: &'static str, cmd: &'static str, on: bool| div().id(cmd).p(px(5.)).when(on, |d| d.cursor_pointer().hover(|d| d.bg(k.hover))).when(!on, |d| d.opacity(0.3)).child(pix(name, 16.)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)));
+        let b = |name: &'static str, cmd: &'static str, on: bool| div().id(cmd).p(px(5.)).when(on, |d| d.cursor_pointer().hover(|d| d.bg(k.hover))).when(!on, |d| d.opacity(0.3)).child(self.cap(cmd, name, k)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)));
         let naming = self.edit == Some(Edit::File(n.path.clone()));
         let title = match n.path.strip_prefix(SEALED) {
             Some(id) => self.sealed_title(id).unwrap_or_default(),
             None => vault::stem(&n.path).to_string(),
         };
-        let dir = n.path.rsplit_once('/').map(|d| format!("{}  /", d.0.replace('/', "  /  ")));
         let mode = (self.lay.vim && !n.reading).then(|| match n.vim.mode {
             Mode::Normal => ("NORMAL", "blue"),
             Mode::Insert => ("INSERT", "green"),
@@ -1146,7 +1172,20 @@ impl Tdx {
             .border_color(k.rule)
             .child(b("back", "note-back", !self.n.back.is_empty()))
             .child(b("forward", "note-on", !self.n.fwd.is_empty()))
-            .children(dir.map(|d| div().pl_2().text_color(k.soft).flex_none().child(d)))
+            // Each folder on the way here can be opened to look around in.
+            .children((!n.path.starts_with(SEALED)).then(|| {
+                let dir = n.path.rsplit_once('/').map_or("", |d| d.0);
+                let step = |to: String, what: AnyElement| div().id(SharedString::from(format!("up-{to}"))).px(px(5.)).h(px(24.)).flex().items_center().cursor_pointer().hover(|d| d.bg(k.hover).text_color(k.ink)).child(what).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| t.open_pal(Pal::Folder(to.clone()), Some(e.position()), w, cx)));
+                let mut v = vec![step(String::new(), self.cap("folder", "folder", k)).tooltip(self.tip("folder")).into_any_element()];
+                let mut at = String::new();
+                for s in dir.split('/').filter(|s| !s.is_empty()) {
+                    at = if at.is_empty() { s.into() } else { format!("{at}/{s}") };
+                    v.push(div().text_color(k.faint).child("/").into_any_element());
+                    v.push(step(at.clone(), s.to_string().into_any_element()).into_any_element());
+                }
+                v.push(div().text_color(k.faint).child("/").into_any_element());
+                div().flex().items_center().flex_none().text_color(k.soft).children(v)
+            }))
             .child(if naming {
                 div().flex_1().child(Input::new(&self.input).appearance(false).bordered(false).h(px(26.))).into_any_element()
             } else {

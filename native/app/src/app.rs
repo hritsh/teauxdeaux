@@ -81,6 +81,8 @@ pub enum Pal {
     Category(String),
     Icon(String),
     Files,
+    /// Looking around in a folder of the vault; "" is the top.
+    Folder(String),
     /// Which model, and how hard it thinks: Pi's, or (true) Hermes'.
     Model(bool),
     Effort(bool),
@@ -221,6 +223,12 @@ pub struct Tdx {
     pub settings: Option<crate::settings::Settings>,
     pub sweep: Option<crate::sweep::Sweep>,
     pub slide: Option<(Instant, f32)>,
+    /// How wide each panel is meant to be, and its way there.
+    pub doors: [(f32, Option<(Instant, f32)>); 5],
+    pub doors_at: Option<View>,
+    /// ⌘ is being held, so buttons show their letter. The number tells one hold from the next.
+    pub hints: bool,
+    pub hold: u64,
     /// Added just now, by hand or by sync: these bounce in.
     pub born: HashSet<String>,
     pub toast: Option<(String, Instant)>,
@@ -371,6 +379,7 @@ impl Tdx {
                 t.look(cx);
                 t.vault_away(false, window, cx);
             } else {
+                (t.hints, t.hold) = (false, t.hold + 1);
                 t.note_away(true, window, cx);
                 t.vault_away(true, window, cx);
                 t.save_pad(cx);
@@ -404,7 +413,7 @@ impl Tdx {
             store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
             motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
-            slide: None, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
+            slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
@@ -413,6 +422,9 @@ impl Tdx {
         t.look(cx);
         t.label();
         t.minute(cx);
+        if t.lay.agent {
+            t.wake_mind(cx);
+        }
         t
     }
 
@@ -496,7 +508,7 @@ impl Tdx {
 
     /// Whether a card's category is switched on.
     pub fn lit(&self, id: &str) -> bool {
-        self.lay.hidden.is_empty() || self.b.item(id).is_none_or(|i| !self.lay.hidden.iter().any(|h| h == self.b.cat(i).map_or("none", |c| c.0)))
+        !self.lay.sifted() || self.b.item(id).is_none_or(|i| self.lay.shows(self.b.cat(i).map_or("none", |c| c.0)))
     }
 
     pub fn ink(&mut self, cx: &mut Context<Self>) -> Ink {
@@ -553,6 +565,53 @@ impl Tdx {
         }
         self.label();
         self.sift(cx);
+    }
+
+    /// How much of a panel shows. Opening and shutting springs; resizing follows the hand, and
+    /// another view starts with its panels in place.
+    pub fn door(&mut self, i: usize, want: f32, window: &mut Window, cx: &App) -> f32 {
+        let (was, way) = self.doors[i];
+        if want != was {
+            let now = was + self.moving(way, window, cx);
+            let spring = self.doors_at == Some(self.view) && (want == 0. || was == 0.);
+            self.doors[i] = (want, spring.then(|| (Instant::now(), now - want)));
+        }
+        (want + self.moving(self.doors[i].1, window, cx)).max(0.)
+    }
+
+    /// ⌘ went down or up. Held on its own for a moment, everything it opens shows its key.
+    pub fn held(&mut self, m: &Modifiers, cx: &mut Context<Self>) {
+        self.hold += 1;
+        if std::mem::take(&mut self.hints) {
+            cx.notify();
+        }
+        if !m.platform || m.shift || m.alt || m.control {
+            return;
+        }
+        let me = self.hold;
+        cx.spawn(async move |t, cx| {
+            cx.background_executor().timer(Duration::from_millis(320)).await;
+            t.update(cx, |t, cx| {
+                if t.hold == me {
+                    t.hints = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// An icon, or while ⌘ is held the key that does the same.
+    pub fn cap(&self, cmd: &str, icon: &str, k: Ink) -> AnyElement {
+        let own = crate::keys::of(cmd, &self.own);
+        match own.split_whitespace().find_map(|x| x.strip_prefix("cmd-")).filter(|_| self.hints) {
+            Some(x) => {
+                let t = x.replace("shift-", "⇧").to_uppercase();
+                div().h(px(16.)).min_w(px(16.)).px(px(3.)).flex_none().flex().items_center().justify_center().bg(k.today).text_color(black()).child(chicago(t).text_size(px(12.))).into_any_element()
+            }
+            None => crate::pix::pix(icon, 16.),
+        }
     }
 
     /// Points still to go for something that began at `t`, asking for another frame if any.
@@ -750,7 +809,7 @@ impl Tdx {
             self.pad.update(cx, |p, cx| p.set_value(rest, window, cx));
             self.pad_dirty = true;
             self.save_pad(cx);
-            let hidden = if self.lay.hidden.is_empty() { "" } else { ". Hidden categories stay hidden" };
+            let hidden = if !self.lay.sifted() { "" } else { ". Hidden categories stay hidden" };
             self.say(if n.len() == 1 { format!("Added{hidden}") } else { format!("Added {}{hidden}", n.len()) }, cx);
         }
     }
@@ -1039,7 +1098,9 @@ impl Tdx {
                 return cx.notify();
             }
             "reset-layout" => {
-                self.lay = Layout { hidden: self.lay.hidden.clone(), ..Layout::default() };
+                // Only where things are: what is chosen elsewhere stays chosen.
+                let d = Layout::default();
+                self.lay = Layout { left: d.left, right: d.right, bottom: d.bottom, left_w: d.left_w, right_w: d.right_w, bottom_h: d.bottom_h, split: d.split, side_w: d.side_w, agent_w: d.agent_w, day_w: d.day_w, ..self.lay.clone() };
                 self.lay.save();
                 return cx.notify();
             }
@@ -1052,6 +1113,7 @@ impl Tdx {
                 self.lay.agent = !self.lay.agent;
                 self.lay.save();
                 if self.lay.agent {
+                    self.wake_mind(cx);
                     self.pi_input.update(cx, |p, cx| p.focus(window, cx));
                 } else {
                     window.focus(&self.focus, cx);
@@ -1060,6 +1122,7 @@ impl Tdx {
             }
             "ask" => {
                 self.lay.agent = true;
+                self.wake_mind(cx);
                 self.pi_input.update(cx, |p, cx| p.focus(window, cx));
                 return cx.notify();
             }
@@ -1068,6 +1131,10 @@ impl Tdx {
                 self.ask_models(cx);
                 let h = self.lay.hermes;
                 return self.open_pal(if cmd == "agent-model" { Pal::Model(h) } else { Pal::Effort(h) }, None, window, cx);
+            }
+            "folder" => {
+                let d = self.folder();
+                return self.open_pal(Pal::Folder(d), None, window, cx);
             }
             "files" => return self.open_pal(Pal::Files, None, window, cx),
             "paste" => return self.paste(cx),
@@ -1442,10 +1509,13 @@ impl Tdx {
             Pal::Category(_) => "What is it about?",
             Pal::Icon(_) => "Icon",
             Pal::Files => "Go to a note",
+            Pal::Folder(_) => "Type to narrow, ↵ opens, ⌫ goes up",
             Pal::Model(_) => "Which model? Prices are for a million tokens",
             Pal::Effort(_) => "How hard should it think?",
         };
-        self.pal = Some(Palette { kind, sel: 0, at });
+        // The way up is listed first, but it is not what ↵ should mean.
+        let sel = matches!(&kind, Pal::Folder(d) if !d.is_empty()) as usize;
+        self.pal = Some(Palette { kind, sel, at });
         self.input.update(cx, |i, cx| {
             i.set_placeholder(hint, window, cx);
             i.set_value("", window, cx);

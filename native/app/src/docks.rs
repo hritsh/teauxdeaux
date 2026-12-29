@@ -102,7 +102,7 @@ impl Tdx {
             .border_b_1()
             .border_color(k.rule)
             .cursor_grab()
-            .child(pix(p.icon(), 16.))
+            .child(self.cap(match p { Panel::Inbox => "new-inbox", Panel::Pad => "pad", Panel::Lists => "" }, p.icon(), k))
             .child(chicago(p.name()))
             .when(n > 0, |d| d.child(div().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
             .child(div().flex_1())
@@ -211,11 +211,24 @@ impl Tdx {
         self.lay.save();
     }
 
+    /// Add a category to what is being looked at, or take it out. With none picked all show.
+    pub fn pick_cat(&mut self, id: &str) {
+        match self.lay.picked.iter().position(|p| p == id) {
+            Some(i) => {
+                self.lay.picked.remove(i);
+            }
+            None => {
+                self.lay.hidden.retain(|h| h != id);
+                self.lay.picked.push(id.into());
+            }
+        }
+        self.lay.save();
+    }
+
     /// Show one category alone, or everything again if it already is.
     pub fn only_cat(&mut self, id: &str) {
-        let all: Vec<String> = CATS.iter().map(|c| c.0.to_string()).chain(["none".to_string()]).filter(|c| c != id).collect();
-        let alone = all.iter().all(|c| self.lay.hidden.contains(c)) && !self.lay.hidden.iter().any(|h| h == id);
-        self.lay.hidden = if alone { vec![] } else { all };
+        self.lay.picked = if self.lay.picked == [id] { vec![] } else { vec![id.into()] };
+        self.lay.hidden.retain(|h| h != id);
         self.lay.save();
     }
 
@@ -226,7 +239,7 @@ impl Tdx {
         }
         let head = |s: &'static str| div().px_2().pt_3().pb_1().text_color(k.soft).child(chicago(s));
         let cats = CATS.iter().map(|c| (c.0, c.1, Some(c.2), c.3)).chain([("none", "Unsorted", None, "box")]).map(|(id, name, colour, icon)| {
-            let on = !self.lay.hidden.iter().any(|h| h == id);
+            let (on, picked) = (self.lay.shows(id), self.lay.picked.iter().any(|p| p == id));
             div()
                 .id(id)
                 .h(px(28.))
@@ -236,17 +249,18 @@ impl Tdx {
                 .gap_2()
                 .cursor_pointer()
                 .hover(|d| d.bg(k.hover))
+                .when(picked, |d| d.bg(k.hover).border_l_4().border_color(k.go))
                 .when(!on, |d| d.text_color(k.faint))
                 .child(tile(icon, colour, 20., k).when(!on, |d| d.opacity(0.3)))
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(div().text_size(px(12.)).text_color(k.soft).child(counts.get(id).map(|n| n.to_string()).unwrap_or_default()))
-                .child(div().id("eye").p(px(2.)).hover(|d| d.bg(k.rule)).child(pix(if on { "eye" } else { "eyeoff" }, 16.)).on_click(cx.listener(move |t, _, _, cx| {
+                .child(div().id("eye").p(px(2.)).hover(|d| d.bg(k.rule)).child(pix(if self.lay.hidden.iter().any(|h| h == id) { "eyeoff" } else { "eye" }, 16.)).on_click(cx.listener(move |t, _, _, cx| {
                     cx.stop_propagation();
                     t.toggle_cat(id);
                     cx.notify()
                 })))
                 .on_click(cx.listener(move |t, _, _, cx| {
-                    t.only_cat(id);
+                    t.pick_cat(id);
                     cx.notify()
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |_, e: &MouseDownEvent, w, cx| NativeMenu::new().menu("Show only this", run(format!("only:{id}"))).menu("Show / hide", run(format!("show:{id}"))).show(e.position, w, cx)))
@@ -298,9 +312,10 @@ impl Tdx {
                     .h_full()
                     .overflow_y_scroll()
                     .pb_4()
-                    .when(!self.lay.hidden.is_empty(), |d| {
-                        d.child(div().id("all").m_2().px_2().py_1().bg(k.today).text_color(black()).cursor_pointer().child(chicago("Some are hidden. Show all")).on_click(cx.listener(|t, _, _, cx| {
+                    .when(self.lay.sifted(), |d| {
+                        d.child(div().id("all").m_2().px_2().py_1().bg(k.today).text_color(black()).cursor_pointer().child(chicago(match self.lay.picked.len() { 0 => "Some are hidden. Show all".to_string(), n => format!("Showing {n}. Show all") })).on_click(cx.listener(|t, _, _, cx| {
                             t.lay.hidden.clear();
+                            t.lay.picked.clear();
                             t.lay.save();
                             cx.notify()
                         })))

@@ -85,6 +85,15 @@ impl Render for Tdx {
         for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
             (x as i32).hash(&mut h);
         }
+        // The Vault has the window to itself: no panels, no agent.
+        let alone = self.view == View::Vault;
+        let l = &self.lay;
+        let bottom = !l.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas;
+        let full = [l.side_w, l.left_w, l.right_w, l.agent_w, l.bottom_h];
+        let open = [l.sidebar, !l.left.is_empty(), !l.right.is_empty(), l.agent, bottom];
+        let wide: [f32; 5] = std::array::from_fn(|i| self.door(i, if open[i] && !alone { full[i] } else { 0. }, window, cx));
+        self.doors_at = Some(self.view);
+        wide.map(|w| w as i32).hash(&mut h);
         let frame = h.finish();
         self.motion.borrow_mut().snap = frame != self.frame;
         self.frame = frame;
@@ -107,8 +116,16 @@ impl Render for Tdx {
         };
         let rise = self.moving(self.toast.as_ref().map(|t| (t.1, 40.)), window, cx);
         let drop = self.panel_drag.get();
-        // The Vault has the window to itself: no panels, no agent.
-        let alone = self.view == View::Vault;
+        // A panel keeps its width and slides out from under the edge it sits on.
+        let slot = |i: usize, child: AnyElement| {
+            let d = div().relative().flex_none().overflow_hidden().bg(k.sheet);
+            let c = div().absolute().child(child);
+            match i {
+                4 => d.w_full().h(px(wide[i])).child(c.top_0().left_0().right_0().h(px(full[i])).flex().flex_col()),
+                0 | 1 => d.h_full().w(px(wide[i])).child(c.top_0().bottom_0().right_0().w(px(full[i])).flex()),
+                _ => d.h_full().w(px(wide[i])).child(c.top_0().bottom_0().left_0().w(px(full[i])).flex()),
+            }
+        };
         div()
             .id("root")
             .key_context(if normal { "Tdx Normal" } else { "Tdx" })
@@ -117,6 +134,14 @@ impl Render for Tdx {
             .on_action(cx.listener(|t, _: &crate::CloseWindow, _, cx| {
                 t.flush(cx);
                 cx.hide()
+            }))
+            .on_modifiers_changed(cx.listener(|t, e: &ModifiersChangedEvent, _, cx| t.held(&e.modifiers, cx)))
+            // A shortcut was meant, not a look at them.
+            .capture_key_down(cx.listener(|t, _, _, cx| {
+                t.hold += 1;
+                if std::mem::take(&mut t.hints) {
+                    cx.notify();
+                }
             }))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
@@ -136,8 +161,8 @@ impl Render for Tdx {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(self.lay.sidebar && !alone, |d| d.child(self.render_sidebar(k, window, cx)))
-                    .when(!self.lay.left.is_empty() && !alone, |d| d.child(self.render_dock(Side::Left, k, window, cx)))
+                    .when(wide[0] > 0.5, |d| d.child(slot(0, self.render_sidebar(k, window, cx))))
+                    .when(wide[1] > 0.5, |d| d.child(slot(1, self.render_dock(Side::Left, k, window, cx))))
                     .child(
                         div()
                             .flex_1()
@@ -147,11 +172,11 @@ impl Render for Tdx {
                             .flex()
                             .flex_col()
                             .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(Nudge(point(px(shift), px(0.)), div().size_full().child(main).into_any_element())))
-                            .when(!self.lay.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas && !alone, |d| d.child(self.render_dock(Side::Bottom, k, window, cx)))
+                            .when(wide[4] > 0.5, |d| d.child(slot(4, self.render_dock(Side::Bottom, k, window, cx))))
                             .when(drop, |d| d.children([Side::Left, Side::Right, Side::Bottom].map(|s| self.dock_target(s, k, cx)))),
                     )
-                    .when(!self.lay.right.is_empty() && !alone, |d| d.child(self.render_dock(Side::Right, k, window, cx)))
-                    .when(self.lay.agent && !alone, |d| d.child(self.render_agent(k, window, cx))),
+                    .when(wide[2] > 0.5, |d| d.child(slot(2, self.render_dock(Side::Right, k, window, cx))))
+                    .when(wide[3] > 0.5, |d| d.child(slot(3, self.render_agent(k, window, cx)))),
             )
             .children(self.render_detail(k, window, cx))
             .children(self.render_sweep(k, window, cx))
@@ -198,12 +223,12 @@ impl Tdx {
                 .cursor_pointer()
                 .when(on, |d| d.bg(k.go).text_color(k.on_go))
                 .when(!on, |d| d.text_color(grey).hover(|d| d.bg(rgb(0x2b2d34)).text_color(white())))
-                .child(pix(t.icon, 16.))
+                .child(self.cap(&format!("view-{i}"), t.icon, k))
                 .when(on || wide, |d| d.child(chicago(t.name)))
                 .on_click(cx.listener(move |t, _, window, cx| t.run(&format!("view-{i}"), window, cx)))
         };
         let icon = |name: &'static str, cmd: &'static str, on: bool| {
-            div().id(cmd).h_full().px(px(9.)).flex().items_center().cursor_pointer().when(on, |d| d.bg(rgb(0x3a3d46))).hover(|d| d.bg(rgb(0x2b2d34))).child(pix(name, 16.)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
+            div().id(cmd).h_full().px(px(9.)).flex().items_center().cursor_pointer().when(on, |d| d.bg(rgb(0x3a3d46))).hover(|d| d.bg(rgb(0x2b2d34))).child(self.cap(cmd, name, k)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
         };
         let timer = self.b.running.as_ref().and_then(|(id, _)| self.b.item(id).map(|i| (i.title.clone(), self.b.focus_ms(id))));
         let off = self.sync_note.as_ref().filter(|n| *n != "synced").cloned();

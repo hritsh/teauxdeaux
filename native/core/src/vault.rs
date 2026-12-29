@@ -272,6 +272,88 @@ pub fn link_at(text: &str, at: usize) -> Option<(String, bool)> {
     URL.find_iter(text).find(|m| m.start() <= at && at <= m.end()).map(|m| (m.as_str().to_string(), false))
 }
 
+/// A path as it is written in text: on disk (`/Users/…`, `~/…`), or something with a slash
+/// or a note's ending, which may be in the vault.
+static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?:~/|/Users/|/Applications/|/Volumes/)[^\s`"'<>|)\]]+|[\w.-]+/[^\s`"'<>|)\]]*|[\w.-]+\.(?:md|canvas)\b"#).unwrap());
+
+/// Whether what stands between backticks is a path rather than code.
+fn is_path(s: &str) -> bool {
+    let s = s.trim();
+    let disk = ["~/", "/Users/", "/Applications/", "/Volumes/"].iter().any(|p| s.starts_with(p));
+    !s.contains(['*', '$', '{', '(', '=', '"', '<', '|']) && !s.contains("//") && !s.contains(" /") && !s.contains("/ ") && (disk || (!s.starts_with(['/', '-']) && (s.contains('/') || s.ends_with(".md") || s.ends_with(".canvas"))))
+}
+
+/// The plain path the cursor is in. Between backticks it may have spaces.
+pub fn path_at(text: &str, at: usize) -> Option<String> {
+    let b = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = text[b..].lines().next()?;
+    let at = at - b;
+    let mut from = 0;
+    for (i, part) in line.split('`').enumerate() {
+        let r = from..from + part.len();
+        from = r.end + 1;
+        if i % 2 == 1 && r.start <= at && at <= r.end {
+            return is_path(part).then(|| part.trim().to_string());
+        }
+    }
+    PATH.find_iter(line).find(|m| m.start() <= at && at <= m.end()).map(|m| m.as_str().trim_end_matches(['.', ',', ':', ';']).trim().to_string())
+}
+
+/// What a written path is, given the folder it was written in.
+#[derive(Debug, PartialEq)]
+pub enum Place {
+    Note(String),
+    Folder(String),
+    /// Outside the vault.
+    Disk(PathBuf),
+}
+
+pub fn place(v: &Vault, files: &[File], path: &str, near: &str) -> Option<Place> {
+    let p = path.trim().trim_end_matches('/');
+    let full = match p.strip_prefix("~/") {
+        Some(r) => PathBuf::from(std::env::var_os("HOME")?).join(r),
+        None => PathBuf::from(p),
+    };
+    let rel = if full.is_absolute() {
+        match full.strip_prefix(&v.root) {
+            Ok(r) => r.to_string_lossy().into_owned(),
+            Err(_) => return full.exists().then_some(Place::Disk(full)),
+        }
+    } else {
+        p.trim_start_matches("./").to_string()
+    };
+    let beside = if near.is_empty() { rel.clone() } else { format!("{near}/{rel}") };
+    for r in [&beside, &rel] {
+        // Macs do not mind capitals in a path, so neither does this.
+        let same = |p: &str| p.get(..r.len()).is_some_and(|x| x.to_lowercase() == r.to_lowercase());
+        if let Some(f) = files.iter().find(|f| same(&f.path) && f.path[r.len()..].starts_with('/')) {
+            return Some(Place::Folder(f.path[..r.len()].into()));
+        }
+        if let Some(f) = files.iter().find(|f| f.path == *r || f.path.strip_suffix(".md") == Some(r)) {
+            return Some(Place::Note(f.path.clone()));
+        }
+    }
+    resolve(files, &rel).map(|f| Place::Note(f.path.clone()))
+}
+
+/// The folders and the files directly in `dir`, each by name.
+pub fn inside(files: &[File], dir: &str) -> (Vec<String>, Vec<String>) {
+    let (mut dirs, mut notes) = (std::collections::BTreeSet::new(), vec![]);
+    for f in files {
+        let Some(rest) = (if dir.is_empty() { Some(f.path.as_str()) } else { f.path.strip_prefix(dir).and_then(|r| r.strip_prefix('/')) }) else { continue };
+        match rest.split_once('/') {
+            Some((d, _)) => {
+                dirs.insert(d.to_string());
+            }
+            None => notes.push(f.path.clone()),
+        }
+    }
+    let mut dirs: Vec<String> = dirs.into_iter().collect();
+    dirs.sort_by_key(|d| d.to_lowercase());
+    notes.sort_by_key(|n| n.to_lowercase());
+    (dirs, notes)
+}
+
 fn versions(rel: &str) -> PathBuf {
     data_dir().join("versions").join(rel.replace('/', "∕"))
 }
@@ -348,6 +430,7 @@ pub fn to_markdown(files: &[File], text: &str) -> String {
         }
     })
     .into_owned();
+    static DISK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\s)((?:~|/Users|/Applications|/Volumes)/[^\s\[\]()<>*`]*[\w/])").unwrap());
     // Code is shown as it was written, whatever is in it.
     static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==(\S(?:[^=]*\S)?)==").unwrap());
     let mut fence: Option<String> = None;
@@ -364,12 +447,23 @@ pub fn to_markdown(files: &[File], text: &str) -> String {
             fence = Some(run);
             out.push_str(line);
         } else {
+            let mut linked = false;
             for (i, part) in line.split('`').enumerate() {
-                if i > 0 {
+                if i > 0 && !std::mem::take(&mut linked) {
                     out.push('`');
                 }
                 match i % 2 {
-                    0 => out.push_str(&MARK.replace_all(&wiki(part), "**$1**")),
+                    0 => {
+                        let t = wiki(part);
+                        let t = DISK.replace_all(&t, |c: &Captures| format!("{}[{}](path:{})", &c[1], &c[2], enc(&c[2])));
+                        out.push_str(&MARK.replace_all(&t, "**$1**"));
+                    }
+                    // A path in backticks can be clicked.
+                    _ if line.matches('`').count() % 2 == 0 && is_path(part) => {
+                        out.pop();
+                        out.push_str(&format!("[`{part}`](path:{})", enc(part.trim())));
+                        linked = true;
+                    }
                     _ => out.push_str(part),
                 }
             }
@@ -387,6 +481,28 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
         std::fs::create_dir_all(d.join("uni")).unwrap();
         Vault { root: d.canonicalize().unwrap() }
+    }
+
+    #[test]
+    fn written_paths_lead_somewhere() {
+        let f = |p: &str| File { path: p.into(), mtime: 0, size: 0 };
+        let files = [f("uni/signals/week 1.md"), f("uni/plan.md"), f("Home.md")];
+        let t = "see uni/plan.md, or `uni/signals/week 1.md` and ~/Documents/x.txt.";
+        let at = |s: &str| path_at(t, t.find(s).unwrap() + 2);
+        assert_eq!(at("uni/plan"), Some("uni/plan.md".into()));
+        assert_eq!(at("uni/signals"), Some("uni/signals/week 1.md".into()));
+        assert_eq!(at("~/Doc"), Some("~/Documents/x.txt".into()));
+        assert_eq!(path_at("nothing here", 3), None);
+        let v = v("p");
+        assert_eq!(place(&v, &files, "signals/", "uni"), Some(Place::Folder("uni/signals".into())));
+        assert_eq!(place(&v, &files, "uni/plan.md", "uni/signals"), Some(Place::Note("uni/plan.md".into())));
+        assert_eq!(place(&v, &files, &format!("{}/Home.md", v.root.display()), ""), Some(Place::Note("Home.md".into())));
+        assert_eq!(place(&v, &files, "Uni/Signals", ""), Some(Place::Folder("uni/signals".into())));
+        assert_eq!(to_markdown(&files, "at ~/a_b/c."), "at [~/a_b/c](path:~/a_b/c).");
+        assert_eq!(place(&v, &files, "/Users/nobody/none", ""), None);
+        assert_eq!(inside(&files, ""), (vec!["uni".to_string()], vec!["Home.md".to_string()]));
+        assert_eq!(inside(&files, "uni"), (vec!["signals".to_string()], vec!["uni/plan.md".to_string()]));
+        assert_eq!(to_markdown(&files, "in `uni/plan.md` and `a / b`"), "in [`uni/plan.md`](path:uni/plan.md) and `a / b`");
     }
 
     #[test]

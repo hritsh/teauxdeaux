@@ -17,6 +17,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ("palette", "cmd-k", "Commands and search", "Go"),
     ("palette-keys", "/ :", "", ""),
     ("files", "cmd-o", "Go to a note", "Go"),
+    ("folder", "cmd-shift-e -", "Look around in this folder", "Go"),
     ("today", "t", "Go to today", "Go"),
     ("view-0", "cmd-1", "Board", "Go"),
     ("view-1", "cmd-2", "Kanban", "Go"),
