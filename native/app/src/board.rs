@@ -513,7 +513,7 @@ impl Tdx {
     /// Commands that carry a value, such as `cat:buy`. True if this was one.
     pub fn run_menu(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((verb, arg)) = cmd.split_once(':') else { return false };
-        let id = self.detail.as_ref().map(|d| d.id.clone()).or(self.cur.item.clone());
+        let id = self.aimed();
         match verb {
             "panel" => {
                 let Some((p, to)) = arg.split_once('>') else { return true };

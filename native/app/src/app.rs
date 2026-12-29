@@ -1023,6 +1023,16 @@ impl Tdx {
         self.run(&r.0, window, cx);
     }
 
+    /// The task a command is about: the open one, else the selected one if it can be seen.
+    pub fn aimed(&self) -> Option<String> {
+        let seen = !matches!(self.view, View::Notes | View::Canvas | View::Vault) || match self.cur.ctype.as_str() {
+            TRAY => self.lay.shown(Panel::Inbox),
+            LIST | IMPORTANT => self.lay.shown(Panel::Lists),
+            _ => false,
+        };
+        self.detail.as_ref().map(|d| d.id.clone()).or_else(|| self.cur.item.clone().filter(|_| seen))
+    }
+
     pub fn run(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
         if cmd == "vault" {
             return self.vault_key(window, cx);
@@ -1042,9 +1052,13 @@ impl Tdx {
         if self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
             return;
         }
-        let item = self.detail.as_ref().map(|d| d.id.clone()).or(self.cur.item.clone());
+        let item = self.aimed();
         let it = item.as_ref().and_then(|i| self.b.item(i)).cloned();
         match cmd {
+            // Reaching for the text of a note that is being read: vim's i, a and o, and Enter.
+            "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| n.reading && n.page.is_none()) => return self.run("read", window, cx),
+            // With no list on screen to write in.
+            "new" if matches!(self.view, View::Notes | View::Canvas) && item.is_none() => return self.run("new-inbox", window, cx),
             "palette" => return self.open_pal(Pal::Commands, None, window, cx),
             "new" => {
                 let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
@@ -1357,6 +1371,30 @@ impl Tdx {
             i.set_value(text.to_string(), window, cx);
             i.focus(window, cx);
         });
+        // A field nobody draws would swallow every key. Two frames on, it must be on screen.
+        cx.on_next_frame(window, |_, window, cx| cx.on_next_frame(window, |t, window, cx| t.homeless(window, cx)));
+        cx.notify();
+    }
+
+    /// The field has no place in this view: open the task, or write in the inbox instead.
+    fn homeless(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_none() || !self.input.read(cx).focus_handle(cx).is_focused(window) || self.focus.contains_focused(window, cx) {
+            return;
+        }
+        let text = self.input.read(cx).value().to_string();
+        window.focus(&self.focus, cx);
+        match self.edit.take() {
+            Some(Edit::Rename(id)) if self.detail.is_none() => self.open(&id, window, cx),
+            Some(Edit::Sub(id)) if self.detail.is_none() => {
+                self.open(&id, window, cx);
+                self.begin(Edit::Sub(id), &text, window, cx);
+            }
+            Some(Edit::Add { ctype, .. }) if ctype != TRAY => {
+                self.lay.show(Panel::Inbox);
+                self.begin(Edit::Add { ctype: TRAY.into(), cid: INBOX.into() }, &text, window, cx);
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
