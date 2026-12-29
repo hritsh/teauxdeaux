@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{io::Read, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
+use std::{io::Read, sync::{Arc, Condvar, Mutex, PoisonError}, time::{Duration, Instant}};
 use tdx_core::{hub::{PAGE, SyncReq, SyncRes}, models, poke, reader, store::{Store, data_dir, new_id}, ticktick};
 use tiny_http::{Header, Method, Request, Response, Server};
 
@@ -16,7 +16,7 @@ struct Shared {
 
 impl Shared {
     fn bump(&self) {
-        *self.gen_.lock().unwrap() += 1;
+        *self.gen_.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         self.changed.notify_all();
     }
 }
@@ -67,7 +67,7 @@ fn ticktick_loop(sh: &Shared) {
     loop {
         let token = std::fs::read_to_string(data_dir().join("ticktick.token")).unwrap_or_default();
         if !token.trim().is_empty() {
-            let mut st = sh.store.lock().unwrap();
+            let mut st = sh.store.lock().unwrap_or_else(PoisonError::into_inner);
             let before = st.seq().unwrap_or(0);
             let r = tick(&mut st, &token);
             ticktick::last_error(&st, &r);
@@ -79,15 +79,15 @@ fn ticktick_loop(sh: &Shared) {
             if moved {
                 sh.bump();
             }
-            seen = *sh.gen_.lock().unwrap();
+            seen = *sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
         }
-        let g = sh.gen_.lock().unwrap();
+        let g = sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
         let (g, t) = sh.changed.wait_timeout_while(g, Duration::from_secs(180), |g| *g == seen).unwrap();
         seen = *g;
         drop(g);
         if !t.timed_out() {
             std::thread::sleep(Duration::from_secs(8)); // let a burst of edits finish
-            seen = *sh.gen_.lock().unwrap();
+            seen = *sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -221,7 +221,7 @@ fn read(req: &mut Request, max: u64) -> Result<Vec<u8>> {
 
 fn sync(sh: &Shared, body: &[u8]) -> Result<Value> {
     let r: SyncReq = serde_json::from_slice(body).context("bad sync request")?;
-    let mut st = sh.store.lock().unwrap();
+    let mut st = sh.store.lock().unwrap_or_else(PoisonError::into_inner);
     let n = st.apply(&r.changes)?;
     let (cursor, changes) = st.changes(r.since, false, Some(&r.node), PAGE)?;
     let more = st.seq()? > cursor;
@@ -240,7 +240,7 @@ fn capture(sh: &Shared, body: &[u8]) -> Result<Value> {
     anyhow::ensure!(!text.is_empty(), "no text");
     let id = v["id"].as_str().filter(|i| i.len() <= 80 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(String::from).unwrap_or_else(new_id);
     let source = v["source"].as_str().unwrap_or("hub");
-    let mut st = sh.store.lock().unwrap();
+    let mut st = sh.store.lock().unwrap_or_else(PoisonError::into_inner);
     let now = st.now_there();
     let ids = st.capture(&id, text, source, now)?;
     let items = ids
@@ -255,21 +255,21 @@ fn capture(sh: &Shared, body: &[u8]) -> Result<Value> {
 fn wait(sh: &Shared, since: i64) -> bool {
     let end = Instant::now() + Duration::from_secs(300);
     loop {
-        let g = *sh.gen_.lock().unwrap();
-        if sh.store.lock().unwrap().seq().unwrap_or(0) > since {
+        let g = *sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
+        if sh.store.lock().unwrap_or_else(PoisonError::into_inner).seq().unwrap_or(0) > since {
             return true;
         }
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return false;
         }
-        let lock = sh.gen_.lock().unwrap();
+        let lock = sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
         drop(sh.changed.wait_timeout_while(lock, left, |x| *x == g).unwrap());
     }
 }
 
 fn health(sh: &Shared) -> Result<Value> {
-    let st = sh.store.lock().unwrap();
+    let st = sh.store.lock().unwrap_or_else(PoisonError::into_inner);
     let n: i64 = st.conn.query_row("SELECT count(*) FROM item WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     Ok(json!({"ok": true, "items": n, "seq": st.seq()?, "ticktick": st.meta("ticktick").and_then(|t| serde_json::from_str::<Value>(&t).ok())}))
 }

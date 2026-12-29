@@ -30,15 +30,15 @@ macro_rules! re {
 re!(TAG, r"(?:^|\s)([#@][\p{L}\p{N}_-]+)");
 re!(FLAG, r"(?i)(?:^|\s)(!(?:urgent|important|urg|imp|both|u|i)|!\*|urg|imp)(?:$|[^\p{L}\p{N}])");
 re!(REL, r"(?i)\b(day after tomorrow|today|tonight|tomorrow|yesterday|tmr|tmw|td|tn|tm|yd)\b");
-re!(IN_N, r"(?i)\bin (\d+|a|an|one|two|three|four|five|six|seven) (day|week|month)s?\b");
+re!(IN_N, r"(?i)\bin ([0-9]+|a|an|one|two|three|four|five|six|seven) (day|week|month)s?\b");
 re!(WD, r"(?i)\b(next |this |on |coming )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)\b");
-re!(MD, r"(?i)\b(?:on )?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b");
-re!(DM, r"(?i)\b(?:on )?(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b");
-re!(NUMERIC, r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b");
+re!(MD, r"(?i)\b(?:on )?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+([0-9]{1,2})(?:st|nd|rd|th)?\b");
+re!(DM, r"(?i)\b(?:on )?([0-9]{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b");
+re!(NUMERIC, r"\b([0-9]{1,2})/([0-9]{1,2})(?:/([0-9]{2,4}))?\b");
 re!(PART, r"(?i)\b(this |tomorrow |tmr )?(morning|afternoon|evening|night)\b");
-re!(T12, r"(?i)\b(?:at\s+)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b");
-re!(T24, r"(?i)\b(?:at\s+)?(0\d|1[3-9]|2[0-3]):([0-5]\d)\b");
-re!(BARE, r"(?i)\b(?:at\s+(\d{1,2})(?::([0-5]\d))?|(\d{1,2}):([0-5]\d))\b");
+re!(T12, r"(?i)\b(?:at\s+)?([0-9]{1,2})(?::([0-5][0-9]))?\s*(am|pm)\b");
+re!(T24, r"(?i)\b(?:at\s+)?(0[0-9]|1[3-9]|2[0-3]):([0-5][0-9])\b");
+re!(BARE, r"(?i)\b(?:at\s+([0-9]{1,2})(?::([0-5][0-9]))?|([0-9]{1,2}):([0-5][0-9]))\b");
 
 enum Act {
     Tag(String),
@@ -56,9 +56,10 @@ struct Hit {
     act: Act,
 }
 
-fn month(name: &str) -> u32 {
+/// None for look-alike letters, which the patterns let through: "ſept" is not a month.
+fn month(name: &str) -> Option<u32> {
     let n = name.to_lowercase();
-    MONTHS.iter().position(|m| m[..3] == n[..3]).unwrap() as u32 + 1
+    MONTHS.iter().position(|m| n.get(..3) == Some(&m[..3])).map(|i| i as u32 + 1)
 }
 
 /// This year if the date is still ahead, otherwise next year.
@@ -122,7 +123,7 @@ pub fn parse(input: &str, now: NaiveDateTime) -> Parsed {
     for c in WD.captures_iter(input) {
         let m = c.get(0).unwrap();
         let name = c[2].to_lowercase();
-        let target = WEEKDAYS.iter().position(|w| w.starts_with(&name[..3])).unwrap() as i64;
+        let Some(target) = name.get(..3).and_then(|n| WEEKDAYS.iter().position(|w| w.starts_with(n))).map(|t| t as i64) else { continue };
         let mut delta = (target - today.weekday().num_days_from_sunday() as i64 + 7) % 7;
         if g(&c, 1).is_some_and(|q| q.trim().eq_ignore_ascii_case("next")) {
             delta += 7;
@@ -139,13 +140,13 @@ pub fn parse(input: &str, now: NaiveDateTime) -> Parsed {
         hit(m.start(), m.end(), 45, Act::Date(today + Duration::days(delta), None));
     }
     for c in MD.captures_iter(input) {
-        if let Some(d) = next_occurrence(today, month(&c[1]), c[2].parse().unwrap()) {
+        if let Some(d) = month(&c[1]).and_then(|m| next_occurrence(today, m, c[2].parse().ok()?)) {
             let m = c.get(0).unwrap();
             hit(m.start(), m.end(), 60, Act::Date(d, None));
         }
     }
     for c in DM.captures_iter(input) {
-        if let Some(d) = next_occurrence(today, month(&c[2]), c[1].parse().unwrap()) {
+        if let Some(d) = month(&c[2]).and_then(|m| next_occurrence(today, m, c[1].parse().ok()?)) {
             let m = c.get(0).unwrap();
             hit(m.start(), m.end(), 60, Act::Date(d, None));
         }
@@ -289,6 +290,20 @@ mod tests {
     // Thursday 2026-09-03, 10:00
     fn p(s: &str) -> Parsed {
         parse(s, NaiveDate::from_ymd_opt(2026, 9, 3).unwrap().and_hms_opt(10, 0, 0).unwrap())
+    }
+    /// Digits and letters from other scripts look right to a careless pattern. They must be
+    /// left as words, never stop the program: the hub reads whatever the watch heard.
+    #[test]
+    fn nothing_typed_can_stop_it() {
+        for s in ["at ١٠", "١/٢", "at ５pm", "１２:３０", "in ٣ days", "ſept 4", "4 auguſt", "ſat", "ſun at 5", "99/99/9999", "0/0", "at 99:59"] {
+            assert!(!p(&format!("call {s}")).title.is_empty(), "{s}");
+        }
+        let bits = ["at ", "in ", "٣", "５", "12", "/", ":", "pm", "am", " ", "ſ", "ep ", "at", "K", "🪁", "é", "next ", "tomorrow", "!", "#", "31 ", "feb", "days", "30"];
+        let mut n: u64 = 7;
+        for _ in 0..20_000 {
+            let s: String = (0..6).map(|_| { n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); bits[(n >> 33) as usize % bits.len()] }).collect();
+            p(&s);
+        }
     }
     fn date(s: &str) -> String {
         p(s).date.map(|d| d.to_string()).unwrap_or_default()
