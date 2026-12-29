@@ -1,8 +1,8 @@
 --[[raymarch
-name = "Teaux Today"
-description = "Show the to-do list for today."
-symbol = "calendar"
-output = "show"
+name = "bedroq Read Later"
+description = "Save the copied ChatGPT answer or Markdown to read later."
+symbol = "book"
+output = "notify"
 ]]
 local tdx = os.getenv("HOME") .. "/.local/bin/tdx"
 local function run(...)
@@ -10,4 +10,4 @@ local function run(...)
     if not out then error(err, 0) end
     return out ~= "" and out or "Done"
 end
-return run("list")
+return run("import", "clip")

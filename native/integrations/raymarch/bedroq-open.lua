@@ -1,6 +1,6 @@
 --[[raymarch
-name = "Teaux Open"
-description = "Open the teauxdeaux to-do list, on one task if named."
+name = "bedroq Open"
+description = "Open the bedroq, on one task if named."
 symbol = "checklist"
 argument = "task, or leave empty"
 output = "silent"

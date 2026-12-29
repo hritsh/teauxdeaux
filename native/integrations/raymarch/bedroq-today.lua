@@ -1,9 +1,8 @@
 --[[raymarch
-name = "Teaux Done"
-description = "Tick off a to-do task by name."
-symbol = "checkmark.circle"
-argument = "task"
-output = "notify"
+name = "bedroq Today"
+description = "Show the to-do list for today."
+symbol = "calendar"
+output = "show"
 ]]
 local tdx = os.getenv("HOME") .. "/.local/bin/tdx"
 local function run(...)
@@ -11,4 +10,4 @@ local function run(...)
     if not out then error(err, 0) end
     return out ~= "" and out or "Done"
 end
-return run("done", raymarch.query)
+return run("list")

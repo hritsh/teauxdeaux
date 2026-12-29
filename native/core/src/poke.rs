@@ -18,7 +18,7 @@ pub fn poke() {
 pub fn bar() {
     let bin = "/opt/homebrew/bin/sketchybar";
     if std::env::var_os("TDX_DIR").is_none() && std::path::Path::new(bin).exists() {
-        Command::new(bin).args(["--trigger", "teauxdeaux"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        Command::new(bin).args(["--trigger", "bedroq"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
     }
 }
 

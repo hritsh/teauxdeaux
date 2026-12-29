@@ -1,8 +1,8 @@
 --[[raymarch
-name = "Teaux Capture"
-description = "Dump several to-dos, ideas or notes at once and have them split."
-symbol = "text.badge.plus"
-argument = "say everything"
+name = "bedroq Add"
+description = "Add one to-do task. Understands dates, times, #lists and !urgent."
+symbol = "plus.circle"
+argument = "call mum tomorrow 4pm #personal"
 output = "notify"
 ]]
 local tdx = os.getenv("HOME") .. "/.local/bin/tdx"
@@ -11,4 +11,4 @@ local function run(...)
     if not out then error(err, 0) end
     return out ~= "" and out or "Done"
 end
-return run("capture", "--source", "raymarch", raymarch.query)
+return run("add", raymarch.query)

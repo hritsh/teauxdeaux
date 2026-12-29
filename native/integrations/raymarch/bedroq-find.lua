@@ -1,8 +1,8 @@
 --[[raymarch
-name = "Teaux Find"
+name = "bedroq Find"
 description = "Search all tasks, ideas, notes and saved documents."
 symbol = "magnifyingglass"
-argument = "Search teauxdeaux"
+argument = "Search bedroq"
 output = "search"
 ]]
 local tdx = os.getenv("HOME") .. "/.local/bin/tdx"

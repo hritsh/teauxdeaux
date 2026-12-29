@@ -1,5 +1,5 @@
 --[[raymarch
-name = "Teaux Start"
+name = "bedroq Start"
 description = "Start the focus timer on a task."
 symbol = "play.circle"
 argument = "task"

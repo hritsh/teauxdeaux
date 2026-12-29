@@ -1,5 +1,5 @@
 --[[raymarch
-name = "Teaux Stop"
+name = "bedroq Stop"
 description = "Stop the focus timer."
 symbol = "stop.circle"
 output = "notify"
