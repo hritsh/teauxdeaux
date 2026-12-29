@@ -1,6 +1,8 @@
 // bedroq-helper: the bridge to what only Apple's frameworks can do. Reads one JSON object
 // per line, answers one per line, and quits after a minute of silence. Nothing here uses
 // the network.
+import AppKit
+import EventKit
 import Foundation
 import FoundationModels
 import LocalAuthentication
@@ -40,12 +42,45 @@ func classify(_ title: String, _ more: String) async throws -> [String: Any] {
         \(categories.joined(separator: "\n"))
         Examples: "new charger cable" buy, cart. "pay fees bursar" money, bank. "email counselor" school, mail. "return package" errand, box. "wash bedsheets" home, washer. "finish the edit for the music video" media, camera. "vitamin d" health, pill. "asdf" none, box.
         """)
-    let r = try await session.respond(to: more.isEmpty ? title : "\(title)\n(notes: \(more.prefix(200)))", schema: GenerationSchema(root: root, dependencies: []), options: GenerationOptions(sampling: .greedy))
+    let r = try await session.respond(to: more.isEmpty ? title : "\(title)\n(notes: \(more.prefix(200)))", schema: GenerationSchema(root: root, dependencies: []), options: GenerationOptions(samplingMode: .greedy))
     return ["category": try r.content.value(String.self, forProperty: "category"), "icon": try r.content.value(String.self, forProperty: "icon")]
 }
 
-let model = NLContextualEmbedding(script: .latin)
-var loaded = false
+nonisolated(unsafe) let model = NLContextualEmbedding(script: .latin)
+nonisolated(unsafe) var loaded = false
+nonisolated(unsafe) let calendars = EKEventStore()
+
+/// The nearest of the app's own colours, so a neon Google calendar still fits in.
+func near(_ c: NSColor?) -> String {
+    guard let c = c?.usingColorSpace(.sRGB) else { return "slate" }
+    if c.saturationComponent < 0.2 { return "slate" }
+    let h = c.hueComponent * 360
+    let names: [(Double, String)] = [(0, "red"), (30, "orange"), (50, "yellow"), (125, "green"), (175, "teal"), (195, "cyan"), (215, "blue"), (265, "purple"), (325, "pink"), (360, "red")]
+    return names.min { abs($0.0 - h) < abs($1.0 - h) }!.1
+}
+
+func events(_ from: String, _ to: String) async throws -> [String: Any] {
+    guard try await calendars.requestFullAccessToEvents() else { return ["error": "Calendar access is off. Turn it on in System Settings, Privacy, Calendars."] }
+    let day = DateFormatter(), time = DateFormatter()
+    for f in [day, time] { f.locale = Locale(identifier: "en_US_POSIX") }
+    day.dateFormat = "yyyy-MM-dd"
+    time.dateFormat = "HH:mm"
+    guard let a = day.date(from: from), let b = day.date(from: to) else { return ["error": "bad dates"] }
+    let found = calendars.events(matching: calendars.predicateForEvents(withStart: a, end: b, calendars: nil))
+    return ["events": found.filter { $0.status != .canceled }.map { e -> [String: Any] in
+        let c = e.calendar!
+        let name = c.title.lowercased()
+        // An event that ends at midnight does not touch the day it ends on.
+        let end = max(e.startDate, e.endDate.addingTimeInterval(-1))
+        return [
+            "id": "\(e.calendarItemIdentifier)|\(day.string(from: e.startDate))", "title": e.title ?? "Busy",
+            "day": day.string(from: e.startDate), "last": day.string(from: end),
+            "at": e.isAllDay ? "" : time.string(from: e.startDate), "until": e.isAllDay ? "" : time.string(from: e.endDate),
+            "calendar": c.title, "quiet": c.type == .birthday || e.birthdayContactIdentifier != nil || name.contains("holiday") || name.contains("birthday"),
+            "color": near(c.color), "place": e.location ?? "", "url": e.url?.absoluteString ?? "",
+        ]
+    }]
+}
 
 func embed(_ texts: [String]) async throws -> [String: Any] {
     guard let model else { return ["error": "no embedding model"] }
@@ -96,6 +131,7 @@ while let line = readLine() {
         case "classify":
             if #available(macOS 26, *) { reply(try await classify(s("title"), s("more"))) } else { reply(["error": "needs macOS 26"]) }
         case "embed": reply(try await embed(q["texts"] as? [String] ?? []))
+        case "events": reply(try await events(s("from"), s("to")))
         case "auth": reply(await auth(s("why")))
         default: reply(["error": "unknown op"])
         }
