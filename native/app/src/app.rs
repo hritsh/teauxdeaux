@@ -477,7 +477,7 @@ impl Tdx {
 
     fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
-        self.catch_key(k, cx) || self.pal.is_none() && (bare && self.sweep_key(&k.key, cx) || self.canvas_key(k, window, cx) || self.page_key(k, window, cx) || self.note_key(k, window, cx))
+        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (bare && self.sweep_key(&k.key, cx) || self.canvas_key(k, window, cx) || self.page_key(k, window, cx) || self.note_key(k, window, cx))
     }
 
     /// Ask the search for what is typed in the palette.
@@ -1026,6 +1026,15 @@ impl Tdx {
     pub fn run(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
         if cmd == "vault" {
             return self.vault_key(window, cx);
+        }
+        // Settings cover everything: a letter must not act on a task nobody can see, and
+        // going somewhere closes them.
+        if self.settings.is_some() && !["settings", "help", "changelog", "reset-layout", "sync"].contains(&cmd) {
+            let group = keys::KEYS.iter().find(|k| k.0 == cmd).map_or("", |k| k.3);
+            if matches!(group, "Task" | "Move") || ["down", "up", "left", "right", "first", "last", "region", "undo", "redo", "paste"].contains(&cmd) {
+                return;
+            }
+            self.close_settings(cx);
         }
         if self.view == View::Vault && self.run_vault(cmd, window, cx) {
             return;

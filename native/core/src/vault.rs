@@ -433,9 +433,18 @@ pub fn to_markdown(files: &[File], text: &str) -> String {
     static DISK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\s)((?:~|/Users|/Applications|/Volumes)/[^\s\[\]()<>*`]*[\w/])").unwrap());
     // Code is shown as it was written, whatever is in it.
     static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==(\S(?:[^=]*\S)?)==").unwrap());
+    // Obsidian's callouts: `> [!tip] Title` is a quote with a bold title.
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(\s*(?:>\s*)+)\[!([\w-]+)\][+-]?[ \t]*(.*)$").unwrap());
     let mut fence: Option<String> = None;
     let mut out = String::with_capacity(body.len() + 64);
     for line in body.split_inclusive('\n') {
+        let named = (fence.is_none() && line.contains("[!")).then(|| CALL.replace(line, |c: &Captures| {
+            let kind = c[2].replace('-', " ").to_lowercase();
+            let kind = kind[..1].to_uppercase() + &kind[1..];
+            // The blank quoted line keeps the title apart from what follows.
+            if c[3].trim().is_empty() { format!("{0}**{kind}**\n{0}", &c[1]) } else { format!("{0}**{kind}: {1}**\n{0}", &c[1], c[3].trim()) }
+        }));
+        let line = named.as_deref().unwrap_or(line);
         let t = line.trim_start();
         let run: String = t.chars().take_while(|c| *c == '`' || *c == '~').collect();
         if let Some(f) = &fence {
@@ -498,6 +507,8 @@ mod tests {
         assert_eq!(place(&v, &files, "uni/plan.md", "uni/signals"), Some(Place::Note("uni/plan.md".into())));
         assert_eq!(place(&v, &files, &format!("{}/Home.md", v.root.display()), ""), Some(Place::Note("Home.md".into())));
         assert_eq!(place(&v, &files, "Uni/Signals", ""), Some(Place::Folder("uni/signals".into())));
+        assert_eq!(to_markdown(&files, "> [!tip] Wind\n> flies"), "> **Tip: Wind**\n> \n> flies");
+        assert_eq!(to_markdown(&files, "```\n> [!tip] a\n```"), "```\n> [!tip] a\n```");
         assert_eq!(to_markdown(&files, "at ~/a_b/c."), "at [~/a_b/c](path:~/a_b/c).");
         assert_eq!(place(&v, &files, "/Users/nobody/none", ""), None);
         assert_eq!(inside(&files, ""), (vec!["uni".to_string()], vec!["Home.md".to_string()]));
