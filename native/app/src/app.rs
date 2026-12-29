@@ -334,12 +334,19 @@ impl Tdx {
             async {}
         })
         .detach();
-        // Closing the window drops the editors, so this is the last moment to read them.
+        // Closing only hides it, so the next ⌥E shows it at once, as it was.
         let me = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             me.update(cx, |t, cx| t.flush(cx)).ok();
-            true
+            cx.hide();
+            false
         });
+        cx.observe_window_bounds(window, |t, window, _| {
+            if let WindowBounds::Windowed(b) = window.window_bounds() {
+                t.lay.window = Some([b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from));
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |t, window, cx| {
             if window.is_window_active() {
                 t.note_away(false, window, cx);
@@ -629,6 +636,11 @@ impl Tdx {
         // TickTick puts its tasks on a calendar too. The ones already here as tasks are not shown twice.
         let twin = |e: &Event| e.calendar.contains("TickTick") && self.b.items.values().any(|i| i.is_task() && i.title.trim() == e.title.trim());
         let v: Vec<Event> = self.all_events.iter().filter(|e| !self.lay.cals_off.contains(&e.cal) && !twin(e)).cloned().collect();
+        // A birthday both in Contacts and on a calendar is one birthday.
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let loud: HashSet<(String, String)> = v.iter().filter(|e| !e.quiet).map(|e| (e.day.clone(), plain(&e.title))).collect();
+        let mut v = v;
+        v.retain(|e| !e.quiet || !loud.contains(&(e.day.clone(), plain(&e.title))));
         if v != self.events {
             self.events = v;
         }

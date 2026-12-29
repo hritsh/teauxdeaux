@@ -14,6 +14,8 @@ pub struct Note {
     base: String,
     pub ed: Entity<EditorState>,
     marks: TextDecorationCollection,
+    /// Vim's block cursor and what is drawn for it now.
+    spot: (TextDecorationCollection, Vec<TextDecoration>),
     dirty: bool,
     /// What the file says now, when both sides changed the same lines.
     clash: Option<String>,
@@ -208,8 +210,10 @@ impl Tdx {
         .detach();
         let k = Ink::of(cx).accent(self.tab().go.0, self.tab().go.1, self.tab().go.2);
         let marks = ed.update(cx, |e, cx| e.create_decorations_collection(styles(&text, k), cx));
+        let spot = (ed.update(cx, |e, cx| e.create_decorations_collection(vec![], cx)), vec![]);
+        cx.observe(&ed, |t, _, cx| t.spot(cx)).detach();
         let page = crate::views::Page::open(path, &text);
-        self.n.note = Some(Note { path: path.into(), ed, marks, dirty: false, clash: None, reading: self.lay.reading && !text.trim().is_empty() || page.is_some(), private, links: vec![], vim: Vim::default(), at: 0, md: None, page, base: text });
+        self.n.note = Some(Note { path: path.into(), ed, marks, spot, dirty: false, clash: None, reading: self.lay.reading && !text.trim().is_empty() || page.is_some(), private, links: vec![], vim: Vim::default(), at: 0, md: None, page, base: text });
         self.load_page(cx);
         let mut d = path;
         while let Some((up, _)) = d.rsplit_once('/') {
@@ -382,6 +386,7 @@ impl Tdx {
     /// The app or window is going away: everything still unsaved goes to disk now. A note
     /// changed at the same spot elsewhere is kept beside the other one.
     pub fn flush(&mut self, cx: &mut Context<Self>) {
+        self.lay.save();
         self.save_pad(cx);
         self.save_detail(cx);
         self.save_canvas(cx);
@@ -712,6 +717,26 @@ impl Tdx {
             let r = e.selected_range();
             if self.lay.vim && !r.is_empty() { r.start } else { e.cursor() }
         })
+    }
+
+    /// Draw the block cursor and the visual selection. The editor's own selection is only drawn
+    /// in the front window, and too faintly to be a cursor.
+    fn spot(&mut self, cx: &mut Context<Self>) {
+        let g = self.tab().go;
+        let k = Ink::of(cx).accent(g.0, g.1, g.2);
+        let vim = self.lay.vim;
+        let Some(n) = &mut self.n.note else { return };
+        let r = n.ed.read(cx).selected_range();
+        let v = match n.vim.mode {
+            _ if !vim || r.is_empty() => vec![],
+            Mode::Normal if n.ed.read(cx).value().get(r.clone()).is_some_and(|s| s.chars().count() == 1) => vec![TextDecoration::new(r, HighlightStyle { color: Some(k.on_go), background_color: Some(k.go), ..Default::default() })],
+            Mode::Visual | Mode::Line => vec![TextDecoration::new(r, HighlightStyle { background_color: Some(k.go.opacity(0.3)), ..Default::default() })],
+            _ => vec![],
+        };
+        if n.spot.1.len() != v.len() || n.spot.1.iter().zip(&v).any(|(a, b)| a.range != b.range || a.style != b.style) {
+            n.spot.1 = v.clone();
+            n.spot.0.set(v, cx);
+        }
     }
 
     /// Show the block cursor of vim's normal mode as a selected letter.

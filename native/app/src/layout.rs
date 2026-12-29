@@ -61,6 +61,8 @@ pub struct Layout {
     /// Notes open for reading instead of editing.
     pub reading: bool,
     pub vim: bool,
+    /// Where the window was: x, y, width, height.
+    pub window: Option<[f32; 4]>,
 }
 
 impl Default for Layout {
@@ -84,6 +86,7 @@ impl Default for Layout {
             haptics: true,
             reading: false,
             vim: obsidian_vim(),
+            window: None,
         }
     }
 }

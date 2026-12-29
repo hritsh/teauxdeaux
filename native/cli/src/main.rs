@@ -284,6 +284,8 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             let msg = if words.is_empty() { "show".into() } else { format!("open {}", one(s)?) };
             for n in 0..40 {
                 if poke::tell_app(&msg) {
+                    // Only Launch Services may bring another app to the front.
+                    std::process::Command::new("/usr/bin/open").args(["-b", "com.hritish.bedroq"]).status().ok();
                     return Ok(Value::Null);
                 }
                 if n == 0 {

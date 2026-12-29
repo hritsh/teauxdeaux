@@ -193,12 +193,19 @@ fn pass(req: Request, r: ureq::Response) -> std::io::Result<()> {
     use std::io::Write;
     let kind = r.content_type().to_string();
     let (mut from, mut to) = (r.into_reader(), req.into_writer());
-    write!(to, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+    write!(to, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nTransfer-Encoding: chunked\r\n\r\n")?;
     let mut b = [0; 4096];
     loop {
         match from.read(&mut b)? {
-            0 => return to.flush(),
-            n => to.write_all(&b[..n])?,
+            0 => {
+                to.write_all(b"0\r\n\r\n")?;
+                return to.flush();
+            }
+            n => {
+                write!(to, "{n:x}\r\n")?;
+                to.write_all(&b[..n])?;
+                to.write_all(b"\r\n")?;
+            }
         }
         to.flush()?;
     }

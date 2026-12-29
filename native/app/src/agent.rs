@@ -127,7 +127,9 @@ impl Tdx {
             let r = hub.stream("/hermes/v1/chat/completions", json!({"model": "hermes-agent", "stream": true, "messages": m}), |l| {
                 if let Some(e) = l.strip_prefix("event: ") {
                     event = e.into();
-                } else if let Some(d) = l.strip_prefix("data: ").filter(|d| *d != "[DONE]") {
+                } else if l == "data: [DONE]" {
+                    return false;
+                } else if let Some(d) = l.strip_prefix("data: ") {
                     let v: Value = serde_json::from_str(d).unwrap_or_default();
                     let say = if event == "hermes.tool.progress" {
                         (v["status"] != "completed").then(|| Say::Tool(run, v["label"].as_str().or(v["tool"].as_str()).unwrap_or("a tool").chars().take(90).collect()))

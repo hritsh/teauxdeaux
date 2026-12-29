@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build bedroq.app: the app, the `tdx` command and the Swift helper, signed on this Mac.
+# `sh bundle.sh install` also puts it in Applications and starts it again.
 # FEATURES=driver-in-release sh bundle.sh makes one that can be driven from stdin, for testing.
 set -eu
 cd "$(dirname "$0")"
@@ -32,3 +33,13 @@ sign="${SIGN:-PopChat Local Signing}"
 codesign -f -s "$sign" "$app/MacOS/tdx" "$app/MacOS/bedroq-helper"
 codesign -f -s "$sign" bedroq.app
 echo "built $(pwd)/bedroq.app"
+if [ "${1:-}" = install ]; then
+	osascript -e 'tell application id "com.hritish.bedroq" to quit' 2>/dev/null || true
+	while pgrep -qf /Applications/bedroq.app/Contents/MacOS/bedroq$; do sleep 0.2; done
+	rm -rf /Applications/bedroq.app
+	ditto bedroq.app /Applications/bedroq.app
+	ln -sfn /Applications/bedroq.app/Contents/MacOS/tdx ~/.local/bin/tdx
+	ln -sfn /Applications/bedroq.app/Contents/MacOS/tdx ~/.local/bin/bedroq
+	open -g /Applications/bedroq.app
+	echo installed
+fi

@@ -111,9 +111,9 @@ impl Render for Tdx {
             .key_context(if normal { "Tdx Normal" } else { "Tdx" })
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_run))
-            .on_action(cx.listener(|t, _: &crate::CloseWindow, window, cx| {
+            .on_action(cx.listener(|t, _: &crate::CloseWindow, _, cx| {
                 t.flush(cx);
-                window.remove_window()
+                cx.hide()
             }))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {

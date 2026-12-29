@@ -61,8 +61,11 @@ fn main() {
 actions!(tdx, [Quit, CloseWindow, Hide, Minimise]);
 
 fn open(cx: &mut App) {
+    let was = layout::Layout::load().window.map(|[x, y, w, h]| Bounds { origin: point(px(x), px(y)), size: size(px(w.max(720.)), px(h.max(480.))) });
+    // Only if some screen still has its middle; the display it was on may be gone.
+    let was = was.filter(|b| cx.displays().iter().any(|d| d.bounds().contains(&b.center())));
     let o = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1320.), px(840.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(was.unwrap_or_else(|| Bounds::centered(None, size(px(1320.), px(840.)), cx)))),
         titlebar: Some(TitlebarOptions { title: Some(APP.into()), appears_transparent: true, traffic_light_position: Some(point(px(12.), px(12.))) }),
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
