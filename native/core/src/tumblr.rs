@@ -21,6 +21,10 @@ struct Pass {
 /// The blog, the app's key, and for a private blog its secret and the refresh token. All of it
 /// lives in the Keychain, the name too: a private blog's name is private.
 fn stored() -> Result<Vec<String>> {
+    // A copy with made-up data must never pull the real blog into it.
+    if std::env::var_os("TDX_DIR").is_some() {
+        bail!("no blog in a test copy");
+    }
     let o = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", SERVICE, "-w"]).output()?;
     let v: Vec<String> = String::from_utf8_lossy(&o.stdout).trim().split('|').map(String::from).collect();
     if v.len() < 2 {
