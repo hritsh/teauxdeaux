@@ -178,6 +178,19 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Pictures as small as they can be without looking worse: at most 2400 points on the long
+/// side, WebP at high quality. GIFs (they move) and anything that would grow are left alone.
+pub fn shrink(bytes: &[u8]) -> Vec<u8> {
+    if !matches!(sniff(bytes), Some("png" | "jpg")) || bytes.len() < 60_000 {
+        return bytes.into();
+    }
+    let Ok(img) = image::load_from_memory(bytes) else { return bytes.into() };
+    let img = if img.width().max(img.height()) > 2400 { img.resize(2400, 2400, image::imageops::FilterType::Triangle) } else { img };
+    let rgba = img.to_rgba8();
+    let out = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height()).encode(86.).to_vec();
+    if out.is_empty() || out.len() >= bytes.len() { bytes.into() } else { out }
+}
+
 /// Store image bytes under their hash. Same picture twice costs nothing.
 pub fn save_blob(bytes: &[u8]) -> Result<String> {
     let Some(ext) = sniff(bytes) else { bail!("not a PNG, JPEG, GIF or WebP") };
@@ -315,6 +328,18 @@ mod tests {
     fn html_scripts_do_not_survive() {
         let md = from_html("<h2>T</h2><script>alert(1)</script><p>a <b>b</b></p><table><tr><th>x</th></tr><tr><td>1</td></tr></table>").unwrap();
         assert!(md.contains("## T") && md.contains("**b**") && !md.contains("alert"));
+    }
+
+    #[test]
+    fn big_pictures_shrink_and_small_ones_are_left_alone() {
+        let img = image::RgbImage::from_fn(3000, 1200, |x, y| image::Rgb([(x * 7 % 251) as u8, (y * 13 % 241) as u8, ((x * y) % 239) as u8]));
+        let mut png = std::io::Cursor::new(vec![]);
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let out = shrink(png.get_ref());
+        assert_eq!(sniff(&out), Some("webp"));
+        assert!(out.len() < png.get_ref().len());
+        assert_eq!(image::load_from_memory(&out).unwrap().width(), 2400);
+        assert_eq!(shrink(&[0xff, 0xd8, 0xff, 1]), [0xff, 0xd8, 0xff, 1]);
     }
 
     #[test]

@@ -16,6 +16,38 @@ pub const TRAY: &str = "tray";
 pub const INBOX: &str = "inbox";
 pub const COLORS: [&str; 7] = ["amber", "sky", "mint", "violet", "pink", "orange", "lime"];
 
+/// What a thing is about. Fixed and short on purpose: the on-device model picks from this
+/// list, every category has one colour everywhere, and nobody has to maintain it.
+/// (id, name, colour, icon, what the model is told)
+pub const CATS: [(&str, &str, &str, &str, &str); 11] = [
+    ("buy", "Buy", "yellow", "cart", "something to buy, order or return"),
+    ("errand", "Errands", "orange", "pin", "a place to go, a pickup, a form, paperwork, an appointment"),
+    ("school", "School", "blue", "grad", "classes, exams, homework, professors, advisors, university"),
+    ("work", "Work", "slate", "briefcase", "jobs, applications, interviews, clients, meetings"),
+    ("code", "Code", "cyan", "terminal", "programming, servers, apps, devices, side projects"),
+    ("money", "Money", "green", "dollar", "bills, fees, banks, rent, refunds, taxes"),
+    ("health", "Health", "red", "heart", "doctor, medicine, supplements, gym, sleep"),
+    ("people", "People", "pink", "chat", "calling, messaging or meeting someone"),
+    ("media", "Media", "purple", "play", "watching, reading, listening, music, video editing, posting"),
+    ("home", "Home", "teal", "home", "cleaning, laundry, cooking, repairs, the house"),
+    ("idea", "Ideas", "purple", "bulb", "a thought or something to make someday"),
+];
+
+/// How much of a day a floating card must cover before that day counts as its own.
+const COVER: f64 = 0.25;
+
+/// The days a floating card belongs to, as (first day, how many), from its left edge and
+/// width measured in days. A sliver over the line does not count; a small card belongs to
+/// the day its middle is in.
+pub fn cover(x: f64, w: f64) -> (i64, i64) {
+    let on = |d: i64| (x + w).min(d as f64 + 1.) - x.max(d as f64) >= COVER;
+    let (a, b) = (x.floor() as i64, (x + w).ceil() as i64);
+    match ((a..b).find(|d| on(*d)), (a..b).rev().find(|d| on(*d))) {
+        (Some(f), Some(l)) => (f, (l - f + 1).clamp(1, 60)),
+        _ => ((x + w / 2.).floor() as i64, 1),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Item {
     pub id: String,
@@ -41,6 +73,10 @@ pub struct Item {
     pub source_url: Option<String>,
     pub image: Option<String>,
     pub private: bool,
+    pub category: Option<String>,
+    pub icon: Option<String>,
+    /// The category was guessed, not chosen.
+    pub auto: bool,
     pub read_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -89,6 +125,8 @@ pub struct Placement {
     pub ord: String,
     pub span: i64,
     pub free: bool,
+    /// For a floating card: left edge and width in days (so zooming or another screen never
+    /// moves it), top and height in points.
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -169,6 +207,9 @@ fn item_row(r: &Row) -> rusqlite::Result<Item> {
         source_url: r.get("source_url")?,
         image: r.get("image")?,
         private: flag(r, "private")?,
+        category: r.get("category")?,
+        icon: r.get("icon")?,
+        auto: flag(r, "auto")?,
         read_at: r.get("read_at")?,
         created_at: r.get::<_, Option<i64>>("created_at")?.unwrap_or(0),
         updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),
@@ -184,9 +225,10 @@ fn place_row(r: &Row) -> rusqlite::Result<Placement> {
         ord: text(r, "ord")?,
         span: r.get::<_, Option<i64>>("span")?.unwrap_or(1).max(1),
         free: flag(r, "free")?,
-        x: num(r, "x")?,
+        // Before days, these were points on a 220-point day.
+        x: r.get::<_, Option<f64>>("fx")?.unwrap_or(num(r, "x")? / 220.),
         y: num(r, "y")?,
-        w: num(r, "w")?,
+        w: r.get::<_, Option<f64>>("fw")?.unwrap_or(num(r, "w")? / 220.),
         h: num(r, "h")?,
     })
 }
@@ -292,6 +334,24 @@ impl Board {
     /// The card's own colour, else the first list that colours whole cards.
     pub fn color(&self, item: &Item) -> Option<String> {
         item.color.clone().or_else(|| self.tags(&item.id).iter().find(|l| !l.tag_scope && l.color.is_some())?.color.clone())
+    }
+
+    pub fn cat(&self, i: &Item) -> Option<&'static (&'static str, &'static str, &'static str, &'static str, &'static str)> {
+        i.category.as_ref().and_then(|c| CATS.iter().find(|x| x.0 == c)).or_else(|| (i.kind == "idea").then(|| &CATS[10]))
+    }
+
+    /// Open tasks nobody has touched for two weeks that are not waiting for a future day,
+    /// oldest first.
+    pub fn quiet(&self, today: &str) -> Vec<&Item> {
+        let old = now_ms() - 14 * 86_400_000;
+        let mut v: Vec<&Item> = self
+            .items
+            .values()
+            .filter(|i| i.is_task() && i.open() && i.parent_id.is_none() && i.updated_at.max(i.created_at) < old)
+            .filter(|i| i.due_date.as_deref().is_none_or(|d| d <= today) && self.running.as_ref().is_none_or(|r| r.0 != i.id))
+            .collect();
+        v.sort_by_key(|i| (i.created_at, i.id.clone()));
+        v
     }
 
     pub fn placed(&self, item: &str, ctype: &str) -> Option<&Placement> {
@@ -463,7 +523,7 @@ impl Store {
             if ctype == DAY {
                 for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == DAY && p.cid != cid) {
                     // A stretched or free card keeps its shape when it changes day.
-                    keep.extend([("span", json!(p.span)), ("free", json!(p.free)), ("x", json!(p.x)), ("y", json!(p.y)), ("w", json!(p.w)), ("h", json!(p.h))]);
+                    keep.extend([("span", json!(p.span)), ("free", json!(p.free)), ("fx", json!(p.x)), ("y", json!(p.y)), ("fw", json!(p.w)), ("h", json!(p.h))]);
                     s.lift(&p.id)?;
                 }
                 let since = s.str("item", item, "overdue_since")?;
@@ -557,15 +617,53 @@ impl Store {
         self.batch("stretch", |s| s.write("placement", &place_id(item, DAY, day), &[("span", json!(span.clamp(1, 60)))]))
     }
 
-    /// Lift a day card off the grid (or back on), at a position relative to its day.
+    /// Lift a day card off the grid (or back on). `x` and `w` are in days from `day`.
     pub fn set_free(&mut self, item: &str, day: &str, rect: Option<(f64, f64, f64, f64)>) -> Result<()> {
         self.batch("move", |s| {
             let id = place_id(item, DAY, day);
             match rect {
-                Some((x, y, w, h)) => s.write("placement", &id, &[("free", json!(1)), ("x", json!(x)), ("y", json!(y)), ("w", json!(w)), ("h", json!(h))]),
+                Some((x, y, w, h)) => s.write("placement", &id, &[("free", json!(1)), ("fx", json!(x)), ("y", json!(y)), ("fw", json!(w)), ("h", json!(h))]),
                 None => s.write("placement", &id, &[("free", json!(0))]),
             }
         })
+    }
+
+    /// Put a card anywhere on the timeline: `x` and `w` in days from `origin`. The days under
+    /// it become its dates, so where you drop it is when it is.
+    pub fn float(&mut self, item: &str, from: Option<(&str, &str)>, origin: &str, rect: (f64, f64, f64, f64)) -> Result<String> {
+        let (x, y, w, h) = rect;
+        let (first, span) = cover(x, w);
+        let day = (origin.parse::<NaiveDate>()? + chrono::Duration::days(first)).to_string();
+        self.batch("move", |s| {
+            s.drop_on(item, from, (DAY, &day), None)?;
+            s.set_free(item, &day, Some((x - first as f64, y.max(0.), w.max(0.1), h.max(24.))))?;
+            s.set_span(item, &day, span)?;
+            Ok(day.clone())
+        })
+    }
+
+    // ---- what a thing is about ----------------------------------------------------------
+
+    /// A category picked by hand. The model never touches it again.
+    pub fn set_category(&mut self, item: &str, cat: Option<&str>) -> Result<()> {
+        if cat.is_some_and(|c| !CATS.iter().any(|x| x.0 == c)) {
+            bail!("unknown category");
+        }
+        self.batch("category", |s| s.touch(item, &[("category", json!(cat.unwrap_or("none"))), ("icon", Value::Null), ("auto", json!(0))]))
+    }
+
+    /// A guess from the on-device model. Only fills a gap, and is not an undo step or an edit.
+    pub fn guess(&mut self, item: &str, cat: &str, icon: Option<&str>) -> Result<bool> {
+        if !CATS.iter().any(|x| x.0 == cat) || !self.get("item", item, "category")?.is_null() {
+            return Ok(false);
+        }
+        self.batch("", |s| s.write("item", item, &[("category", json!(cat)), ("icon", json!(icon)), ("auto", json!(1))]))?;
+        Ok(true)
+    }
+
+    /// "Still want this": resets the clock that makes a task count as gone quiet.
+    pub fn keep(&mut self, item: &str) -> Result<()> {
+        self.batch("keep", |s| s.touch(item, &[]))
     }
 
     pub fn set_flags(&mut self, item: &str, urgent: bool, important: bool) -> Result<()> {
@@ -986,6 +1084,37 @@ mod tests {
         assert_eq!(at(&s, DAY, "2030-01-02"), ["long"]);
         assert_eq!(s.rollover("2030-01-04").unwrap(), 0);
         assert_eq!(late_days("2030-01-01", "2030-01-04"), 3);
+    }
+
+    #[test]
+    fn floating_cards_know_their_days() {
+        assert_eq!(cover(0.1, 0.8), (0, 1));
+        assert_eq!(cover(0.9, 1.2), (1, 1), "a sliver of the day before does not count");
+        assert_eq!(cover(0.5, 2.6), (0, 3), "0.1 of the last day is a sliver too");
+        assert_eq!(cover(-0.6, 1.), (-1, 2));
+        assert_eq!(cover(0.95, 0.2), (1, 1), "small cards follow their middle");
+        let mut s = s();
+        let a = add(&mut s, "a");
+        let day = s.float(&a, Some((TRAY, INBOX)), "2030-01-10", (1.9, 50., 2.2, 80.)).unwrap();
+        assert_eq!(day, "2030-01-12");
+        let b = Board::load(&s).unwrap();
+        let p = b.placed(&a, DAY).unwrap();
+        assert!(p.free && p.span == 2 && (p.x + 0.1).abs() < 1e-9 && b.placed(&a, TRAY).is_none());
+        assert_eq!(s.get("item", &a, "due_date").unwrap(), json!("2030-01-12"));
+        assert_eq!(s.rollover("2030-01-13").unwrap(), 0, "not late until its last day is over");
+        assert_eq!(s.rollover("2030-01-14").unwrap(), 1);
+    }
+
+    #[test]
+    fn a_guess_never_beats_a_choice() {
+        let mut s = s();
+        let a = add(&mut s, "a");
+        assert!(s.guess(&a, "buy", Some("cart")).unwrap());
+        assert!(!s.guess(&a, "code", None).unwrap());
+        s.set_category(&a, None).unwrap();
+        assert!(!s.guess(&a, "buy", None).unwrap(), "clearing it is a choice too");
+        let b = Board::load(&s).unwrap();
+        assert!(b.cat(&b.items[&a]).is_none());
     }
 
     #[test]
