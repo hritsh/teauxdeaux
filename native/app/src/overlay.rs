@@ -55,7 +55,7 @@ impl Tdx {
             Pal::Commands => {
                 let mut v: Vec<(i32, Row)> = KEYS
                     .iter()
-                    .filter(|k| !k.2.is_empty())
+                    .filter(|k| !k.2.is_empty() && k.0 != "vault")
                     .filter_map(|(c, _, name, _)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
                 if !q.is_empty() {

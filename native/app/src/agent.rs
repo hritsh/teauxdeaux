@@ -63,7 +63,7 @@ impl Tdx {
                     if picked.len() > 3 {
                         v.push(Seen { kind: "words", name: format!("“{}”", clip(&picked, 24)), text: format!("Selected words in the note {}:\n{}", n.path, clip(&picked, 6000)) });
                     }
-                    let links = n.links.iter().filter(|l| !self.shut_note(l) && !l.starts_with(tdx_core::tumblr::FOLDER)).cloned().collect::<Vec<_>>().join(", ");
+                    let links = n.links.iter().filter(|l| !self.shut_note(l)).cloned().collect::<Vec<_>>().join(", ");
                     v.push(Seen { kind: "note", name: vault::stem(&n.path).into(), text: format!("Open note {} (linked from: {}):\n{}", n.path, if links.is_empty() { "nothing" } else { &links }, clip(&text, 12000)) });
                 }
             }
@@ -72,7 +72,7 @@ impl Tdx {
                     v.push(Seen { kind: "canvas", name: vault::stem(&c.path).into(), text: format!("Open canvas {}:\n{}", c.path, clip(&c.words(), 8000)) });
                 }
             }
-            View::Shelf => {}
+            View::Shelf | View::Vault => {}
             _ => {
                 let mut days = String::new();
                 for d in 0..3 {

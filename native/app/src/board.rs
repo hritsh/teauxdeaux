@@ -103,9 +103,12 @@ impl Render for Tdx {
             View::Canvas => self.render_canvas(k, window, cx),
             View::Matrix => self.render_matrix(k, window, cx),
             View::Shelf => self.render_shelf(k, window, cx),
+            View::Vault => self.render_vault(k, window, cx),
         };
         let rise = self.moving(self.toast.as_ref().map(|t| (t.1, 40.)), window, cx);
         let drop = self.panel_drag.get();
+        // The Vault has the window to itself: no panels, no agent.
+        let alone = self.view == View::Vault;
         div()
             .id("root")
             .key_context(if normal { "Tdx Normal" } else { "Tdx" })
@@ -133,8 +136,8 @@ impl Render for Tdx {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(self.lay.sidebar, |d| d.child(self.render_sidebar(k, window, cx)))
-                    .when(!self.lay.left.is_empty(), |d| d.child(self.render_dock(Side::Left, k, window, cx)))
+                    .when(self.lay.sidebar && !alone, |d| d.child(self.render_sidebar(k, window, cx)))
+                    .when(!self.lay.left.is_empty() && !alone, |d| d.child(self.render_dock(Side::Left, k, window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -144,11 +147,11 @@ impl Render for Tdx {
                             .flex()
                             .flex_col()
                             .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(Nudge(point(px(shift), px(0.)), div().size_full().child(main).into_any_element())))
-                            .when(!self.lay.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas, |d| d.child(self.render_dock(Side::Bottom, k, window, cx)))
+                            .when(!self.lay.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas && !alone, |d| d.child(self.render_dock(Side::Bottom, k, window, cx)))
                             .when(drop, |d| d.children([Side::Left, Side::Right, Side::Bottom].map(|s| self.dock_target(s, k, cx)))),
                     )
-                    .when(!self.lay.right.is_empty(), |d| d.child(self.render_dock(Side::Right, k, window, cx)))
-                    .when(self.lay.agent, |d| d.child(self.render_agent(k, window, cx))),
+                    .when(!self.lay.right.is_empty() && !alone, |d| d.child(self.render_dock(Side::Right, k, window, cx)))
+                    .when(self.lay.agent && !alone, |d| d.child(self.render_agent(k, window, cx))),
             )
             .children(self.render_detail(k, window, cx))
             .children(self.render_sweep(k, window, cx))
@@ -216,7 +219,7 @@ impl Tdx {
             .window_control_area(WindowControlArea::Drag)
             .child(div().w(px(80.)).flex_none())
             .child(icon("sidebar", "sidebar", self.lay.sidebar))
-            .children((0..VIEWS.len()).map(tab))
+            .children((0..BAR).map(tab))
             .child(div().flex_1())
             .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))
             .children(timer.map(|(t, ms)| {

@@ -189,6 +189,13 @@ impl Vault {
         Ok(())
     }
 
+    /// Gone, with its kept versions: for a note that now lives encrypted.
+    pub fn erase(&self, rel: &str) -> Result<()> {
+        std::fs::remove_file(self.at(rel)?)?;
+        std::fs::remove_dir_all(versions(rel)).ok();
+        Ok(())
+    }
+
     /// Which of these are private by where they are. Front matter is only seen on opening.
     pub fn shut(&self, files: &[File]) -> HashSet<String> {
         let list = private_list();
@@ -204,7 +211,6 @@ impl Vault {
     /// Kept from agents: private, or marked `agents: no`, which opens without Touch ID.
     pub fn hidden(&self, rel: &str, text: &str) -> bool {
         self.private(rel, text)
-            || rel.starts_with(crate::tumblr::FOLDER)
             || front(text).is_some_and(|f| f.lines().any(|l| matches!(l.split_once(':').map(|(k, v)| (k.trim(), v.trim())), Some(("agents", "no" | "false")))))
     }
 }
@@ -266,8 +272,12 @@ pub fn link_at(text: &str, at: usize) -> Option<(String, bool)> {
     URL.find_iter(text).find(|m| m.start() <= at && at <= m.end()).map(|m| (m.as_str().to_string(), false))
 }
 
+fn versions(rel: &str) -> PathBuf {
+    data_dir().join("versions").join(rel.replace('/', "∕"))
+}
+
 fn keep_version(rel: &str, text: &str) {
-    let dir = data_dir().join("versions").join(rel.replace('/', "∕"));
+    let dir = versions(rel);
     let newest = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().split('.').next()?.parse::<i64>().ok()).max();
     let now = crate::store::now_ms();
     // One an hour is enough to go back to, without a copy per autosave.

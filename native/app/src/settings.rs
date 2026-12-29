@@ -96,12 +96,6 @@ impl Tdx {
                         Some(Err(e)) => e.to_string().chars().take(160).collect(),
                         None => "Needs the hub".into(),
                     }));
-                    let blog = tdx_core::tumblr::State::load();
-                    v.push(("Tumblr".into(), !blog.blog.is_empty(), if blog.blog.is_empty() {
-                        "Not set up. In a terminal: bedroq tumblr <blog>, with the key on stdin.".into()
-                    } else {
-                        format!("{} posts copied from {}. Read only, and hidden from agents.", blog.posts.len(), blog.blog)
-                    }));
                     let home = std::env::var("HOME").unwrap_or_default();
                     let pi = std::path::Path::new(&home).join(".local/bin/pi").exists();
                     v.push(("Pi".into(), pi, if pi { "Installed. Starts when you ask it something.".into() } else { "Not installed at ~/.local/bin/pi".into() }));

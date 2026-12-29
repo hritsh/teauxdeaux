@@ -8,6 +8,9 @@ use regex::Regex;
 use std::{collections::HashSet, ops::Range, sync::LazyLock, time::{Duration, Instant}};
 use tdx_core::{helper::Helper, vault::{self, Saved, hash}};
 
+/// A note in the Vault has this before its id, and no file.
+pub const SEALED: &str = "sealed:";
+
 pub struct Note {
     pub path: String,
     /// The file as last read or written.
@@ -158,7 +161,7 @@ impl Tdx {
     }
 
     pub fn note_focused(&self, window: &Window, cx: &App) -> bool {
-        self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| n.ed.read(cx).focus_handle(cx).is_focused(window))
+        matches!(self.view, View::Notes | View::Vault) && self.n.note.as_ref().is_some_and(|n| n.ed.read(cx).focus_handle(cx).is_focused(window))
     }
 
     // ---- opening ---------------------------------------------------------------------------
@@ -198,6 +201,19 @@ impl Tdx {
             return self.unlock(cx);
         }
         self.n.want = None;
+        self.edit_text(path, text, private, window, cx);
+        let mut d = path;
+        while let Some((up, _)) = d.rsplit_once('/') {
+            self.open_dirs.insert(up.into());
+            d = up;
+        }
+        self.go.send(Job::Links(path.into())).ok();
+    }
+
+    /// Put a text in the editor. Where it is saved follows from its path.
+    pub fn edit_text(&mut self, path: &str, text: String, private: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_note(cx);
+        let sealed = path.starts_with(SEALED);
         let ed = cx.new(|cx| EditorState::new(window, cx).soft_wrap(true).line_number(false).folding(false).placeholder("Write. [[ links to a note.").default_value(text.clone()));
         cx.subscribe_in(&ed, window, |t, ed, e: &InputEvent, window, cx| match e {
             InputEvent::Change => t.note_changed(ed.clone(), window, cx),
@@ -212,21 +228,36 @@ impl Tdx {
         let marks = ed.update(cx, |e, cx| e.create_decorations_collection(styles(&text, k), cx));
         let spot = (ed.update(cx, |e, cx| e.create_decorations_collection(vec![], cx)), vec![]);
         cx.observe(&ed, |t, _, cx| t.spot(cx)).detach();
-        let page = crate::views::Page::open(path, &text);
+        let page = if sealed { None } else { crate::views::Page::open(path, &text) };
         self.n.note = Some(Note { path: path.into(), ed, marks, spot, dirty: false, clash: None, reading: self.lay.reading && !text.trim().is_empty() || page.is_some(), private, links: vec![], vim: Vim::default(), at: 0, md: None, page, base: text });
         self.load_page(cx);
-        let mut d = path;
-        while let Some((up, _)) = d.rsplit_once('/') {
-            self.open_dirs.insert(up.into());
-            d = up;
-        }
-        self.go.send(Job::Links(path.into())).ok();
         if let Some(n) = self.n.note.as_ref().filter(|n| !n.reading) {
             n.ed.clone().update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx));
             self.block(cx);
         } else {
             window.focus(&self.focus, cx);
         }
+        cx.notify();
+    }
+
+    /// The Vault's open note, if it has changes to save. They count as saved from here on.
+    pub fn sealed_edit(&mut self, cx: &App) -> Option<(String, String)> {
+        let n = self.n.note.as_mut().filter(|n| n.dirty)?;
+        let id = n.path.strip_prefix(SEALED)?.to_string();
+        n.dirty = false;
+        n.base = n.ed.read(cx).value().to_string();
+        Some((id, n.base.clone()))
+    }
+
+    pub fn start_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(n) = &mut self.n.note else { return };
+        if n.reading {
+            return self.toggle_read(window, cx);
+        }
+        if n.base.is_empty() {
+            n.vim.mode = Mode::Insert;
+        }
+        n.ed.clone().update(cx, |e, cx| e.focus(window, cx));
         cx.notify();
     }
 
@@ -351,6 +382,9 @@ impl Tdx {
     }
 
     pub fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) {
+            return self.keep_note(cx);
+        }
         let (Some(v), Some(n)) = (self.vault.clone(), self.n.note.as_mut()) else { return };
         if !n.dirty || n.clash.is_some() {
             return;
@@ -393,6 +427,10 @@ impl Tdx {
         self.save_pad(cx);
         self.save_detail(cx);
         self.save_canvas(cx);
+        if self.view == View::Vault {
+            // Saves what is open, and shuts it.
+            return self.lock_vault(cx);
+        }
         let (Some(v), Some(n)) = (self.vault.clone(), self.n.note.as_mut()) else { return };
         if !std::mem::replace(&mut n.dirty, false) {
             return;
@@ -467,6 +505,9 @@ impl Tdx {
     }
 
     pub fn rename_file(&mut self, from: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = from.strip_prefix(SEALED) {
+            return self.sealed_rename(id, name, cx);
+        }
         let Some(v) = self.vault.clone() else { return };
         self.save_note(window, cx);
         self.save_canvas(cx);
@@ -536,6 +577,14 @@ impl Tdx {
                     Some(name) => self.new_note(name, window, cx),
                     None => self.open_file(p, window, cx),
                 },
+                "f-rename" if p.starts_with(SEALED) => {
+                    let t = self.sealed_title(&p[SEALED.len()..]).unwrap_or_default();
+                    self.begin(Edit::File(p.into()), &t, window, cx);
+                }
+                "f-vault" => {
+                    self.v.take = Some(p.into());
+                    self.vault_key(window, cx);
+                }
                 "f-rename" => {
                     self.open_file(p, window, cx);
                     self.begin(Edit::File(p.into()), vault::stem(p), window, cx);
@@ -589,7 +638,7 @@ impl Tdx {
                 }
                 return true;
             }
-            "read" if self.view == View::Notes => {
+            "read" if matches!(self.view, View::Notes | View::Vault) => {
                 self.toggle_read(window, cx);
                 return true;
             }
@@ -605,17 +654,18 @@ impl Tdx {
                 self.note_tasks(cx);
                 return true;
             }
-            "undo" | "redo" if self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| !n.reading) => {
+            "undo" | "redo" if matches!(self.view, View::Notes | View::Vault) && self.n.note.as_ref().is_some_and(|n| !n.reading) => {
                 if let Some(n) = &self.n.note {
                     n.ed.clone().update(cx, |e, cx| e.focus(window, cx));
                 }
                 window.dispatch_action(if cmd == "undo" { Box::new(Undo) } else { Box::new(Redo) }, cx);
                 return true;
             }
-            "rename" if self.view == View::Notes => on("f-rename"),
+            "rename" if matches!(self.view, View::Notes | View::Vault) => on("f-rename"),
             "note-reveal" => on("f-finder"),
             "note-obsidian" => on("f-obsidian"),
             "note-delete" => on("f-trash"),
+            "note-vault" if self.view == View::Notes => on("f-vault"),
             _ => return false,
         };
         match then {
@@ -629,6 +679,9 @@ impl Tdx {
 
     pub fn file_menu(&mut self, path: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let c = |v: &str| run(format!("{v}:{path}"));
+        if let Some(id) = path.strip_prefix(SEALED) {
+            return NativeMenu::new().menu("Rename…", c("f-rename")).separator().menu("Delete", run(format!("s-delete:{id}"))).show(at, window, cx);
+        }
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         NativeMenu::new()
             .menu("Open", c("goto"))
@@ -638,6 +691,7 @@ impl Tdx {
             .separator()
             .menu("Show in Finder", c("f-finder"))
             .menu("Open in Obsidian", c("f-obsidian"))
+            .menu("Move into the Vault (encrypts it)", c("f-vault"))
             .separator()
             .menu("Move to trash", c("f-trash"))
             .show(at, window, cx);
@@ -945,6 +999,16 @@ impl Tdx {
                 _ => None,
             };
             let Some(b) = bytes else { continue };
+            if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) {
+                let Some(s) = self.sealed_picture(&b) else { return true };
+                let ed = self.n.note.as_ref().unwrap().ed.clone();
+                ed.update(cx, |e, cx| {
+                    let r = e.selected_range();
+                    e.replace_ranges([(r, s)], window, cx);
+                });
+                self.vault_synced(cx);
+                return true;
+            }
             match v.attach(&b) {
                 Ok(p) => {
                     self.added(&p);
@@ -1058,6 +1122,10 @@ impl Tdx {
         let n = self.n.note.as_ref().unwrap();
         let b = |name: &'static str, cmd: &'static str, on: bool| div().id(cmd).p(px(5.)).when(on, |d| d.cursor_pointer().hover(|d| d.bg(k.hover))).when(!on, |d| d.opacity(0.3)).child(pix(name, 16.)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)));
         let naming = self.edit == Some(Edit::File(n.path.clone()));
+        let title = match n.path.strip_prefix(SEALED) {
+            Some(id) => self.sealed_title(id).unwrap_or_default(),
+            None => vault::stem(&n.path).to_string(),
+        };
         let dir = n.path.rsplit_once('/').map(|d| format!("{}  /", d.0.replace('/', "  /  ")));
         let mode = (self.lay.vim && !n.reading).then(|| match n.vim.mode {
             Mode::Normal => ("NORMAL", "blue"),
@@ -1083,7 +1151,7 @@ impl Tdx {
                 div().flex_1().child(Input::new(&self.input).appearance(false).bordered(false).h(px(26.))).into_any_element()
             } else {
                 let p = path.clone();
-                div().id("title").px_1().min_w_0().truncate().cursor_text().hover(|d| d.bg(k.hover)).child(chicago(vault::stem(&path).to_string()).text_size(px(14.))).on_click(cx.listener(move |t, _, w, cx| t.begin(Edit::File(p.clone()), vault::stem(&p), w, cx))).into_any_element()
+                div().id("title").px_1().min_w_0().truncate().cursor_text().hover(|d| d.bg(k.hover)).child(chicago(title.clone()).text_size(px(14.))).on_click(cx.listener(move |t, _, w, cx| t.begin(Edit::File(p.clone()), &title, w, cx))).into_any_element()
             })
             .when(n.private, |d| d.child(pix("lock", 16.)))
             .when(!naming, |d| d.child(div().flex_1()))

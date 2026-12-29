@@ -7,6 +7,7 @@ mod docks;
 mod docview;
 mod keys;
 mod layout;
+mod locker;
 mod month;
 mod motion;
 mod notes;
@@ -47,7 +48,7 @@ fn main() {
             Menu::new(APP).items([go("Settings…", "settings"), go("What changed", "changelog"), MenuItem::separator(), MenuItem::action(format!("Hide {APP}"), Hide), MenuItem::action(format!("Quit {APP}"), Quit)]),
             Menu::new("File").items([go("New Task", "new-inbox"), go("New Note", "new-note"), go("New Canvas", "new-canvas"), go("Open Markdown…", "import"), MenuItem::separator(), MenuItem::action("Close Window", CloseWindow)]),
             Menu::new("Edit").items([go("Undo", "undo"), go("Redo", "redo"), MenuItem::separator(), go("Paste", "paste")]),
-            Menu::new("View").items(app::VIEWS.iter().enumerate().map(|(i, v)| MenuItem::action(v.name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
+            Menu::new("View").items(app::VIEWS[..app::BAR].iter().enumerate().map(|(i, v)| MenuItem::action(v.name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
             Menu::new("Window").items([MenuItem::action("Minimise", Minimise)]),
             Menu::new("Help").items([go("Shortcuts", "help")]),
         ]);

@@ -1,4 +1,5 @@
 pub mod canvas;
+pub mod chats;
 pub mod frac;
 pub mod helper;
 pub mod hub;
@@ -7,6 +8,7 @@ pub mod model;
 pub mod parse;
 pub mod poke;
 pub mod reader;
+pub mod safe;
 pub mod split;
 pub mod store;
 pub mod ticktick;

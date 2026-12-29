@@ -53,3 +53,18 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 31 | Big illustrated Pebble-style HTML guide to everything | todo | |
 | 32 | Gemini Neon audits, consults and builds along the way | partly | design consult and icons done |
 | 33 | Keep this file; verify everything | partly | this file |
+
+## 29 Dec 2026, evening: asked while it was being built
+| # | Asked | State | Checked by |
+|---|---|---|---|
+| 34 | Switch off single calendars (the Arabic one, holidays), keep birthdays | done | real calendars: gone from the month, birthdays still there |
+| 35 | Model picker, reasoning, context and cost for Pi and Hermes | todo | |
+| 36 | ⌥E toggles the app, like the terminal and Beeper | todo | |
+| 37 | Both sidebars slide in and out | todo | |
+| 38 | Click paths in Notes; go up and down folders quickly | todo | |
+| 39 | Pick several categories at once | todo | |
+| 40 | Friendlier in general | todo | |
+| 41 | A Tumblr view | todo | |
+| 42 | It lives in a hidden tab called Vault: hotkey only, fingerprint, password, encrypted, private notes too | todo | |
+| 43 | Posts grow: add context to a post later, from the ChatGPT megathread and its forks | todo | |
+| 44 | Holding ⌘ shows the numbers and letters on the things they open | todo | |

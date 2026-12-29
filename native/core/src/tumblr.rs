@@ -1,76 +1,150 @@
-//! A read-only copy of a Tumblr blog's public posts, as Markdown in the vault. New posts are
-//! added; nothing here is ever sent to Tumblr, and a copy you edit or delete stays that way.
+//! A read-only copy of a Tumblr blog in the Vault, encrypted like everything there. New posts
+//! come in, edited ones are updated and keep what they said before. Nothing is ever sent to
+//! Tumblr but the request to read.
 
-use crate::{store::data_dir, vault::{Saved, Vault, clean_name}};
+use crate::{safe::{Entry, Safe}, store::{Store, now_ms}};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, time::Duration};
+use std::{collections::{BTreeSet, HashMap}, io::Read, time::Duration};
 
-pub const FOLDER: &str = "Library/Tumblr";
 const SERVICE: &str = "bedroq-tumblr";
+/// Where the browser comes back to after signing in. Tumblr must have been told this address.
+const PORT: u16 = 7880;
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct State {
-    pub blog: String,
-    /// Post id to where it was written.
-    pub posts: BTreeMap<String, String>,
-    /// All the old ones are in.
-    pub whole: bool,
-    pub at: i64,
+/// What signs a request: the app's key, and for a private blog a token that lasts one sync.
+struct Pass {
+    key: String,
+    token: Option<String>,
 }
 
-impl State {
-    fn path() -> std::path::PathBuf {
-        data_dir().join("tumblr.json")
-    }
-    pub fn load() -> Self {
-        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-    }
-    fn save(&self) -> Result<()> {
-        Ok(std::fs::write(Self::path(), serde_json::to_vec_pretty(self)?)?)
-    }
-}
-
-fn key() -> Result<String> {
+/// The blog, the app's key, and for a private blog its secret and the refresh token. All of it
+/// lives in the Keychain, the name too: a private blog's name is private.
+fn stored() -> Result<Vec<String>> {
     let o = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", SERVICE, "-w"]).output()?;
-    let k = String::from_utf8_lossy(&o.stdout).trim().to_string();
-    if k.is_empty() { bail!("no Tumblr key in the Keychain; `tdx tumblr <blog>` with the key on stdin sets it") }
-    Ok(k)
+    let v: Vec<String> = String::from_utf8_lossy(&o.stdout).trim().split('|').map(String::from).collect();
+    if v.len() < 2 {
+        bail!("no blog is set up; in a terminal: bedroq tumblr <blog>, with the key on stdin");
+    }
+    Ok(v)
 }
 
-/// The key goes to the Keychain, the blog's name beside the database.
-pub fn setup(blog: &str, key: &str) -> Result<()> {
+fn keep(v: &[&str]) -> Result<()> {
+    if v.iter().any(|x| x.is_empty() || !x.bytes().all(|b| b.is_ascii_graphic() && b != b'|' && b != b'"' && b != b'\\' && b != b'\'')) {
+        bail!("that is not a Tumblr key");
+    }
+    // `-i` reads the command from stdin, so nothing secret is ever in a process list.
+    let mut c = std::process::Command::new("/usr/bin/security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn()?;
+    std::io::Write::write_all(c.stdin.as_mut().unwrap(), format!("add-generic-password -U -s {SERVICE} -a bedroq -w \"{}\"\n", v.join("|")).as_bytes())?;
+    drop(c.stdin.take());
+    if !c.wait()?.success() || stored()?.join("|") != v.join("|") {
+        bail!("the Keychain would not take it");
+    }
+    Ok(())
+}
+
+/// Swap a code or an old refresh token for a new pair, and keep the new one.
+fn token(blog: &str, key: &str, secret: &str, with: &[(&str, &str)]) -> Result<String> {
+    let mut f = vec![("client_id", key), ("client_secret", secret)];
+    f.extend(with);
+    let v: Value = match ureq::post("https://api.tumblr.com/v2/oauth2/token").timeout(Duration::from_secs(20)).send_form(&f) {
+        Ok(r) => r.into_json()?,
+        Err(ureq::Error::Status(n, _)) => bail!("Tumblr would not sign in ({n}); sign in again"),
+        Err(_) => bail!("Tumblr could not be reached"),
+    };
+    let (Some(a), Some(r)) = (v["access_token"].as_str(), v["refresh_token"].as_str()) else { bail!("Tumblr signed in without a lasting token") };
+    keep(&[blog, key, secret, r])?;
+    Ok(a.into())
+}
+
+fn pass() -> Result<(String, Pass)> {
+    let v = stored()?;
+    let token = match &v[..] {
+        [b, k, s, r] => Some(token(b, k, s, &[("grant_type", "refresh_token"), ("refresh_token", r)])?),
+        _ => None,
+    };
+    Ok((v[0].clone(), Pass { key: v[1].clone(), token }))
+}
+
+pub fn ready() -> bool {
+    stored().is_ok()
+}
+
+/// Name the blog and keep the key. A private blog also needs the secret and signing in.
+pub fn setup(blog: &str, key: &str, secret: Option<&str>) -> Result<()> {
     let blog = blog.trim().trim_start_matches("https://").trim_start_matches("www.tumblr.com/").trim_end_matches('/');
     let blog = blog.trim_start_matches('@');
     if blog.is_empty() || !blog.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
         bail!("that is not a blog's name");
     }
     let blog = if blog.contains('.') { blog.to_string() } else { format!("{blog}.tumblr.com") };
-    if !key.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
-        bail!("that is not a Tumblr consumer key");
+    let token = secret.map(|x| consent(&blog, key, x)).transpose()?;
+    let signed = token.is_some();
+    page(&blog, &Pass { key: key.into(), token }, None).context("Tumblr did not accept that")?;
+    if !signed {
+        keep(&[&blog, key])?;
     }
-    page(&blog, key.trim(), None).context("Tumblr did not accept that")?;
-    // `-i` reads the command from stdin, so the key is never in a process list.
-    let mut c = std::process::Command::new("/usr/bin/security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn()?;
-    std::io::Write::write_all(c.stdin.as_mut().unwrap(), format!("add-generic-password -U -s {SERVICE} -a {blog} -w {}\n", key.trim()).as_bytes())?;
-    drop(c.stdin.take());
-    if !c.wait()?.success() {
-        bail!("the Keychain would not take it");
-    }
-    State { blog, ..Default::default() }.save()
+    Ok(())
 }
 
-fn page(blog: &str, key: &str, before: Option<i64>) -> Result<Vec<Value>> {
-    let mut r = ureq::get(&format!("https://api.tumblr.com/v2/blog/{blog}/posts")).timeout(Duration::from_secs(20)).query("api_key", key).query("npf", "true").query("limit", "20");
+/// Sign in again with the key and secret already kept.
+pub fn sign_in() -> Result<()> {
+    match &stored()?[..] {
+        [b, k, s, _] => consent(b, k, s).map(|_| ()),
+        _ => bail!("only the public key is kept; set the blog up again with its secret"),
+    }
+}
+
+/// Tumblr's own page asks for permission to read, then sends the browser back here.
+fn consent(blog: &str, key: &str, secret: &str) -> Result<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind(("127.0.0.1", PORT)).context("something else is using the port for signing in")?;
+    l.set_nonblocking(true)?;
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let url = format!("https://www.tumblr.com/oauth2/authorize?client_id={key}&response_type=code&scope=basic%20offline_access&state={state}&redirect_uri=http%3A%2F%2Flocalhost%3A{PORT}%2Ftumblr");
+    std::process::Command::new("/usr/bin/open").arg(&url).status()?;
+    let until = std::time::Instant::now() + Duration::from_secs(300);
+    while std::time::Instant::now() < until {
+        let Ok((mut c, _)) = l.accept() else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        c.set_nonblocking(false)?;
+        c.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let mut line = String::new();
+        if BufReader::new(&c).take(8192).read_line(&mut line).is_err() {
+            continue;
+        }
+        let q = line.split_whitespace().nth(1).and_then(|p| p.strip_prefix("/tumblr?")).unwrap_or("").to_string();
+        let get = |k: &str| q.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == k).map(|p| p.1.split(['#', '&']).next().unwrap_or("").to_string());
+        let mine = get("state").as_deref() == Some(&state);
+        let say = if mine && get("code").is_some() { "Signed in. You can close this tab and go back to bedroq." } else { "That did not work. Go back to bedroq and try again." };
+        write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<body style='font:20px monospace;padding:3em'>{say}").ok();
+        // Anything else that knocks (a favicon, another page) is not the answer.
+        if !mine {
+            continue;
+        }
+        let Some(code) = get("code") else { bail!("Tumblr was not given permission") };
+        let back = format!("http://localhost:{PORT}/tumblr");
+        return token(blog, key, secret, &[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &back)]);
+    }
+    bail!("nobody signed in within five minutes")
+}
+
+fn page(blog: &str, p: &Pass, before: Option<i64>) -> Result<Vec<Value>> {
+    let mut r = ureq::get(&format!("https://api.tumblr.com/v2/blog/{blog}/posts")).timeout(Duration::from_secs(20)).query("api_key", &p.key).query("npf", "true").query("limit", "20");
+    if let Some(t) = &p.token {
+        r = r.set("Authorization", &format!("Bearer {t}"));
+    }
     if let Some(b) = before {
         r = r.query("before", &b.to_string());
     }
     let v: Value = match r.call() {
         Ok(r) => r.into_json()?,
         Err(ureq::Error::Status(401, _)) => bail!("Tumblr refused the key"),
-        Err(ureq::Error::Status(404, _)) => bail!("there is no public blog called {blog}"),
+        Err(ureq::Error::Status(403, _)) if p.token.is_none() => bail!("that blog is private, so it needs the app's secret and signing in too"),
+        Err(ureq::Error::Status(403, _)) => bail!("the account that signed in may not read {blog}"),
+        Err(ureq::Error::Status(404, _)) => bail!("there is no blog called {blog}"),
         Err(ureq::Error::Status(429, _)) => bail!("Tumblr asked to slow down; it will carry on next time"),
         Err(ureq::Error::Status(n, _)) => bail!("Tumblr answered {n}"),
         // The address holds the key, so the error's own words are not repeated.
@@ -79,83 +153,117 @@ fn page(blog: &str, key: &str, before: Option<i64>) -> Result<Vec<Value>> {
     Ok(v["response"]["posts"].as_array().cloned().unwrap_or_default())
 }
 
-/// Bring in what is new. Returns how many posts.
-pub fn sync(v: &Vault) -> Result<usize> {
-    let mut s = State::load();
-    if s.blog.is_empty() {
-        bail!("no blog is set; `tdx tumblr <blog>` with the key on stdin sets it");
-    }
-    let key = key()?;
-    let (mut before, mut n) = (None, 0);
+/// How it stands: which posts were deleted here, and whether the old ones are all in.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct State {
+    whole: bool,
+    /// Every post ever brought in, so one deleted here does not come back.
+    seen: BTreeSet<String>,
+    at: i64,
+}
+
+pub const STATE: &str = "tumblr-state";
+
+/// When it was last asked, from the entries already open.
+pub fn asked(all: &[Entry]) -> i64 {
+    all.iter().find(|e| e.id == STATE).and_then(|e| serde_json::from_str::<State>(&e.body).ok()).map_or(0, |s| s.at)
+}
+
+/// Bring in what is new, and with `deep` read every post again for edits. Returns how many
+/// came in and how many had changed.
+pub fn sync(safe: &Safe, s: &mut Store, deep: bool) -> Result<(usize, usize)> {
+    let have: HashMap<String, Entry> = safe.all(s)?.into_iter().map(|e| (e.id.clone(), e)).collect();
+    let mut st: State = have.get(STATE).and_then(|e| serde_json::from_str(&e.body).ok()).unwrap_or_default();
+    let keep = |s: &mut Store, st: &State| safe.put(s, &Entry { id: STATE.into(), kind: "state".into(), body: serde_json::to_string(st)?, ..Default::default() });
+    let (blog, pass) = pass()?;
+    let (mut before, mut new, mut edited) = (None, 0, 0);
     loop {
-        let posts = page(&s.blog, &key, before)?;
+        let posts = page(&blog, &pass, before)?;
         let Some(last) = posts.last().and_then(|p| p["timestamp"].as_i64()) else {
-            s.whole = true;
+            st.whole = true;
             break;
         };
         let mut fresh = 0;
         for p in &posts {
-            let id = p["id_string"].as_str().unwrap_or_default().to_string();
-            if id.is_empty() || s.posts.contains_key(&id) {
-                continue;
+            let Some(n) = p["id_string"].as_str().filter(|n| !n.is_empty()) else { continue };
+            let id = format!("post-{n}");
+            match have.get(&id) {
+                None if st.seen.contains(n) => {}
+                None => {
+                    let e = post(p, &id, &mut |u| picture(safe, s, u));
+                    safe.put(s, &e)?;
+                    st.seen.insert(n.into());
+                    (fresh, new) = (fresh + 1, new + 1);
+                }
+                Some(e) => {
+                    // Pictures are named as they are saved, so compare without them.
+                    let now = post(p, &id, &mut |_| None);
+                    if words(&now.body) != words(&e.body) {
+                        let mut now = post(p, &id, &mut |u| picture(safe, s, u));
+                        now.old = e.old.clone();
+                        now.old.push((now_ms(), e.body.clone()));
+                        safe.put(s, &now)?;
+                        edited += 1;
+                    }
+                }
             }
-            fresh += 1;
-            let at = write(v, p)?;
-            s.posts.insert(id, at);
-            n += 1;
-            s.save()?;
         }
-        if (fresh == 0 && s.whole) || before == Some(last) {
+        keep(s, &st)?;
+        if (fresh == 0 && st.whole && !deep) || before == Some(last) {
             break;
         }
         before = Some(last);
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(250));
     }
-    s.at = crate::store::now_ms();
-    s.save()?;
-    Ok(n)
+    st.at = now_ms();
+    keep(s, &st)?;
+    Ok((new, edited))
 }
 
-fn write(v: &Vault, p: &Value) -> Result<String> {
-    let (title, body) = markdown(p, &mut |url, id, n| picture(v, url, id, n));
-    let day = chrono::DateTime::from_timestamp(p["timestamp"].as_i64().unwrap_or(0), 0).unwrap_or_default().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
-    let tags: Vec<String> = p["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| format!("\"{}\"", t.replace(['"', '\\'], ""))).collect();
-    let text = format!("---\ntumblr: {}\ndate: {day}\nurl: {}\ntags: [{}]\nagents: no\n---\n{body}\n", p["id_string"].as_str().unwrap_or(""), p["post_url"].as_str().unwrap_or(""), tags.join(", "));
-    let to = v.fresh(&format!("{FOLDER}/{}", &day[..4]), &format!("{day} {}", clean_name(&title)), "md");
-    match v.write(&to, &text, None)? {
-        Saved::Ok(_) => Ok(to),
-        Saved::Changed(_) => bail!("{to} is in the way"),
+/// The text alone, for telling whether a post was edited.
+fn words(s: &str) -> String {
+    s.lines().filter(|l| !l.starts_with("![") && !l.starts_with("[picture](")).collect::<Vec<_>>().join("\n").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn post(p: &Value, id: &str, get: &mut dyn FnMut(&str) -> Option<String>) -> Entry {
+    let (title, body) = markdown(p, get);
+    let ms = p["timestamp"].as_i64().unwrap_or(0) * 1000;
+    Entry {
+        id: id.into(),
+        kind: "post".into(),
+        title,
+        body,
+        day: chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string(),
+        url: p["post_url"].as_str().unwrap_or("").into(),
+        tags: p["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(String::from).collect(),
+        from: "Tumblr".into(),
+        at: ms,
+        changed: ms,
+        ..Default::default()
     }
 }
 
-/// Pictures come from Tumblr's own servers only, shrunk like any other.
-fn picture(v: &Vault, url: &str, id: &str, n: usize) -> Option<String> {
+/// Pictures come from Tumblr's own servers only.
+fn picture(safe: &Safe, s: &mut Store, url: &str) -> Option<String> {
     let host = url.strip_prefix("https://")?.split('/').next()?;
     if !(host == "tumblr.com" || host.ends_with(".tumblr.com")) {
         return None;
     }
     let mut b = vec![];
     ureq::get(url).timeout(Duration::from_secs(30)).call().ok()?.into_reader().take(30 << 20).read_to_end(&mut b).ok()?;
-    let small = crate::reader::shrink(&b);
-    let ext = crate::reader::sniff(&small)?;
-    let to = format!("attachments/tumblr/{id}-{n}.{ext}");
-    let at = v.at(&to).ok()?;
-    std::fs::create_dir_all(at.parent()?).ok()?;
-    std::fs::write(at, small).ok()?;
-    Some(to)
+    safe.put_pic(s, &b).ok()
 }
 
 /// A post's title and its Markdown. `get` fetches a picture and says where it put it.
-fn markdown(p: &Value, get: &mut dyn FnMut(&str, &str, usize) -> Option<String>) -> (String, String) {
-    let id = p["id_string"].as_str().unwrap_or("0");
-    let mut n = 0;
+fn markdown(p: &Value, get: &mut dyn FnMut(&str) -> Option<String>) -> (String, String) {
     let mut out = String::new();
     for t in p["trail"].as_array().into_iter().flatten() {
         let who = t["blog"]["name"].as_str().or(t["broken_blog_name"].as_str()).unwrap_or("someone");
-        let b = blocks(&t["content"], id, &mut n, get);
+        let b = blocks(&t["content"], get);
         out += &format!("> **{who}**\n>\n{}\n\n", b.lines().map(|l| format!("> {l}").trim_end().to_string()).collect::<Vec<_>>().join("\n"));
     }
-    let own = blocks(&p["content"], id, &mut n, get);
+    let own = blocks(&p["content"], get);
     out += &own;
     let first = own.lines().chain(out.lines()).map(|l| l.trim_start_matches(['#', '>', '*', '-', ' '])).find(|l| !l.is_empty() && !l.starts_with("![")).unwrap_or("");
     let plain: String = first.replace(['*', '~', '`', '[', ']'], "").split("(http").next().unwrap_or("").chars().take(60).collect();
@@ -163,7 +271,7 @@ fn markdown(p: &Value, get: &mut dyn FnMut(&str, &str, usize) -> Option<String>)
     (title, out.trim().to_string())
 }
 
-fn blocks(v: &Value, id: &str, n: &mut usize, get: &mut dyn FnMut(&str, &str, usize) -> Option<String>) -> String {
+fn blocks(v: &Value, get: &mut dyn FnMut(&str) -> Option<String>) -> String {
     let mut out: Vec<String> = vec![];
     let mut listed = false;
     for b in v.as_array().into_iter().flatten() {
@@ -187,12 +295,8 @@ fn blocks(v: &Value, id: &str, n: &mut usize, get: &mut dyn FnMut(&str, &str, us
             }
             "image" => {
                 let best = b["media"].as_array().and_then(|m| m.iter().filter(|x| x["url"].is_string()).min_by_key(|x| (x["width"].as_i64().unwrap_or(0) - 1280).abs()));
-                *n += 1;
-                match best.and_then(|m| get(m["url"].as_str()?, id, *n)) {
-                    Some(at) => match s("alt_text").replace(['[', ']', '|', '\n'], " ").trim() {
-                        "" => format!("![[{at}]]"),
-                        alt => format!("![[{at}|{alt}]]"),
-                    },
+                match best.and_then(|m| get(m["url"].as_str()?)) {
+                    Some(at) => format!("![{}](sealed:{at})", s("alt_text").replace(['[', ']', '\n'], " ").trim()),
                     None => best.and_then(|m| m["url"].as_str()).map(|u| format!("[picture]({u})")).unwrap_or_default(),
                 }
             }
@@ -269,16 +373,16 @@ mod tests {
             {"type": "image", "alt_text": "sky", "media": [{"url": "https://64.media.tumblr.com/big.jpg", "width": 4000}, {"url": "https://64.media.tumblr.com/ok.jpg", "width": 1280}]},
             {"type": "poll", "question": "Q", "answers": [{"answer_text": "A"}]}]});
         let mut asked = vec![];
-        let (t, md) = markdown(&p, &mut |u, id, n| { asked.push(u.to_string()); Some(format!("attachments/tumblr/{id}-{n}.jpg")) });
+        let (t, md) = markdown(&p, &mut |u| { asked.push(u.to_string()); Some("pic-7".into()) });
         assert_eq!(t, "A day");
-        assert_eq!(md, "> **moth**\n>\n> first\n\n# A day\n\né **bold** [link](https://a.b)\n\n- one\n- two\n\n![[attachments/tumblr/7-1.jpg|sky]]\n\n**Q**\n- A");
+        assert_eq!(md, "> **moth**\n>\n> first\n\n# A day\n\né **bold** [link](https://a.b)\n\n- one\n- two\n\n![sky](sealed:pic-7)\n\n**Q**\n- A");
         assert_eq!(asked, ["https://64.media.tumblr.com/ok.jpg"]);
     }
 
     #[test]
     fn a_picture_alone_is_named_after_its_link() {
         let p = json!({"id_string": "7", "slug": "blue-hour", "content": [{"type": "image", "media": [{"url": "https://x.tumblr.com/a.jpg", "width": 1}]}]});
-        assert_eq!(markdown(&p, &mut |_, _, _| Some("a.jpg".into())).0, "blue hour");
+        assert_eq!(markdown(&p, &mut |_| Some("a".into())).0, "blue hour");
         assert_eq!(marks("ab", &json!([{"start": 0, "end": 99, "type": "italic"}, {"start": 5, "end": 2, "type": "bold"}])), "*ab*");
     }
 }

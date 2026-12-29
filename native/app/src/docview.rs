@@ -5,7 +5,7 @@
 use crate::theme::Ink;
 use gpui_kit::{prelude::FluentBuilder, component::text::{markdown_ast as mdast, MarkdownExtensions, MarkdownNode, TextView, TextViewStyle}, *};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex}};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock, Mutex}};
 use tdx_core::reader::{blob_dir, valid_blob};
 
 type Drawn = Result<(Arc<Image>, f32, f32), String>;
@@ -109,6 +109,9 @@ pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
         .markdown_extensions(ext)
         .style(TextViewStyle::default().paragraph_gap(rems(0.7)))
         .image_source(|src| {
+            if let Some(id) = src.strip_prefix("sealed:") {
+                return SEALED.lock().unwrap().get(id).cloned().map_or_else(|| "/dev/null".into(), ImageSource::Image);
+            }
             // Anything not saved locally stays a dead link: opening a note must not phone home.
             ImageSource::from(local(src.as_ref()).unwrap_or_else(|| "/dev/null".into()))
         })
@@ -119,6 +122,25 @@ pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
                 cx.open_url(url);
             }
         })
+}
+
+/// Pictures from the Vault while it is open. They have no file to point at.
+static SEALED: LazyLock<Mutex<HashMap<String, Arc<Image>>>> = LazyLock::new(Default::default);
+
+pub fn keep_sealed(ids: HashSet<String>, mut get: impl FnMut(&str) -> Option<Arc<Image>>) {
+    let mut m = SEALED.lock().unwrap();
+    m.retain(|k, _| ids.contains(k));
+    for id in ids {
+        if !m.contains_key(&id)
+            && let Some(i) = get(&id)
+        {
+            m.insert(id, i);
+        }
+    }
+}
+
+pub fn drop_sealed() {
+    SEALED.lock().unwrap().clear();
 }
 
 /// Where a picture named in a document is, if it is ours: a saved blob, `vault:` a path in

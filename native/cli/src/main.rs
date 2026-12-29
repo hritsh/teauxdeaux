@@ -36,7 +36,8 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
   undo | redo | history
   lists
   sync | hub <url>           sync now; point this Mac at the hub (token on stdin)
-  tumblr [blog]              copy new posts into the vault; naming a blog sets it up (key on stdin)
+  tumblr <blog>              connect a blog to the app's Vault: its key on stdin, and for a
+                             private blog the secret on a second line
   import-v1 [db]             copy the old database in (read-only, repeatable)
   backup <file>              consistent copy of the database
   serve [port]               run the hub
@@ -378,11 +379,10 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             }
         }
         "tumblr" => {
-            if !words.trim().is_empty() {
-                tumblr::setup(&words, &stdin()?)?;
-            }
-            let v = Vault::open().context("no vault on this Mac")?;
-            json!(format!("{} new posts", tumblr::sync(&v)?))
+            let t = stdin()?;
+            let mut l = t.lines().map(str::trim).filter(|l| !l.is_empty());
+            tumblr::setup(&words, l.next().context("the key goes on stdin")?, l.next())?;
+            json!("connected; posts come in when the Vault is opened")
         }
         "lists" => {
             let b = load(s)?;

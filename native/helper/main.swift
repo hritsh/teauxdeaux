@@ -2,6 +2,7 @@
 // per line, answers one per line, and quits after a minute of silence. Nothing here uses
 // the network.
 import AppKit
+import CryptoKit
 import EventKit
 import Foundation
 import FoundationModels
@@ -118,6 +119,45 @@ func auth(_ why: String) async -> [String: Any] {
     } catch { return ["error": "not unlocked"] }
 }
 
+// ---- the Vault's key --------------------------------------------------------------------
+// The Secure Enclave holds a key of its own that works only after a fingerprint, and only
+// while the same fingerprints are enrolled. The Vault's key is boxed to it: anyone can make
+// the box, only this Mac with your finger can open it.
+
+func mix(_ s: SharedSecret) -> SymmetricKey {
+    s.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("bedroq vault".utf8), outputByteCount: 32)
+}
+
+func seal(_ key: String) throws -> [String: Any] {
+    guard SecureEnclave.isAvailable, LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return ["error": "no Touch ID here"] }
+    guard let can = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil) else { return ["error": "no Touch ID here"] }
+    let mine = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: can)
+    let once = P256.KeyAgreement.PrivateKey()
+    let box = try AES.GCM.seal(Data(key.utf8), using: mix(once.sharedSecretFromKeyAgreement(with: mine.publicKey)))
+    return ["box": ["enclave": mine.dataRepresentation.base64EncodedString(), "once": once.publicKey.rawRepresentation.base64EncodedString(), "box": box.combined!.base64EncodedString()]]
+}
+
+func open(_ b: [String: String], _ why: String) -> [String: Any] {
+    let d = { (k: String) in Data(base64Encoded: b[k] ?? "") ?? Data() }
+    let c = LAContext()
+    c.localizedReason = why
+    c.localizedFallbackTitle = ""
+    var e: NSError?
+    if !c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &e) { return ["error": "Touch ID is not available now. Use the password."] }
+    do {
+        let mine = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: d("enclave"), authenticationContext: c)
+        let secret = try mine.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(rawRepresentation: d("once")))
+        let key = try AES.GCM.open(AES.GCM.SealedBox(combined: d("box")), using: mix(secret))
+        return ["key": String(decoding: key, as: UTF8.self)]
+    } catch let x as LAError {
+        return ["error": x.code == .userCancel || x.code == .appCancel || x.code == .systemCancel ? "cancelled" : "not unlocked"]
+    } catch {
+        // The finger was right but the key is gone: the enrolled fingerprints changed.
+        let n = error as NSError
+        return n.code == -3 || n.code == errSecItemNotFound || n.code == errSecAuthFailed ? ["stale": true] : ["error": "not unlocked"]
+    }
+}
+
 // A minute without a question and the memory goes back.
 let quiet = DispatchSource.makeTimerSource(queue: .global())
 func rest() { quiet.schedule(deadline: .now() + 60) }
@@ -136,6 +176,8 @@ while let line = readLine() {
             if #available(macOS 26, *) { reply(try await classify(s("title"), s("more"))) } else { reply(["error": "needs macOS 26"]) }
         case "embed": reply(try await embed(q["texts"] as? [String] ?? []))
         case "events": reply(try await events(s("from"), s("to")))
+        case "seal": reply(try seal(s("key")))
+        case "open": reply(open(q["box"] as? [String: String] ?? [:], s("why")))
         case "auth": reply(await auth(s("why")))
         default: reply(["error": "unknown op"])
         }

@@ -106,18 +106,7 @@ impl Tdx {
                     .into_any_element(),
             );
         }
-        let mut month = String::new();
-        for (path, name) in files {
-            // "2026-12-29 A day" is a date and a title.
-            let (day, title) = match name.split_at_checked(10) {
-                Some((d, t)) if d.parse::<chrono::NaiveDate>().is_ok() => (d.to_string(), if t.trim().is_empty() { d.to_string() } else { t.trim().to_string() }),
-                _ => (String::new(), name.clone()),
-            };
-            if seg == "journal" && day.get(..7).is_some_and(|m| m != month) {
-                month = day[..7].into();
-                let name = day.parse::<chrono::NaiveDate>().map(|d| d.format("%B %Y").to_string()).unwrap_or_default();
-                rows.push(div().px_2().pt_3().pb_1().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(tile("book", Some("purple"), 20., k)).child(chicago(name)).into_any_element());
-            }
+        for (path, title) in files {
             let on = self.doc.as_deref().and_then(|d| d.strip_prefix("file:")) == Some(&path);
             let shut = self.shut_note(&path) && !self.n.open;
             rows.push(
@@ -132,7 +121,6 @@ impl Tdx {
                     .cursor_pointer()
                     .when(on, |d| d.bg(k.go).text_color(k.on_go))
                     .when(!on, |d| d.hover(|d| d.bg(k.hover)))
-                    .when(!day.is_empty(), |d| d.child(div().w(px(18.)).flex_none().text_color(if on { k.on_go } else { k.soft }).child(day[8..].trim_start_matches('0').to_string())))
                     .child(div().flex_1().min_w_0().truncate().child(if shut { "Locked".into() } else { title }))
                     .when(shut, |d| d.child(pix("lock", 16.)))
                     .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
@@ -148,7 +136,6 @@ impl Tdx {
             );
         }
         let empty = match seg.as_str() {
-            "journal" => "Your Tumblr posts show here once the blog is set up. So does anything in the vault's journal folder.",
             "ai" => "Nothing saved yet. Copy a ChatGPT answer and press ⌘V: its diagrams and maths come along.",
             _ => "Nothing here yet. Copy a ChatGPT answer and press ⌘V, or drop a Markdown file on the board.",
         };
@@ -171,7 +158,7 @@ impl Tdx {
                     t.select(SHELF, id, first, cx)
                 }))
         };
-        let tabs = div().flex().flex_none().border_b_1().border_color(k.ink).child(tab("", "Queue", cx)).child(tab("journal", "Journal", cx)).child(tab("ai", "Saved AI", cx));
+        let tabs = div().flex().flex_none().border_b_1().border_color(k.ink).child(tab("", "Queue", cx)).child(tab("ai", "Saved AI", cx));
         let leaf = self.leaf.clone().filter(|_| sel.is_none());
         div()
             .size_full()
@@ -197,13 +184,7 @@ impl Tdx {
     /// A page of the journal or a saved answer that lives in the vault.
     fn render_leaf(&self, path: String, md: Option<String>, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let name = tdx_core::vault::stem(&path).to_string();
-        let post = path.starts_with(tdx_core::tumblr::FOLDER);
-        let title = if md.is_some() { name.clone() } else { "Locked".into() };
-        let when = name.get(..10).and_then(|d| d.parse::<chrono::NaiveDate>().ok());
-        let title = match when {
-            Some(_) if title.len() > 11 => title[11..].to_string(),
-            _ => title,
-        };
+        let title = if md.is_some() { name } else { "Locked".into() };
         div().id(SharedString::from(format!("page-{path}"))).flex_1().min_w_0().h_full().overflow_y_scroll().child(
             div()
                 .max_w(px(740.))
@@ -211,7 +192,6 @@ impl Tdx {
                 .px_6()
                 .py_5()
                 .child(div().font_family(CHICAGO).text_size(px(20.)).line_height(px(26.)).child(title.clone()))
-                .children(when.map(|d| div().pt_1().text_color(k.soft).child(format!("{}{}", d.format("%A %-d %B %Y"), if post { ", from Tumblr. Agents cannot see it." } else { "" }))))
                 .child(div().mt_2().mb_4().flex().child(
                     div().id("leaf-open").px_2().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(if md.is_some() { "Open in Notes" } else { "Unlock" })).on_click(cx.listener(|t, _, w, cx| t.run("open", w, cx))),
                 ))
