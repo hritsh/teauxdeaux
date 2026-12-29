@@ -51,7 +51,7 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 29 | A new thread in homelab, here, or the parent folder knows what to pick up | done | a short map in each folder and a PICKUP.md in each project |
 | 30 | Homelab docs current, short, synced | done | cut, corrected, committed, and copied to the Air by the hook |
 | 31 | Big illustrated Pebble-style HTML guide to everything | done | `homelab/guide/index.html`, looked at in light, dark and phone width |
-| 32 | Gemini Neon audits, consults and builds along the way | partly | design consult and icons done; the final audit hit its usage limit |
+| 32 | Gemini Neon audits, consults and builds along the way | done | design consult, icons, and a final audit. Its eight bugs were checked in the code and fixed; two small speed notes and four layout ideas were left out on purpose |
 | 33 | Keep this file; verify everything | done | this file |
 
 ## 29 Dec 2026, evening: asked while it was being built
@@ -63,7 +63,7 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 37 | Both sidebars slide in and out | done | caught mid-slide in screenshots |
 | 38 | Click paths in Notes; go up and down folders quickly | done | clicked paths in reading and writing; ⌘⇧E, `-` and ⌫ went up and down |
 | 39 | Pick several categories at once | done | three at once, and the top bar says so while the sidebar is shut |
-| 40 | Friendlier in general | partly | add button, plainer words, Settings no longer lets keys through to hidden tasks. Yours to judge |
+| 40 | Friendlier in general | partly | add button, plainer words, Settings no longer lets keys through to hidden tasks; buttons for start, urgent, important and delete in an open task, a way back to today, shorter command list. Yours to judge |
 | 41 | A Tumblr view | done | made-up blog with pictures, tags and a map of the days; posts stay unread by any agent |
 | 42 | It lives in a hidden tab called Vault: hotkey only, fingerprint, password, encrypted, private notes too | partly | password, encryption, locking, delete and undo all seen; no readable trace left on disk after moving a note in. The fingerprint needs yours |
 | 43 | Posts grow: add context to a post later, from the ChatGPT megathread and its forks | partly | seen with a made-up export with forks. Needs your real ChatGPT export |

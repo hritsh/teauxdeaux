@@ -1,5 +1,18 @@
 # What changed
 
+## 3.0.1, 30 December 2026
+
+After an outside review of the whole app.
+
+- A canvas in a private folder is no longer offered to Pi or Hermes. Notes there never were.
+- If a note changed twice elsewhere while you typed, your words are kept every time.
+- `i`, `a` and `o` on a note you are reading start typing at once.
+- Opening a canvas opens that one, not the latest one.
+- Odd digits or emoji in a task or note cannot stop the app or the hub.
+- An open task has buttons to start, flag and delete it. The board has a way back to today.
+- The Vault has Lock and Cancel buttons, and Esc leaves its password screen.
+- Vim keys can be switched off in Settings.
+
 ## 3.0, December 2026
 
 teauxdeaux becomes bedroq: tasks, notes, canvases, calendar and both agents in one window.
