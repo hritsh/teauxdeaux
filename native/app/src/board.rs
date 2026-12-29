@@ -249,6 +249,15 @@ impl Tdx {
             .children((0..BAR).map(tab))
             .child(div().flex_1())
             .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))
+            // The sidebar says so when it is open. Closed, tasks would just look gone.
+            .when(!self.lay.picked.is_empty() && !self.lay.sidebar && !matches!(self.view, View::Notes | View::Canvas | View::Vault), |d| {
+                let n = self.lay.picked.len();
+                d.child(div().id("only").px_2().h(px(24.)).mr_2().flex().items_center().gap_1().cursor_pointer().bg(k.today).text_color(black()).child(pix("eye", 16.)).child(chicago(if n == 1 { "1 category. Show all".into() } else { format!("{n} categories. Show all") })).on_click(cx.listener(|t, _, _, cx| {
+                    t.lay.picked.clear();
+                    t.lay.save();
+                    cx.notify()
+                })))
+            })
             .children(timer.map(|(t, ms)| {
                 div()
                     .id("running")
