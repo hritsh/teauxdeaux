@@ -200,6 +200,13 @@ impl Vault {
         listed(&private_list(), rel)
             || front(text).is_some_and(|f| f.lines().any(|l| matches!(l.split_once(':').map(|(k, v)| (k.trim(), v.trim())), Some(("private" | "fingerprint-lock", "true" | "yes")))))
     }
+
+    /// Kept from agents: private, or marked `agents: no`, which opens without Touch ID.
+    pub fn hidden(&self, rel: &str, text: &str) -> bool {
+        self.private(rel, text)
+            || rel.starts_with(crate::tumblr::FOLDER)
+            || front(text).is_some_and(|f| f.lines().any(|l| matches!(l.split_once(':').map(|(k, v)| (k.trim(), v.trim())), Some(("agents", "no" | "false")))))
+    }
 }
 
 fn private_list() -> Vec<String> {
@@ -325,7 +332,7 @@ pub fn to_markdown(files: &[File], text: &str) -> String {
         let (to, label) = (c[2].trim(), c.get(4).map(|m| m.as_str()));
         let found = resolve(files, to);
         match found {
-            Some(f) if &c[1] == "!" && is_image(&f.path) => format!("![{}](vault:{})", f.name(), enc(&f.path)),
+            Some(f) if &c[1] == "!" && is_image(&f.path) => format!("![{}](vault:{})", label.filter(|l| !l.bytes().all(|b| b.is_ascii_digit() || b == b'x')).unwrap_or(f.name()), enc(&f.path)),
             Some(f) => format!("[{}](note:{})", label.unwrap_or(to), enc(&f.path)),
             None => format!("[{}](note:?{})", label.unwrap_or(to), enc(to)),
         }
@@ -449,5 +456,6 @@ mod tests {
         assert_eq!(v.shut(&[File { path: "log/a.md".into(), mtime: 0, size: 0 }, File { path: "logs/a.md".into(), mtime: 0, size: 0 }]).len(), 1);
         assert!(!v.private("logistics.md", "") && !v.private("Memory/Core.md", ""));
         assert!(v.private("x.md", "---\nprivate: true\n---\nhi") && !v.private("x.md", "private: true"));
+        assert!(v.hidden("x.md", "---\nagents: no\n---\nhi") && !v.private("x.md", "---\nagents: no\n---\nhi") && !v.hidden("x.md", "agents: no"));
     }
 }

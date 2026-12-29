@@ -217,7 +217,14 @@ pub struct Tdx {
     pub toast: Option<(String, Instant)>,
     pub pull: Option<Pull>,
     pub body: Rc<Cell<Bounds<Pixels>>>,
+    /// The shelf's open thing: an item, or `file:` and a path.
     pub doc: Option<String>,
+    /// Which part of the shelf: "" the queue, "journal", or "ai".
+    pub seg: String,
+    /// The open file on the shelf, ready to draw. `None` while it is locked.
+    pub leaf: Option<(String, Option<String>)>,
+    /// Posts are being fetched.
+    pub posting: bool,
     pub doc_raw: Option<String>,
     pub pi: Pi,
     pub pi_input: Entity<TextareaState>,
@@ -353,6 +360,7 @@ impl Tdx {
                 t.new_day(cx);
                 t.sync();
                 t.look(cx);
+                t.posts(false, cx);
             } else {
                 t.note_away(true, window, cx);
                 t.save_pad(cx);
@@ -387,7 +395,7 @@ impl Tdx {
             motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
-            body: Rc::new(Cell::new(Bounds::default())), doc: None, doc_raw: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
+            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, posting: false, doc_raw: None, pi: Pi::new(), pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
@@ -748,7 +756,7 @@ impl Tdx {
         match ctype {
             STAGE => self.b.column(cid, &self.today).iter().map(|i| i.id.clone()).collect(),
             QUAD => self.b.quadrant(cid.parse().unwrap_or(0)).iter().map(|i| i.id.clone()).collect(),
-            SHELF => self.shelf().iter().map(|i| i.id.clone()).collect(),
+            SHELF => self.shelf(cid).iter().map(|i| i.id.clone()).chain(self.shelf_files(cid).iter().map(|f| format!("file:{}", f.path))).collect(),
             DAY => self.b.cards(ctype, cid).iter().map(|p| p.item_id.clone()).collect(),
             // A day is a record, so it keeps what was finished. Lists are for what is left.
             _ => {
@@ -758,16 +766,88 @@ impl Tdx {
         }
     }
 
-    pub fn shelf(&self) -> Vec<&Item> {
+    pub fn shelf(&self, seg: &str) -> Vec<&Item> {
+        if seg == "journal" {
+            return vec![];
+        }
+        if seg == "ai" {
+            // Everything ever saved, finished or not.
+            let mut v: Vec<&Item> = self.b.items.values().filter(|i| i.kind == "doc" && i.parent_id.is_none()).collect();
+            v.sort_by_key(|i| std::cmp::Reverse(i.created_at));
+            return v;
+        }
         let mut v: Vec<&Item> = self.b.items.values().filter(|i| ["doc", "research", "idea", "note"].contains(&i.kind.as_str()) && i.open() && i.parent_id.is_none()).collect();
         let rank = |i: &Item| ["doc", "research", "idea", "note"].iter().position(|k| *k == i.kind).unwrap_or(9);
         v.sort_by_key(|i| (rank(i), i.read_at.is_some(), std::cmp::Reverse(i.created_at)));
         v
     }
 
-    pub fn select(&mut self, ctype: &str, cid: &str, item: Option<String>, cx: &mut Context<Self>) {
+    /// Journal pages carry their date in their name; saved answers go by when they came.
+    pub fn shelf_files(&self, seg: &str) -> Vec<&File> {
+        let mut v: Vec<&File> = self.files.iter().filter(|f| f.path.ends_with(".md") && match seg {
+            "journal" => f.path.starts_with(tdx_core::tumblr::FOLDER) || f.path.to_lowercase().starts_with("journal/"),
+            "ai" => f.path.starts_with("Library/AI/"),
+            _ => false,
+        }).collect();
+        if seg == "ai" {
+            v.sort_by_key(|f| std::cmp::Reverse(f.mtime));
+        } else {
+            v.sort_by(|a, b| b.name().cmp(a.name()));
+        }
+        v
+    }
+
+    pub fn read_leaf(&mut self) {
+        let path = self.doc.as_deref().and_then(|d| d.strip_prefix("file:")).map(String::from);
+        self.leaf = path.zip(self.vault.as_ref()).and_then(|(p, v)| {
+            let t = v.read(&p).ok()?;
+            let shut = v.private(&p, &t) && !self.n.open;
+            Some((p, (!shut).then(|| tdx_core::vault::to_markdown(&self.files, &t))))
+        });
+    }
+
+    /// New posts from the blog, if one is set. Coming back to the app asks at most every six hours.
+    pub fn posts(&mut self, now: bool, cx: &mut Context<Self>) {
+        let s = tdx_core::tumblr::State::load();
+        if s.blog.is_empty() {
+            if now {
+                self.say("No blog is set up. In a terminal: bedroq tumblr <blog>", cx);
+            }
+            return;
+        }
+        let Some(v) = self.vault.clone().filter(|_| !self.posting && (now || tdx_core::store::now_ms() - s.at > 6 * 3_600_000)) else { return };
+        self.posting = true;
+        cx.spawn(async move |t, cx| {
+            let r = cx.background_executor().spawn(async move { tdx_core::tumblr::sync(&v) }).await;
+            t.update(cx, |t, cx| {
+                t.posting = false;
+                match r {
+                    Ok(n) => {
+                        if n > 0 {
+                            t.look(cx);
+                        }
+                        if now || n > 0 {
+                            t.say(format!("{n} new {} from Tumblr", if n == 1 { "post" } else { "posts" }), cx);
+                        }
+                    }
+                    Err(e) if now => t.say(format!("Tumblr: {e}"), cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn select(&mut self, ctype: &str, cid: &str, mut item: Option<String>, cx: &mut Context<Self>) {
         if ctype == SHELF {
+            self.seg = cid.into();
             self.doc = item.clone();
+            self.read_leaf();
+            // A file is not an item, so nothing meant for tasks can act on it.
+            item = item.filter(|i| !i.starts_with("file:"));
             self.doc_raw = item.as_ref().and_then(|i| self.said(i));
         }
         if ctype == TRAY {
@@ -824,6 +904,7 @@ impl Tdx {
             STAGE => s(&["later", "next", "doing", "waiting", "done"]),
             QUAD => s(&["0", "1", "2", "3"]),
             LIST => self.b.lists.iter().map(|l| l.id.clone()).collect(),
+            SHELF => s(&["", "journal", "ai"]),
             TRAY => self.b.trays.iter().map(|t| t.id.clone()).collect(),
             _ => vec![self.cur.cid.clone()],
         }
@@ -831,7 +912,7 @@ impl Tdx {
 
     fn step(&mut self, dx: i64, dy: i64, cx: &mut Context<Self>) {
         let here = self.list(&self.cur.ctype, &self.cur.cid);
-        let at = self.cur.item.as_ref().and_then(|i| here.iter().position(|x| x == i));
+        let at = if self.cur.ctype == SHELF { self.doc.as_ref() } else { self.cur.item.as_ref() }.and_then(|i| here.iter().position(|x| x == i));
         if dy != 0 {
             let n = here.len() as i64;
             if n == 0 {
@@ -865,7 +946,7 @@ impl Tdx {
             View::Board | View::Month | View::Notes | View::Canvas => (DAY, self.today.clone()),
             View::Kanban => (STAGE, "next".into()),
             View::Matrix => (QUAD, "0".into()),
-            View::Shelf => (SHELF, String::new()),
+            View::Shelf => (SHELF, self.seg.clone()),
         }];
         if self.lay.shown(Panel::Lists) {
             areas.push((IMPORTANT, String::new()));
@@ -898,7 +979,7 @@ impl Tdx {
             }
             View::Kanban => (STAGE, if self.b.column("doing", &self.today).is_empty() { "next".into() } else { "doing".to_string() }),
             View::Matrix => (QUAD, "0".into()),
-            View::Shelf => (SHELF, String::new()),
+            View::Shelf => (SHELF, self.seg.clone()),
         };
         // Keep the same card under the cursor if the new view shows it here.
         let l = self.list(t, &c);
@@ -1045,7 +1126,13 @@ impl Tdx {
                     None => self.say("Nothing in progress", cx),
                 };
             }
+            "open" if self.view == View::Shelf && self.cur.ctype == SHELF && self.leaf.is_some() => {
+                let p = self.leaf.as_ref().unwrap().0.clone();
+                return self.open_file(&p, window, cx);
+            }
+            "posts" => return self.posts(true, cx),
             "research" => {
+                self.seg = String::new();
                 self.set_view(View::Shelf, cx);
                 return self.begin(Edit::Add { ctype: SHELF.into(), cid: "research".into() }, "", window, cx);
             }

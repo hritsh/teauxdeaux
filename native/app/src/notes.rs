@@ -236,6 +236,7 @@ impl Tdx {
             t.update(cx, |t, cx| match r {
                 Some(Ok(())) => {
                     t.n.open = true;
+                    t.read_leaf();
                     if let Some(p) = t.n.want.take() {
                         let tx = t.tx.clone();
                         tx.try_send(Msg::Go(format!("goto:{p}"))).ok();
@@ -259,6 +260,7 @@ impl Tdx {
             self.n.away = Some(Instant::now());
         } else if self.n.away.take().is_some_and(|t| t.elapsed() > Duration::from_secs(900)) && self.n.open {
             self.n.open = false;
+            self.read_leaf();
             if self.n.note.as_ref().is_some_and(|n| n.private) {
                 self.n.want = self.n.note.take().map(|n| n.path);
             }
@@ -271,6 +273,7 @@ impl Tdx {
         let Some(v) = self.vault.clone() else { return };
         self.n.shut = v.shut(&self.files);
         self.pages = crate::views::pages(&v, &self.files);
+        self.read_leaf();
         if self.n.note.as_ref().is_some_and(|n| n.dirty) {
             self.save_note(window, cx);
         }

@@ -50,6 +50,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ("research", "", "New research", "Make"),
     ("paste", "cmd-v", "Paste (picture, answer to read, or tasks)", "Make"),
     ("import", "cmd-shift-o", "Open a Markdown file to read later", "Make"),
+    ("posts", "", "Fetch new Tumblr posts", "Make"),
     ("open", "enter", "Open", "Task"),
     ("rename", "r i", "Rename", "Task"),
     ("done", "x d", "Done / not done", "Task"),

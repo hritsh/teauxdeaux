@@ -125,7 +125,7 @@ impl Index {
                         continue;
                     }
                     let Ok(t) = v.read(&f.path) else { continue };
-                    self.put(&Doc { key: f.path.clone(), title: f.name().into(), stamp: f.mtime, private: v.private(&f.path, &t) }, &t)?;
+                    self.put(&Doc { key: f.path.clone(), title: f.name().into(), stamp: f.mtime, private: v.hidden(&f.path, &t) }, &t)?;
                     n += 1;
                 }
             }

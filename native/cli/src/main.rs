@@ -5,7 +5,7 @@ mod serve;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::io::Read;
-use tdx_core::{helper::Helper, hub::Hub, index::Index, model::*, vault::{self, Saved, Vault}, parse::{self, Parsed}, poke, reader, split::{self, Piece}, store::{Store, data_dir, new_id}, v1};
+use tdx_core::{helper::Helper, hub::Hub, index::Index, model::*, vault::{self, Saved, Vault}, parse::{self, Parsed}, poke, reader, split::{self, Piece}, store::{Store, data_dir, new_id}, tumblr, v1};
 
 const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
 
@@ -36,6 +36,7 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
   undo | redo | history
   lists
   sync | hub <url>           sync now; point this Mac at the hub (token on stdin)
+  tumblr [blog]              copy new posts into the vault; naming a blog sets it up (key on stdin)
   import-v1 [db]             copy the old database in (read-only, repeatable)
   backup <file>              consistent copy of the database
   serve [port]               run the hub
@@ -350,7 +351,7 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             let files = v.files();
             let f = files.iter().find(|f| f.path == words).or_else(|| vault::resolve(&files, &words)).with_context(|| format!("no note called \"{words}\""))?;
             let t = v.read(&f.path)?;
-            if PRIVATE_HIDDEN.get() == Some(&true) && v.private(&f.path, &t) {
+            if PRIVATE_HIDDEN.get() == Some(&true) && v.hidden(&f.path, &t) {
                 bail!("that note is private");
             }
             json!(t)
@@ -363,7 +364,7 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             }
             let (text, agent) = (stdin()?, PRIVATE_HIDDEN.get() == Some(&true));
             let old = if a.opt("append").is_some() { Some(v.read(&to)?) } else { None };
-            if agent && v.private(&to, old.as_deref().unwrap_or(&text)) {
+            if agent && v.hidden(&to, old.as_deref().unwrap_or(&text)) {
                 bail!("that place is private");
             }
             let (new, was) = match &old {
@@ -375,6 +376,13 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
                 Saved::Changed(_) if old.is_none() => bail!("{to} already exists; use --append or another name"),
                 Saved::Changed(_) => bail!("{to} changed while saving; try again"),
             }
+        }
+        "tumblr" => {
+            if !words.trim().is_empty() {
+                tumblr::setup(&words, &stdin()?)?;
+            }
+            let v = Vault::open().context("no vault on this Mac")?;
+            json!(format!("{} new posts", tumblr::sync(&v)?))
         }
         "lists" => {
             let b = load(s)?;

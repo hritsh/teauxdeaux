@@ -10,6 +10,7 @@ pub mod reader;
 pub mod split;
 pub mod store;
 pub mod ticktick;
+pub mod tumblr;
 pub mod v1;
 pub mod vault;
 pub mod views;

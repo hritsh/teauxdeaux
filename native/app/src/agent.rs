@@ -57,13 +57,13 @@ impl Tdx {
         }
         match self.view {
             View::Notes => {
-                if let Some(n) = self.n.note.as_ref().filter(|n| !n.private) {
+                if let Some(n) = self.n.note.as_ref().filter(|n| !n.private && self.vault.as_ref().is_some_and(|v| !v.hidden(&n.path, &n.ed.read(cx).value()))) {
                     let (text, sel) = n.ed.read_with(cx, |e, _| (e.value().to_string(), e.selected_range()));
                     let picked = text.get(sel).unwrap_or("").trim().to_string();
                     if picked.len() > 3 {
                         v.push(Seen { kind: "words", name: format!("“{}”", clip(&picked, 24)), text: format!("Selected words in the note {}:\n{}", n.path, clip(&picked, 6000)) });
                     }
-                    let links = n.links.iter().filter(|l| !self.shut_note(l)).cloned().collect::<Vec<_>>().join(", ");
+                    let links = n.links.iter().filter(|l| !self.shut_note(l) && !l.starts_with(tdx_core::tumblr::FOLDER)).cloned().collect::<Vec<_>>().join(", ");
                     v.push(Seen { kind: "note", name: vault::stem(&n.path).into(), text: format!("Open note {} (linked from: {}):\n{}", n.path, if links.is_empty() { "nothing" } else { &links }, clip(&text, 12000)) });
                 }
             }
