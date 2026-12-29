@@ -22,6 +22,8 @@ pub struct Agent {
     off: HashSet<&'static str>,
     /// The last screen sent, so it is not sent twice.
     pub told: String,
+    /// A redraw for the waiting dots is already on its way.
+    ticking: std::cell::Cell<bool>,
 }
 
 pub enum Say {
@@ -73,7 +75,7 @@ impl Tdx {
                 }
             }
             View::Canvas => {
-                if let Some(c) = &self.n.canvas {
+                if let Some(c) = self.n.canvas.as_ref().filter(|c| !self.shut_note(&c.path) && self.vault.as_ref().is_some_and(|v| !v.hidden(&c.path, ""))) {
                     v.push(Seen { kind: "canvas", name: vault::stem(&c.path).into(), text: format!("Open canvas {}:\n{}", c.path, clip(&c.words(), 8000)) });
                 }
             }
@@ -378,11 +380,15 @@ impl Tdx {
         let dots = busy.then(|| {
             let still = cx.reduce_motion();
             let n = if still { 3 } else { (tdx_core::store::now_ms() / 260 % 4) as usize };
-            if !still {
+            if !still && !self.agent.ticking.replace(true) {
                 let me = cx.entity().downgrade();
                 window.spawn(cx, async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(260)).await;
-                    me.update(cx, |_, cx| cx.notify()).ok();
+                    me.update(cx, |t, cx| {
+                        t.agent.ticking.set(false);
+                        cx.notify()
+                    })
+                    .ok();
                 }).detach();
             }
             div().py_2().flex().gap_1().children((0..3).map(|i| div().size(px(8.)).bg(if i < n { k.go } else { k.rule })))
