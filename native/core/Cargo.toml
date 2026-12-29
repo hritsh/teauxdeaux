@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 htmd = "0.8"
@@ -17,3 +17,4 @@ ureq = { version = "2", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 webp = { version = "0.3", default-features = false }
+serde_yaml_ng = "0.10.0"

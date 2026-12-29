@@ -56,6 +56,27 @@ impl Hub {
             .set("Authorization", &format!("Bearer {}", self.token))
     }
 
+    /// One question to the hub (or, under `/hermes`, to Hermes through it).
+    pub fn ask(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+        let r = self.call(method, path, 20);
+        let r = match body {
+            Some(b) => r.send_json(b),
+            None => r.call(),
+        };
+        Ok(r.map_err(plain)?.into_json().unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Post and hand back each line as it comes. `each` returns false to stop listening.
+    pub fn stream(&self, path: &str, body: serde_json::Value, mut each: impl FnMut(&str) -> bool) -> Result<()> {
+        let r = self.call("POST", path, 900).send_json(body).map_err(plain)?;
+        for l in std::io::BufRead::lines(std::io::BufReader::new(r.into_reader())) {
+            if !each(&l?) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub fn sync(&self, s: &mut Store) -> Result<Synced> {
         let mut done = Synced::default();
         let num = |s: &Store, k: &str| s.meta(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);

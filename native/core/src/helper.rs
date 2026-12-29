@@ -3,8 +3,28 @@
 //! missing (the hub on the Air, an older macOS) callers carry on without it.
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{io::{BufRead, BufReader, Write}, process::{Child, ChildStdin, ChildStdout, Command, Stdio}};
+
+/// Something on a calendar. Read only, never stored or synced: the calendar is the truth.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Event {
+    pub id: String,
+    pub title: String,
+    /// First and last day it touches.
+    pub day: String,
+    pub last: String,
+    /// "14:00", or empty for all day.
+    pub at: String,
+    pub until: String,
+    pub calendar: String,
+    /// A birthday or a holiday: worth knowing, not worth a row.
+    pub quiet: bool,
+    pub color: String,
+    pub place: String,
+    pub url: String,
+}
 
 pub struct Helper {
     child: Child,
@@ -44,6 +64,12 @@ impl Helper {
     pub fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let v = self.ask(json!({"op": "embed", "texts": texts}))?;
         Ok(serde_json::from_value(v["v"].clone())?)
+    }
+
+    /// Events between two days, from the Mac's own Calendar. Asks for permission once.
+    pub fn events(&mut self, from: &str, to: &str) -> Result<Vec<Event>> {
+        let v = self.ask(json!({"op": "events", "from": from, "to": to}))?;
+        Ok(serde_json::from_value(v["events"].clone())?)
     }
 
     pub fn unlock(&mut self, why: &str) -> Result<()> {

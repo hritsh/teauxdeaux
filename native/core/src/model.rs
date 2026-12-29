@@ -654,7 +654,7 @@ impl Store {
 
     /// A guess from the on-device model. Only fills a gap, and is not an undo step or an edit.
     pub fn guess(&mut self, item: &str, cat: &str, icon: Option<&str>) -> Result<bool> {
-        if !CATS.iter().any(|x| x.0 == cat) || !self.get("item", item, "category")?.is_null() {
+        if cat != "none" && !CATS.iter().any(|x| x.0 == cat) || !self.get("item", item, "category")?.is_null() {
             return Ok(false);
         }
         self.batch("", |s| s.write("item", item, &[("category", json!(cat)), ("icon", json!(icon)), ("auto", json!(1))]))?;

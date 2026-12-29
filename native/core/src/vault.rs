@@ -6,7 +6,7 @@ use crate::{reader, store::data_dir};
 use anyhow::{Context, Result, bail};
 use regex::{Captures, Regex};
 use sha2::{Digest, Sha256};
-use std::{path::{Component, Path, PathBuf}, sync::LazyLock, time::UNIX_EPOCH};
+use std::{collections::HashSet, path::{Component, Path, PathBuf}, sync::LazyLock, time::UNIX_EPOCH};
 
 static WIKI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[\[([^\]\|#\n]*)(#[^\]\|\n]*)?(?:\|([^\]\n]*))?\]\]").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([A-Za-z][\w/-]*)").unwrap());
@@ -189,13 +189,74 @@ impl Vault {
         Ok(())
     }
 
+    /// Which of these are private by where they are. Front matter is only seen on opening.
+    pub fn shut(&self, files: &[File]) -> HashSet<String> {
+        let list = private_list();
+        files.iter().filter(|f| listed(&list, &f.path)).map(|f| f.path.clone()).collect()
+    }
+
     /// True for anything an agent on someone else's computer must not read.
     pub fn private(&self, rel: &str, text: &str) -> bool {
-        let list = std::fs::read_to_string(data_dir().join("private.txt")).unwrap_or(PRIVATE.into());
-        let low = rel.to_lowercase();
-        list.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && !l.starts_with('#')).any(|l| low == l || low.starts_with(&format!("{}/", l.trim_end_matches('/'))))
+        listed(&private_list(), rel)
             || front(text).is_some_and(|f| f.lines().any(|l| matches!(l.split_once(':').map(|(k, v)| (k.trim(), v.trim())), Some(("private" | "fingerprint-lock", "true" | "yes")))))
     }
+}
+
+fn private_list() -> Vec<String> {
+    let t = std::fs::read_to_string(data_dir().join("private.txt")).unwrap_or(PRIVATE.into());
+    t.lines().map(|l| l.trim().trim_end_matches('/').to_lowercase()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+}
+
+fn listed(list: &[String], rel: &str) -> bool {
+    let low = rel.to_lowercase();
+    list.iter().any(|l| low.strip_prefix(l.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/')))
+}
+
+/// Two edits of one text, if they touched different parts of it.
+pub fn merge(base: &str, mine: &str, theirs: &str) -> Option<String> {
+    // The single stretch of lines each side replaced: (from, to, new lines).
+    let cut = |new: &str| -> (usize, usize, String) {
+        let (b, n): (Vec<&str>, Vec<&str>) = (base.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
+        let a = b.iter().zip(&n).take_while(|(x, y)| x == y).count();
+        let z = b[a..].iter().rev().zip(n[a..].iter().rev()).take_while(|(x, y)| x == y).count();
+        (a, b.len() - z, n[a..n.len() - z].concat())
+    };
+    let (m, t) = (cut(mine), cut(theirs));
+    if m == t || theirs == base {
+        return Some(mine.into());
+    }
+    if mine == base {
+        return Some(theirs.into());
+    }
+    let (x, y) = if (m.0, m.1) <= (t.0, t.1) { (m, t) } else { (t, m) };
+    // Touching edits (both added a line at the same place) are a clash too.
+    if x.1 >= y.0 {
+        return None;
+    }
+    let b: Vec<&str> = base.split_inclusive('\n').collect();
+    Some([&b[..x.0].concat(), &x.2, &b[x.1..y.0].concat(), &y.2, &b[y.1..].concat()].map(|s| s.as_str()).concat())
+}
+
+/// Point links to a note at its new name. Only links that did mean this note change.
+pub fn relink(text: &str, files: &[File], from: &str, to: &str) -> String {
+    WIKI.replace_all(text, |c: &Captures| {
+        let old = c[2].trim();
+        if resolve(files, old).is_none_or(|f| f.path != from) {
+            return c[0].to_string();
+        }
+        let new = if old.contains('/') { to.strip_suffix(".md").unwrap_or(to) } else { stem(to) };
+        format!("{}[[{new}{}{}]]", &c[1], c.get(3).map_or("", |m| m.as_str()), c.get(4).map_or(String::new(), |m| format!("|{}", m.as_str())))
+    })
+    .into_owned()
+}
+
+/// The link the cursor is in, if any: (target, whether it is a wiki link).
+pub fn link_at(text: &str, at: usize) -> Option<(String, bool)> {
+    if let Some(c) = WIKI.captures_iter(text).find(|c| c.get(0).is_some_and(|m| m.start() <= at && at <= m.end())) {
+        return Some((c[2].trim().to_string(), true));
+    }
+    static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://[^\s<>)\]]+").unwrap());
+    URL.find_iter(text).find(|m| m.start() <= at && at <= m.end()).map(|m| (m.as_str().to_string(), false))
 }
 
 fn keep_version(rel: &str, text: &str) {
@@ -253,23 +314,51 @@ pub fn resolve<'a>(files: &'a [File], link: &str) -> Option<&'a File> {
 }
 
 /// Obsidian's links and embeds as ordinary Markdown, for the reading view. Links become
-/// `note:<path>` and pictures the full path of the file.
-pub fn to_markdown(v: &Vault, files: &[File], text: &str) -> String {
+/// `note:<path>` and pictures `vault:<path>`.
+pub fn to_markdown(files: &[File], text: &str) -> String {
     let body = match front(text) {
         Some(f) => text[f.len() + 8..].trim_start_matches('-').trim_start_matches('\n'),
         None => text,
     };
     let enc = |p: &str| p.replace('%', "%25").replace(' ', "%20").replace('(', "%28").replace(')', "%29");
-    WIKI.replace_all(body, |c: &Captures| {
+    let wiki = |s: &str| WIKI.replace_all(s, |c: &Captures| {
         let (to, label) = (c[2].trim(), c.get(4).map(|m| m.as_str()));
         let found = resolve(files, to);
         match found {
-            Some(f) if &c[1] == "!" && is_image(&f.path) => format!("![{}]({})", f.name(), enc(&v.root.join(&f.path).to_string_lossy())),
+            Some(f) if &c[1] == "!" && is_image(&f.path) => format!("![{}](vault:{})", f.name(), enc(&f.path)),
             Some(f) => format!("[{}](note:{})", label.unwrap_or(to), enc(&f.path)),
             None => format!("[{}](note:?{})", label.unwrap_or(to), enc(to)),
         }
     })
-    .into_owned()
+    .into_owned();
+    // Code is shown as it was written, whatever is in it.
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==(\S(?:[^=]*\S)?)==").unwrap());
+    let mut fence: Option<String> = None;
+    let mut out = String::with_capacity(body.len() + 64);
+    for line in body.split_inclusive('\n') {
+        let t = line.trim_start();
+        let run: String = t.chars().take_while(|c| *c == '`' || *c == '~').collect();
+        if let Some(f) = &fence {
+            if run.starts_with(f.as_str()) {
+                fence = None;
+            }
+            out.push_str(line);
+        } else if run.len() >= 3 {
+            fence = Some(run);
+            out.push_str(line);
+        } else {
+            for (i, part) in line.split('`').enumerate() {
+                if i > 0 {
+                    out.push('`');
+                }
+                match i % 2 {
+                    0 => out.push_str(&MARK.replace_all(&wiki(part), "**$1**")),
+                    _ => out.push_str(part),
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -295,6 +384,12 @@ mod tests {
     }
 
     #[test]
+    fn code_is_left_alone() {
+        let t = "a ==key== `==b== [[x]]`\n```\n[[y]] ==z==\n```\n[[q]]";
+        assert_eq!(to_markdown(&[], t), "a **key** `==b== [[x]]`\n```\n[[y]] ==z==\n```\n[q](note:?q)");
+    }
+
+    #[test]
     fn paths_stay_inside() {
         let v = v("b");
         for bad in ["../x.md", "/etc/passwd", ".obsidian/app.json", "uni/../../x", "", "uni/.hidden/x.md"] {
@@ -315,17 +410,43 @@ mod tests {
         assert_eq!(resolve(&fs, "essay").unwrap().path, "Essay.md");
         assert_eq!(resolve(&fs, "uni/deep").unwrap().path, "uni/deep.md");
         assert!(resolve(&fs, "ess").is_none());
-        let md = to_markdown(&v, &fs, "---\ntags: a\n---\nsee [[deep|this]] and [[Nope]] ![[pic one.png]]");
-        assert!(md.starts_with("see [this](note:uni/deep.md) and [Nope](note:?Nope) ![pic one.png]("), "{md}");
+        let md = to_markdown(&fs, "---\ntags: a\n---\nsee [[deep|this]] and [[Nope]] ![[pic one.png]]");
+        assert!(md.starts_with("see [this](note:uni/deep.md) and [Nope](note:?Nope) ![pic one.png](vault:"), "{md}");
         assert!(md.ends_with("pic%20one.png)"));
         assert_eq!(links("a [[B|c]] ![[d.png]] [[E#f]]"), ["B", "d.png", "E"]);
         assert_eq!(tags("#one x #two/b a#no # no"), ["one", "two/b"]);
     }
 
     #[test]
+    fn edits_apart_merge_and_edits_together_do_not() {
+        let b = "a\nb\nc\nd\ne\n";
+        assert_eq!(merge(b, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\ne\nf\n").as_deref(), Some("A\nb\nc\nd\ne\nf\n"));
+        assert_eq!(merge(b, "a\nb\nc\nd\nE\n", "x\na\nb\nc\nd\ne\n").as_deref(), Some("x\na\nb\nc\nd\nE\n"));
+        assert_eq!(merge(b, "a\nB\nc\nd\ne\n", "a\nZ\nc\nd\ne\n"), None);
+        assert_eq!(merge(b, b, "a\n").as_deref(), Some("a\n"));
+        assert_eq!(merge("", "x", "x").as_deref(), Some("x"));
+        assert_eq!(merge("", "x", "y"), None);
+    }
+
+    #[test]
+    fn a_rename_takes_its_links_along() {
+        let v = v("e");
+        for f in ["Old.md", "uni/Old two.md", "x.md"] {
+            std::fs::write(v.root.join(f), "x").unwrap();
+        }
+        let fs = v.files();
+        let t = "[[Old]] [[old|this]] [[Old#Part]] ![[Old]] [[Old two]] [[nothing]]";
+        assert_eq!(relink(t, &fs, "Old.md", "uni/New.md"), "[[New]] [[New|this]] [[New#Part]] ![[New]] [[Old two]] [[nothing]]");
+        assert_eq!(link_at("see [[Old|x]] ok", 7), Some(("Old".into(), true)));
+        assert_eq!(link_at("see https://a.b/c) ok", 9), Some(("https://a.b/c".into(), false)));
+        assert_eq!(link_at("see [[Old]] ok", 1), None);
+    }
+
+    #[test]
     fn private_notes_are_private() {
         let v = v("d");
         assert!(v.private("Memory/People.md", "") && v.private("memory/health and routines.md", "") && v.private("log/2026.md", ""));
+        assert_eq!(v.shut(&[File { path: "log/a.md".into(), mtime: 0, size: 0 }, File { path: "logs/a.md".into(), mtime: 0, size: 0 }]).len(), 1);
         assert!(!v.private("logistics.md", "") && !v.private("Memory/Core.md", ""));
         assert!(v.private("x.md", "---\nprivate: true\n---\nhi") && !v.private("x.md", "private: true"));
     }

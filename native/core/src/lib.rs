@@ -1,3 +1,4 @@
+pub mod canvas;
 pub mod frac;
 pub mod helper;
 pub mod hub;
@@ -11,3 +12,8 @@ pub mod store;
 pub mod ticktick;
 pub mod v1;
 pub mod vault;
+pub mod views;
+
+/// What the app is called, everywhere a person can read it. Changing this line, `APP` in
+/// `bundle.sh` and the Raymarch entry renames it; ids and folders on disk keep `tdx`.
+pub const APP: &str = "bedroq";

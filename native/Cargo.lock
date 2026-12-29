@@ -745,6 +745,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bedroq"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "chrono",
+ "gpui-kit",
+ "iana-time-zone",
+ "image",
+ "imagesize 0.14.0",
+ "merman",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-svg",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tdx-core",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7605,6 +7629,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8109,29 +8146,11 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "sha2 0.10.9",
  "ureq",
  "uuid",
  "webp",
-]
-
-[[package]]
-name = "teauxdeaux"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "chrono",
- "gpui-kit",
- "iana-time-zone",
- "imagesize 0.14.0",
- "merman",
- "ratex-layout",
- "ratex-parser",
- "ratex-svg",
- "serde_json",
- "sha2 0.10.9",
- "tdx-core",
 ]
 
 [[package]]
@@ -8683,6 +8702,12 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"
