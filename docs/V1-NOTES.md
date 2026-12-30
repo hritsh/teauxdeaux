@@ -4,7 +4,7 @@
 
 > Full feature spec: [`docs/SPEC.md`](SPEC.md) ·
 > schema: [`docs/DATA-MODEL.md`](DATA-MODEL.md) ·
-> API: [`docs/API.md`](API.md) · rationale: [`DECISIONS.md`](DECISIONS.md)
+> API: [`docs/API.md`](API.md) · rationale: [`DECISIONS.md`](../DECISIONS.md)
 
 Single user, single machine, pinned tab. No auth, no multi-tenancy, no deploy story.
 Never add a feature "for generality."
