@@ -72,7 +72,7 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 ## 30 Dec 2026
 | # | Asked | State | Checked by |
 |---|---|---|---|
-| 45 | A deleted task still shows as a TickTick event | built | TickTick had dropped it; its calendar feed lags. bedroq now hides such events |
+| 45 | A deleted task still shows as a TickTick event | done | gone from the real board in 3.1. TickTick had already dropped it; bedroq now hides events its calendar still shows for deleted tasks |
 | 46 | Panels look like one mess | done | gaps, titles and colours seen on every view, light and dark |
 | 47 | Notes: tabs, split views, more features | done | opened, split, dragged, closed, brought back, restarted; outline, daily note, moving files by dragging; random input |
 | 48 | Canvas is a type of note, as in Obsidian | done | opens in a tab, beside a note |
