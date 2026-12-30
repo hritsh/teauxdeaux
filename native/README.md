@@ -47,6 +47,7 @@ To drive the window from a script, with made-up data:
 
 - **An item is not its position.** Where a task sits (day, list, free spot, span) is a separate row, so TickTick or a category never moves your layout.
 - **Sync** sends changed fields and the newest wins per field. The Mac holds one request open and the hub answers when something changes, so there is no polling. Deletes are flags, which is also how undo works.
+- The sidebar's tree of notes and its keys are in `app/src/tree.rs`. Notes keeps its own open or shut (`lay.side_notes`).
 - **Notes** open in tabs and split panes (`app/src/tabs.rs`). A canvas is a file like any other.
 - **Notes are never overwritten blindly.** If a file changed elsewhere, changes in different places are merged; in the same place, both are kept and you choose.
 - **Days are plain dates**, so nothing shifts between time zones.

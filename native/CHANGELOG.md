@@ -1,5 +1,14 @@
 # What changed
 
+## 3.3, 30 December 2026
+
+- **In Notes the sidebar starts with your notes.** They come first, under buttons for back, forward, today's note and a new note. Categories and lists are below.
+- Notes remembers its own sidebar: open there, shut on the board, or the other way round. ⌘S still toggles the one you see.
+- The sidebar always shows the note in front: its folders open and it scrolls there.
+- ⌘⇧E moves the keys into the list of notes and back. `j` `k` move, `l` or ↵ opens, `h` folds, `n` makes a note in that folder, `D` moves one to the trash.
+- **⌘K in Notes finds notes.** Loose typing is fine: `trw` finds Trapping Rain Water, words can be in any order, and one wrong letter is forgiven. Notes with the words inside them come after. Before you type, it lists the notes used last, so ⌘K ↵ goes back to the previous one.
+- ⌘K again looks for the same words in tasks and commands. `:` opens commands directly.
+
 ## 3.2, 30 December 2026
 
 - The selected task stays in sight. `j`, `k` and the rest now scroll every list with them. In Month, going past what fits opens the day.

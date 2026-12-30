@@ -196,6 +196,7 @@ impl Tdx {
 
     pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(cx);
+        self.tree = None;
         if vault::is_image(path) {
             if let Some(p) = self.vault.as_ref().and_then(|v| v.at(path).ok()) {
                 cx.open_with_system(&p);
@@ -244,11 +245,6 @@ impl Tdx {
         self.n.want = None;
         self.n.canvas = None;
         self.edit_text(path, text, private, window, cx);
-        let mut d = path;
-        while let Some((up, _)) = d.rsplit_once('/') {
-            self.open_dirs.insert(up.into());
-            d = up;
-        }
         self.go.send(Job::Links(path.into())).ok();
     }
 

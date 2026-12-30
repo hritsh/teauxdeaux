@@ -81,7 +81,7 @@ impl Render for Tdx {
         // A new window size, panel or zoom moves everything; that is not a card moving.
         let mut h = DefaultHasher::new();
         let v = window.viewport_size();
-        (f32::from(v.width) as i32, f32::from(v.height) as i32, self.view as u8, self.lay.sidebar, self.lay.agent).hash(&mut h);
+        (f32::from(v.width) as i32, f32::from(v.height) as i32, self.view as u8, self.side(), self.lay.agent).hash(&mut h);
         format!("{:?}{:?}{:?}", self.lay.left, self.lay.right, self.lay.bottom).hash(&mut h);
         for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
             (x as i32).hash(&mut h);
@@ -92,8 +92,8 @@ impl Render for Tdx {
         let bottom = !l.bottom.is_empty() && self.view != View::Notes;
         let full = [l.side_w, l.left_w, l.right_w, l.agent_w, l.bottom_h];
         // Beside the agent there may be no room for the inbox too; it comes back when the agent goes.
-        let room = f32::from(v.width) - if l.sidebar { l.side_w } else { 0. } - l.agent_w - l.right_w;
-        let open = [l.sidebar, !l.left.is_empty(), !l.right.is_empty() && !(l.agent && room < 520.), l.agent, bottom];
+        let room = f32::from(v.width) - if self.side() { l.side_w } else { 0. } - l.agent_w - l.right_w;
+        let open = [self.side(), !l.left.is_empty(), !l.right.is_empty() && !(l.agent && room < 520.), l.agent, bottom];
         let wide: [f32; 5] = std::array::from_fn(|i| self.door(i, if open[i] && !alone { full[i] } else { 0. }, window, cx));
         self.doors_at = Some(self.view);
         wide.map(|w| w as i32).hash(&mut h);
@@ -278,7 +278,7 @@ impl Tdx {
             .bg(k.bar)
             .text_color(white())
             .child(grip(div().w(px(80.)).flex_none()))
-            .child(icon("sidebar", "sidebar", self.lay.sidebar))
+            .child(icon("sidebar", "sidebar", self.side()))
             .children(tabs)
             .child(grip(div().flex_1()))
             .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))

@@ -1,6 +1,6 @@
 //! Things that sit on top: the palette, the open task, the shortcuts, and Pi.
 
-use crate::{app::*, docview, keys::KEYS, pix::{self, tile}, theme::*};
+use crate::{app::{*, View}, docview, keys::KEYS, pix::{self, tile}, theme::*};
 use gpui_kit::{component::input::{Input, Textarea}, prelude::FluentBuilder, *};
 use serde_json::json;
 use tdx_core::{model::*, models::{Choice, short}, parse};
@@ -28,6 +28,8 @@ pub enum Act {
     Mind(bool, Choice),
     /// Another folder, in the same list.
     Folder(String),
+    /// The same words, looked for everywhere.
+    All,
     Nothing,
 }
 
@@ -39,6 +41,40 @@ fn score(hay: &str, q: &str) -> Option<i32> {
     }
     let mut it = hay.chars();
     (q.len() > 1 && q.chars().all(|c| it.any(|h| h == c))).then_some(5)
+}
+
+/// How well a name answers what was typed: every word must be in it, in any order. Whole
+/// pieces beat letters picked out in order, which beat the same with one letter wrong.
+fn fuzzy(hay: &str, q: &str) -> Option<i32> {
+    let h: Vec<char> = hay.to_lowercase().chars().collect();
+    let edge = |i: usize| i == 0 || !h[i - 1].is_alphanumeric();
+    let one = |w: &[char]| -> Option<i32> {
+        let whole = h.windows(w.len()).enumerate().filter(|x| x.1 == w).map(|(i, _)| if i == 0 { 100 } else if edge(i) { 90 } else { 60 }).max();
+        // From each place it could begin: letters that start a word are free, gaps cost.
+        whole.or_else(|| {
+            (0..h.len())
+                .filter(|s| w.len() > 1 && h[*s] == w[0])
+                .filter_map(|s| {
+                    let (mut at, mut cost) = (s, if edge(s) { 0 } else { 6 });
+                    for c in &w[1..] {
+                        let next = (at + 1..h.len()).find(|i| h[*i] == *c)?;
+                        cost += if next == at + 1 { 0 } else if edge(next) { 2 } else { 3 + (next - at) as i32 };
+                        at = next;
+                    }
+                    Some(45 - cost).filter(|s| *s > 0)
+                })
+                .max()
+        })
+    };
+    let mut all = 0;
+    let mut n = 0;
+    for w in q.split_whitespace() {
+        let w: Vec<char> = w.to_lowercase().chars().collect();
+        let slip = || (w.len() > 3).then(|| (0..w.len()).filter_map(|i| one(&[&w[..i], &w[i + 1..]].concat())).max()).flatten().map(|s| (s / 3).max(1));
+        all += one(&w).or_else(slip)?;
+        n += 1;
+    }
+    Some(if n == 0 { 0 } else { all / n })
 }
 
 impl Tdx {
@@ -58,7 +94,7 @@ impl Tdx {
             Pal::Commands => {
                 let mut v: Vec<(i32, Row)> = KEYS
                     .iter()
-                    .filter(|k| !k.2.is_empty() && !matches!(k.0, "vault" | "palette"))
+                    .filter(|k| !k.2.is_empty() && !matches!(k.0, "vault" | "palette" | "commands"))
                     .map(|k| (k.0, self.called(k.0)))
                     .filter_map(|(c, name)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
@@ -108,19 +144,38 @@ impl Tdx {
                 v.into_iter().map(|x| x.1).collect()
             }
             Pal::Files => {
-                let mut v: Vec<(i32, i64, Row)> = self.files.iter().filter(|f| !tdx_core::vault::is_image(&f.path)).filter_map(|f| Some((if q.is_empty() { 0 } else { score(f.name(), &q).or_else(|| score(&f.path, &q).map(|s| s - 30))? }, f.mtime, self.file_row(&f.path)))).collect();
-                v.sort_by_key(|x| (-x.0, -x.1));
-                v.truncate(12);
-                let mut v: Vec<Row> = v.into_iter().map(|x| x.2).collect();
+                // Nothing typed: the notes used last, the one before this first.
+                let here = self.note_path().filter(|_| self.view == View::Notes);
+                let used = |p: &str| self.recent.iter().position(|r| matches!(r, crate::lists::Place::Note(n) if n == p)).unwrap_or(99);
+                let mut v: Vec<(i32, usize, i64, &str)> = self
+                    .files
+                    .iter()
+                    .filter(|f| !tdx_core::vault::is_image(&f.path) && (!q.is_empty() || here != Some(f.path.as_str())))
+                    .filter_map(|f| Some((fuzzy(f.name(), &q).into_iter().chain(fuzzy(&f.path, &q).filter(|s| *s >= 50).map(|s| s - 30)).max()?, used(&f.path), f.mtime, f.path.as_str())))
+                    .collect();
+                v.sort_by_key(|x| (-x.0, x.1, -x.2));
+                // Words inside notes come after names. A locked note must not say what is in it.
+                let mut inside: Vec<&str> = vec![];
+                if self.find.1 == raw && q.len() > 3 {
+                    inside = self.find.2.iter().map(|h| h.key.as_str()).filter(|p| !p.starts_with("item:") && !self.shut_note(p) && !v.iter().any(|x| x.3 == *p && x.0 >= 60)).take(5).collect();
+                }
+                // What is only half like the words gives way to notes that have them.
+                v.retain(|x| x.0 >= 30 || !inside.contains(&x.3));
+                v.truncate(if q.is_empty() { 11 } else { 10 - inside.len() });
+                let mut v: Vec<Row> = v.into_iter().map(|x| self.file_row(x.3)).collect();
+                v.extend(inside.into_iter().map(|p| Row { right: "inside".into(), ..self.file_row(p) }));
                 if !q.is_empty() {
-                    v.push(row(format!("New note “{raw}”"), String::new(), Act::File(format!("+{raw}"))));
+                    v.push(Row { icon: Some(("plus".into(), None)), ..row(format!("New note “{raw}”"), String::new(), Act::File(format!("+{raw}"))) });
+                }
+                if self.view == View::Notes {
+                    v.push(Row { icon: Some(("search".into(), None)), ..row(if q.is_empty() { "Tasks and commands".into() } else { format!("“{raw}” in tasks and commands") }, self.key("palette"), Act::All) });
                 }
                 v
             }
             Pal::Folder(dir) => {
                 let (dirs, notes) = tdx_core::vault::inside(&self.files, dir);
                 let under = |d: &str| if dir.is_empty() { d.to_string() } else { format!("{dir}/{d}") };
-                let hit = |n: &str| q.is_empty() || score(n, &q).is_some();
+                let hit = |n: &str| fuzzy(n, &q).is_some();
                 let mut v = vec![];
                 if q.is_empty() && !dir.is_empty() {
                     let up = dir.rsplit_once('/').map_or("", |d| d.0);
@@ -236,7 +291,7 @@ impl Tdx {
     }
 
     pub fn pal_pick(&mut self, a: Act, window: &mut Window, cx: &mut Context<Self>) {
-        let keep = matches!(a, Act::Tag(..) | Act::Folder(_) | Act::Nothing);
+        let keep = matches!(a, Act::Tag(..) | Act::Folder(_) | Act::All | Act::Nothing);
         if !keep {
             self.pal = None;
             window.focus(&self.focus, cx);
@@ -290,6 +345,7 @@ impl Tdx {
                 self.open_pal(Pal::Folder(d), at, window, cx)
             }
             Act::Mind(h, c) => self.set_mind(h, c, cx),
+            Act::All => self.run("commands", window, cx),
             Act::Nothing => {}
         }
         cx.notify();
@@ -491,5 +547,28 @@ impl Tdx {
                 .children(raw.filter(|r| r.trim() != i.title).map(|r| div().id("raw").max_h(px(120.)).overflow_y_scroll().px_3().py_2().border_t_1().border_color(k.rule).text_color(k.soft).text_size(px(12.5)).child(chicago("As you said it")).child(r)))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn fuzzy_finds_what_was_meant() {
+        let best = |q: &str| {
+            let mut v: Vec<_> = ["Kite camera", "Wind notes", "Trapping Rain Water", "LRU cache", "Received mail", "Café plan", "Course Schedule"].into_iter().filter_map(|n| Some((fuzzy(n, q)?, n))).collect();
+            v.sort_by_key(|x| -x.0);
+            v.first().map(|x| x.1)
+        };
+        for (q, n) in [("kite", "Kite camera"), ("cam", "Kite camera"), ("ktcm", "Kite camera"), ("trw", "Trapping Rain Water"), ("water rain", "Trapping Rain Water"), ("recieved", "Received mail"), ("cahce", "LRU cache"), ("café", "Café plan"), ("CRS", "Course Schedule")] {
+            assert_eq!(best(q), Some(n), "{q}");
+        }
+        assert_eq!(best("zzz"), None);
+        assert_eq!(best("kite xylophone"), None);
+        assert_eq!(fuzzy("anything", ""), Some(0));
+        assert_eq!(fuzzy("", "a"), None);
+        assert!(fuzzy("Kite", "kite") > fuzzy("My kite", "kite") && fuzzy("My kite", "kite") > fuzzy("Skiter", "kite"));
     }
 }

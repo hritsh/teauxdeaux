@@ -1,6 +1,6 @@
 # Where this stopped
 
-30 Dec 2026. Version 3.2 is built, tested and in use. Branch `native`, not pushed.
+30 Dec 2026. Version 3.3 is built, tested and in use. Branch `native`, not pushed.
 
 **Next**
 Rows marked `partly` or `built` in `REQUESTS.md`. Most need a hand on the Mac: ⌥E, the fingerprint, the real ChatGPT export, pasting a picture on a canvas.

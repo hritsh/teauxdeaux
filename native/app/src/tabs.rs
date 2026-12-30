@@ -644,6 +644,7 @@ impl Tdx {
                         .border_color(if on && shape.iter().map(|c| c.1.len()).sum::<usize>() > 1 { k.go } else { k.edge })
                         // Before anything inside hears of the click, so it acts on this pane.
                         .capture_any_mouse_down(cx.listener(move |t, _, w, cx| {
+                            t.tree = None;
                             if t.n.grid.act != id && let Some(p) = t.n.grid.pane(id) {
                                 t.go_tab(id, p.at, w, cx)
                             }

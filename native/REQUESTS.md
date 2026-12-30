@@ -82,3 +82,5 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 52 | Delete, reorder, edit, add and colour lists | done | each done and undone on made-up lists, from the strip and the sidebar. The right-click menu itself needs a human |
 | 53 | Reorder the main tabs | done | dragged Month to the front; ⌘1 opened it |
 | 54 | ⌃Tab menu of recent places | done | held it, walked to a note, let go, and it opened |
+| 55 | In Notes, the notes come first in the sidebar, easy to move to and from | done | sidebar opens with notes on top; moved, opened, folded, trashed and made notes by keys, in a folder of 45; light and dark |
+| 56 | Fuzzy search for notes on ⌘K | done | initials, swapped letters and words inside notes all found; ⌘K again searches everything |

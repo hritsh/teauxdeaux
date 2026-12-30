@@ -1,10 +1,10 @@
 //! Panels around the main view (inbox, scratchpad, lists), which can sit on any side, and
 //! the sidebar with categories, lists and files.
 
-use crate::{app::{*, View}, keys::run, layout::*, lists::ListDrag, pix::{pix, tile}, tabs::{FileDrag, FileGhost}, theme::*};
+use crate::{app::{*, View}, keys::run, layout::*, lists::ListDrag, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::Textarea, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::collections::BTreeMap;
-use tdx_core::{model::*, vault};
+use tdx_core::model::*;
 
 struct PanelGhost(Panel);
 impl Render for PanelGhost {
@@ -292,7 +292,7 @@ impl Tdx {
         self.lay.save();
     }
 
-    pub fn render_sidebar(&self, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_sidebar(&self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for i in self.b.items.values().filter(|i| i.open() && i.is_task() && i.parent_id.is_none()) {
             *counts.entry(self.b.cat(i).map_or("none", |c| c.0)).or_default() += 1;
@@ -359,6 +359,28 @@ impl Tdx {
                 self.list_moves(d, LIST, &l.id, &l.name, true, k, cx)
             })
             .collect();
+        let notes = self.view == View::Notes;
+        let sifted = self.lay.sifted().then(|| {
+            div().id("all").m_2().px_2().py_1().bg(k.today).text_color(black()).cursor_pointer().child(chicago(match self.lay.picked.len() { 0 => "Some are hidden. Show all".to_string(), n => format!("Showing {n}. Show all") })).on_click(cx.listener(|t, _, _, cx| {
+                t.lay.hidden.clear();
+                t.lay.picked.clear();
+                t.lay.save();
+                cx.notify()
+            })).into_any_element()
+        });
+        let mut tasks: Vec<AnyElement> = sifted.into_iter().collect();
+        tasks.push(head("Categories").into_any_element());
+        tasks.extend(cats.into_iter().map(|c| c.into_any_element()));
+        tasks.push(head("Lists").flex().justify_between().child(div().id("sl-add").w(px(24.)).flex().justify_center().cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child("+").on_click(cx.listener(|t, _, w, cx| t.run("l-new:true", w, cx)))).into_any_element());
+        tasks.extend(lists.into_iter().map(|l| l.into_any_element()));
+        let naming = self.list_field(LIST, "", true, k).map(|f| {
+            tasks.push(div().px_2().h(px(26.)).flex_none().flex().items_center().child(f).into_any_element());
+            tasks.len() - 1
+        });
+        let (tree, at) = self.render_tree(k, window, cx);
+        // Notes come first where notes are what you are looking at.
+        let at = naming.map(|i| i + if notes { tree.len() } else { 0 }).or(at.filter(|_| notes));
+        let rows: Vec<AnyElement> = if notes { tree.into_iter().chain(tasks).collect() } else { tasks.into_iter().chain(tree).collect() };
         div()
             .w(px(self.lay.side_w))
             .h_full()
@@ -366,122 +388,21 @@ impl Tdx {
             .flex()
             .child(
                 div()
-                    .id("sidebar")
                     .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
                     .bg(k.panel)
                     .border_1()
                     .border_color(k.edge)
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .pb_4()
-                    .when(self.lay.sifted(), |d| {
-                        d.child(div().id("all").m_2().px_2().py_1().bg(k.today).text_color(black()).cursor_pointer().child(chicago(match self.lay.picked.len() { 0 => "Some are hidden. Show all".to_string(), n => format!("Showing {n}. Show all") })).on_click(cx.listener(|t, _, _, cx| {
-                            t.lay.hidden.clear();
-                            t.lay.picked.clear();
-                            t.lay.save();
-                            cx.notify()
-                        })))
-                    })
-                    .child(head("Categories"))
-                    .children(cats)
-                    .child(head("Lists").flex().justify_between().child(div().id("sl-add").w(px(24.)).flex().justify_center().cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child("+").on_click(cx.listener(|t, _, w, cx| t.run("l-new:true", w, cx)))))
-                    .children(lists)
-                    .children(self.list_field(LIST, "", true, k).map(|f| div().px_2().h(px(26.)).flex().items_center().child(f)))
-                    .children(self.render_tree(k, cx)),
+                    .when(notes, |d| d.child(self.tree_top(k, cx)))
+                    .child(div().id("sidebar").flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&self.track(if notes { "side-notes" } else { "side" }, at)).pb_4().children(rows)),
             )
             .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
                 t.pull = Some(Pull::SideW(f32::from(e.position.x), t.lay.side_w));
                 cx.notify()
             })))
-            .into_any_element()
-    }
-
-    /// Specialised views, then the vault's folders. Only open folders are drawn.
-    fn render_tree(&self, k: Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.vault.is_none() {
-            return vec![div().p_3().text_color(k.soft).child("No Obsidian vault found. Settings, General says where it looked.").into_any_element()];
-        }
-        let head = |s: &'static str| div().px_2().pt_3().pb_1().text_color(k.soft).child(chicago(s)).into_any_element();
-        let mut v = vec![];
-        if !self.pages.is_empty() {
-            v.push(head("Views"));
-            for p in &self.pages {
-                v.push(self.tree_row(&p.0, &p.1, Some(p.2.clone()), 0, k, cx));
-            }
-        }
-        v.push(div().id("top-folder").child(head("Notes")).drag_over::<FileDrag>(move |d, _, _, _| d.bg(k.go.opacity(0.4))).on_drop(cx.listener(|t, d: &FileDrag, w, cx| t.move_file(&d.path, "", w, cx))).into_any_element());
-        let paths: Vec<&str> = self.files.iter().map(|f| f.path.as_str()).filter(|p| ["md", "canvas"].contains(&vault::ext(p).as_str())).collect();
-        let mut last: Vec<&str> = vec![];
-        for p in paths {
-            let parts: Vec<&str> = p.split('/').collect();
-            let dirs = &parts[..parts.len() - 1];
-            let mut shut = false;
-            for (n, d) in dirs.iter().enumerate() {
-                let path = dirs[..=n].join("/");
-                if !shut && last.get(..=n) != Some(&dirs[..=n]) {
-                    let open = self.open_dirs.contains(&path);
-                    let (p2, p3) = (path.clone(), path.clone());
-                    v.push(
-                        div()
-                            .id(SharedString::from(format!("dir-{path}")))
-                            .h(px(25.))
-                            .pl(px(8. + n as f32 * 12.))
-                            .pr_2()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(k.hover))
-                            .child(pix("folder", 16.))
-                            .child(div().min_w_0().truncate().child(d.to_string()))
-                            .child(div().text_color(k.faint).child(if open { "▾" } else { "▸" }))
-                            .on_click(cx.listener(move |t, _, _, cx| {
-                                if !t.open_dirs.remove(&p2) {
-                                    t.open_dirs.insert(p2.clone());
-                                }
-                                cx.notify()
-                            }))
-                            .drag_over::<FileDrag>(move |d, _, _, _| d.bg(k.go).text_color(k.on_go))
-                            .on_drop(cx.listener(move |t, d: &FileDrag, w, cx| t.move_file(&d.path, &p3, w, cx)))
-                            .into_any_element(),
-                    );
-                }
-                shut |= !self.open_dirs.contains(&path);
-            }
-            if !shut {
-                v.push(self.tree_row(p, vault::stem(p), None, dirs.len(), k, cx));
-            }
-            last = dirs.to_vec();
-        }
-        v
-    }
-
-    fn tree_row(&self, path: &str, name: &str, icon: Option<String>, depth: usize, k: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.note_path() == Some(path) && self.view == View::Notes;
-        let (p, p2, drag) = (path.to_string(), path.to_string(), self.n.grid.drag.clone());
-        let icon = icon.unwrap_or_else(|| if path.ends_with(".canvas") { "canvas".into() } else if self.shut_note(path) { "lock".into() } else { "doc".into() });
-        div()
-            .id(SharedString::from(format!("f-{path}")))
-            .h(px(25.))
-            .pl(px(8. + depth as f32 * 12.))
-            .pr_2()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .cursor_pointer()
-            .when(on, |d| d.bg(k.go).text_color(k.on_go))
-            .when(!on, |d| d.hover(|d| d.bg(k.hover)))
-            .child(pix(&icon, 16.))
-            .child(div().min_w_0().truncate().child(name.to_string()))
-            // ⌘ opens it beside what is there, as in a browser.
-            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| if e.modifiers().platform { t.new_tab(&p, window, cx) } else { t.open_file(&p, window, cx) }))
-            .on_drag(FileDrag { path: path.into(), from: None }, move |d, _, _, cx| {
-                drag.set(true);
-                let p = d.path.clone();
-                cx.new(|_| FileGhost(p))
-            })
-            .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, w, cx| t.file_menu(&p2, e.position, w, cx)))
             .into_any_element()
     }
 }

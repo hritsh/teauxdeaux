@@ -73,7 +73,7 @@ impl Tdx {
         if cmd == "list-new" {
             // In Notes the strip at the bottom is away, so the sidebar has the field.
             let side = self.view == View::Notes;
-            if side { self.lay.sidebar = true } else { self.lay.show(Panel::Lists) }
+            if side { self.lay.side_notes = true } else { self.lay.show(Panel::Lists) }
             self.lay.save();
             return self.run_list(&format!("l-new:{side}"), window, cx);
         }
@@ -207,6 +207,7 @@ impl Tdx {
 
     /// Called on every drawing, so nothing that changes the view has to remember to.
     pub fn mark_place(&mut self) {
+        self.tree_follow();
         if self.switch.is_some() {
             return;
         }

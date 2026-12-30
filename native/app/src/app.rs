@@ -219,6 +219,9 @@ pub struct Tdx {
     pub spill: Cell<Option<bool>>,
     pub swipe: (f32, Option<Instant>),
     pub open_dirs: HashSet<String>,
+    /// The line of the sidebar's tree the keys are on, and the note it last showed the way to.
+    pub tree: Option<String>,
+    pub tree_seen: String,
     /// Notes that are views: path, name, icon.
     pub pages: Vec<(String, String, String)>,
     pub panel_drag: Rc<Cell<bool>>,
@@ -425,7 +428,7 @@ impl Tdx {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
             store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
             scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
-            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
+            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
@@ -493,12 +496,12 @@ impl Tdx {
 
     fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
-        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (bare && self.sweep_key(&k.key, cx) || self.canvas_key(k, window, cx) || self.page_key(k, window, cx) || self.note_key(k, window, cx))
+        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
     }
 
     /// Ask the search for what is typed in the palette.
     pub fn find_again(&mut self, cx: &mut Context<Self>) {
-        if self.pal.as_ref().is_none_or(|p| p.kind != Pal::Commands) {
+        if self.pal.as_ref().is_none_or(|p| !matches!(p.kind, Pal::Commands | Pal::Files)) {
             return;
         }
         let q = self.input.read(cx).value().trim().to_string();
@@ -920,6 +923,7 @@ impl Tdx {
             self.tray = cid.into();
         }
         self.cur = Cur { ctype: ctype.into(), cid: cid.into(), item };
+        self.tree = None;
         if ctype == DAY {
             if self.view == View::Month {
                 self.month_to(cid);
@@ -974,6 +978,11 @@ impl Tdx {
             TRAY => self.b.trays.iter().map(|t| t.id.clone()).collect(),
             _ => vec![self.cur.cid.clone()],
         }
+    }
+
+    /// Whether the sidebar is open here. Notes keeps its own answer.
+    pub fn side(&self) -> bool {
+        if self.view == View::Notes { self.lay.side_notes } else { self.lay.sidebar }
     }
 
     /// The handle of one scrolling list. `at` is which of its children is selected, if any.
@@ -1124,7 +1133,7 @@ impl Tdx {
         if self.view == View::Vault && self.run_vault(cmd, window, cx) {
             return;
         }
-        if self.run_list(cmd, window, cx) || self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
+        if self.run_tree(cmd, window, cx) || self.run_list(cmd, window, cx) || self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
             return;
         }
         let item = self.aimed();
@@ -1134,7 +1143,19 @@ impl Tdx {
             "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && !self.on_canvas() && self.n.note.as_ref().is_some_and(|n| n.page.is_none()) => return self.write_note(cmd, window, cx),
             // With no list on screen to write in.
             "new" if self.view == View::Notes && item.is_none() => return self.run("new-inbox", window, cx),
-            "palette" => return self.open_pal(Pal::Commands, None, window, cx),
+            // In Notes it finds notes; pressed again it finds everything, with the same words.
+            "palette" | "commands" => {
+                let notes = self.view == View::Notes;
+                let was = self.pal.take().map(|p| p.kind).filter(|k| matches!(k, Pal::Commands | Pal::Files));
+                let words = was.as_ref().map(|_| self.input.read(cx).value().to_string());
+                let files = cmd == "palette" && match was { Some(Pal::Files) => false, Some(_) => notes, None => notes };
+                self.open_pal(if files { Pal::Files } else { Pal::Commands }, None, window, cx);
+                if let Some(w) = words {
+                    self.input.update(cx, |i, cx| i.set_value(w, window, cx));
+                    self.find_again(cx);
+                }
+                return;
+            }
             "new" => {
                 let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
                 return self.begin(Edit::Add { ctype, cid }, "", window, cx);
@@ -1208,8 +1229,12 @@ impl Tdx {
                 return cx.notify();
             }
             "sidebar" => {
-                self.lay.sidebar = !self.lay.sidebar;
+                let s = if self.view == View::Notes { &mut self.lay.side_notes } else { &mut self.lay.sidebar };
+                *s = !*s;
                 self.lay.save();
+                if self.tree.is_some() {
+                    self.tree_leave(window, cx);
+                }
                 return cx.notify();
             }
             "agent" | "pi" => {
@@ -1551,6 +1576,9 @@ impl Tdx {
     }
 
     pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pal.is_none() && self.edit.is_none() && self.settings.is_none() && self.tree_on(window) {
+            return self.tree_leave(window, cx);
+        }
         if self.pal.take().is_some() || self.edit.take().is_some() || self.close_settings(cx) || self.sweep.take().is_some() || self.note_escape(window, cx) {
         } else if self.detail.is_some() && !self.pi_input.read(cx).focus_handle(cx).is_focused(window) {
             self.close_detail(window, cx);
@@ -1643,7 +1671,7 @@ impl Tdx {
             Pal::Estimate(_) => "30m, 2h, or none",
             Pal::Category(_) => "What is it about?",
             Pal::Icon(_) => "Icon",
-            Pal::Files => "Go to a note",
+            Pal::Files => "Find a note, or words inside one",
             Pal::Folder(_) => "Type to narrow, ↵ opens, ⌫ goes up",
             Pal::Model(_) => "Which model? Prices are for a million tokens",
             Pal::Effort(_) => "How hard should it think?",

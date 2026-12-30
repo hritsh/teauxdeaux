@@ -14,10 +14,12 @@ pub fn run(cmd: impl Into<SharedString>) -> Box<dyn Action> {
 
 /// (command, keys, what the palette calls it, group). An empty name keeps it out of the palette.
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
-    ("palette", "cmd-k", "Commands and search", "Go"),
-    ("palette-keys", "/ :", "", ""),
+    ("palette", "cmd-k", "Search (notes in Notes, everything elsewhere)", "Go"),
+    ("palette-keys", "/", "", ""),
+    ("commands", ":", "Commands, tasks and everything else", "Go"),
     ("files", "cmd-o", "Go to a note", "Go"),
-    ("folder", "cmd-shift-e -", "Look around in this folder", "Go"),
+    ("side-notes", "cmd-shift-e", "Into the list of notes, and back", "Go"),
+    ("folder", "-", "Look around in this folder", "Go"),
     ("today", "t", "Go to today", "Go"),
     ("view-0", "cmd-1", "Board", "Go"),
     ("view-1", "cmd-2", "Kanban", "Go"),

@@ -58,6 +58,8 @@ pub struct Layout {
     pub side_w: f32,
     pub agent_w: f32,
     pub sidebar: bool,
+    /// Notes has its own: there the sidebar is how you get around.
+    pub side_notes: bool,
     pub agent: bool,
     pub day_w: f32,
     /// Categories not shown.
@@ -106,6 +108,7 @@ impl Default for Layout {
             side_w: 240.,
             agent_w: 360.,
             sidebar: false,
+            side_notes: true,
             agent: false,
             day_w: 230.,
             hidden: vec![],

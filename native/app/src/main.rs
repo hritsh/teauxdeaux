@@ -19,6 +19,7 @@ mod pix;
 mod settings;
 mod sweep;
 mod tabs;
+mod tree;
 mod theme;
 mod views;
 mod vim;
@@ -60,7 +61,7 @@ pub fn menus(bar: &[usize], cx: &mut App) {
         Menu::new(APP).items([go("Settings…", "settings"), go("What changed", "changelog"), MenuItem::separator(), MenuItem::action(format!("Hide {APP}"), Hide), MenuItem::action(format!("Quit {APP}"), Quit)]),
         Menu::new("File").items([go("New Task", "new-inbox"), go("New Note", "new-note"), go("New Canvas", "new-canvas"), go("New Tab", "tab-new"), go("Bring Back Closed Tab", "tab-reopen"), go("Open Markdown…", "import"), MenuItem::separator(), MenuItem::action("Close Tab or Window", CloseWindow)]),
         Menu::new("Edit").items([go("Undo", "undo"), go("Redo", "redo"), MenuItem::separator(), go("Paste", "paste")]),
-        Menu::new("View").items(bar.iter().enumerate().map(|(i, v)| MenuItem::action(app::VIEWS[*v].name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Split Right", "split-right"), go("Split Down", "split-down"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
+        Menu::new("View").items(bar.iter().enumerate().map(|(i, v)| MenuItem::action(app::VIEWS[*v].name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Split Right", "split-right"), go("Split Down", "split-down"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Search", "palette"), go("Commands", "commands")])),
         Menu::new("Window").items([MenuItem::action("Minimise", Minimise)]),
         Menu::new("Help").items([go("Shortcuts", "help")]),
     ]);
