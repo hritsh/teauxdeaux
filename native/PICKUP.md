@@ -8,5 +8,4 @@ Rows marked `partly` or `built` in `REQUESTS.md`. Most need a hand on the Mac: â
 **Traps**
 - The Pro runs `/Applications/bedroq.app`, the Air runs the same `tdx`. Change the hub or sync: install both.
 - Old app and data: `~/.config/teauxdeaux/native/backups/`.
-- `../AGENTS.md` is untracked and older than this work. Leave it out of commits.
 - Testing with `TDX_DIR` set uses made-up data and never reaches the real blog.

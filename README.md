@@ -56,7 +56,7 @@ across kinds it copies. Drag anything onto the bin that appears to delete it.
 | [`docs/API.md`](docs/API.md) | the HTTP API |
 | [`DESIGN.md`](DESIGN.md) | palette, type, motion, the visual system |
 | [`DECISIONS.md`](DECISIONS.md) | one paragraph per non-obvious choice, and why |
-| [`CLAUDE.md`](CLAUDE.md) | conventions and the rules that must not be broken |
+| [`docs/V1-NOTES.md`](docs/V1-NOTES.md) | v1: conventions and the rules that must not be broken |
 
 ## State of play
 
