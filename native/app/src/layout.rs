@@ -27,6 +27,14 @@ impl Panel {
             Panel::Lists => "tag",
         }
     }
+    /// The block of colour its title starts with.
+    pub fn colour(self) -> &'static str {
+        match self {
+            Panel::Inbox => "blue",
+            Panel::Pad => "yellow",
+            Panel::Lists => "purple",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -71,7 +79,17 @@ pub struct Layout {
     pub minds: [Choice; 2],
     /// Models chosen lately, newest first.
     pub lately: Vec<String>,
+    /// Finished tasks have a place at the bottom of their list, and where it is open.
+    pub done: bool,
+    pub done_open: Vec<String>,
+    /// Notes: columns of panes, each with its share, its tab in front and its files.
+    pub tabs: Vec<TabCol>,
+    /// The pane in use, counted across the columns.
+    pub tab_at: usize,
+    pub outline: bool,
 }
+
+pub type TabCol = (f32, Vec<(f32, usize, Vec<String>)>);
 
 impl Default for Layout {
     fn default() -> Self {
@@ -99,6 +117,11 @@ impl Default for Layout {
             hermes: false,
             minds: Default::default(),
             lately: vec![],
+            done: true,
+            done_open: vec![],
+            tabs: vec![],
+            tab_at: 0,
+            outline: false,
         }
     }
 }
@@ -161,6 +184,19 @@ impl Layout {
 
     pub fn shown(&self, p: Panel) -> bool {
         self.left.contains(&p) || self.right.contains(&p) || self.bottom.contains(&p)
+    }
+
+    /// Fold or unfold the finished tasks of one list. Days pile up, so only the latest are kept.
+    pub fn flip_done(&mut self, at: &str) {
+        let n = self.done_open.len();
+        self.done_open.retain(|d| d != at);
+        if self.done_open.len() == n {
+            self.done_open.push(at.into());
+            if self.done_open.len() > 60 {
+                self.done_open.remove(0);
+            }
+        }
+        self.save();
     }
 
     pub fn hide(&mut self, p: Panel) {

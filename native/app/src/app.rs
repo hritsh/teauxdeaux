@@ -21,7 +21,6 @@ pub enum View {
     Kanban,
     Month,
     Notes,
-    Canvas,
     Matrix,
     Shelf,
     /// In no menu; see `locker`.
@@ -39,13 +38,12 @@ const fn tab(view: View, name: &'static str, icon: &'static str, go: (u32, u32, 
     Tab { view, name, icon, go }
 }
 /// How many of them are in the bar.
-pub const BAR: usize = 7;
-pub const VIEWS: [Tab; 8] = [
+pub const BAR: usize = 6;
+pub const VIEWS: [Tab; 7] = [
     tab(View::Board, "Board", "board", (0x0066cc, 0x4da3ff, 0xffffff)),
     tab(View::Kanban, "Kanban", "kanban", (0xc92a1d, 0xff6b57, 0xffffff)),
     tab(View::Month, "Month", "calendar", (0xb84a00, 0xff9f45, 0xffffff)),
     tab(View::Notes, "Notes", "note", (0x00735c, 0x2cc9a4, 0xffffff)),
-    tab(View::Canvas, "Canvas", "canvas", (0x6b34c9, 0xb08cff, 0xffffff)),
     tab(View::Matrix, "Matrix", "matrix", (0xffdd33, 0xffdd33, 0x000000)),
     tab(View::Shelf, "Shelf", "shelf", (0x4e525e, 0xb9bdc9, 0xffffff)),
     tab(View::Vault, "Vault", "lock", (0x6b34c9, 0xb08cff, 0xffffff)),
@@ -145,6 +143,8 @@ pub enum Pull {
     Split(f32, f32),
     SideW(f32, f32),
     AgentW(f32, f32),
+    /// Between two panes in Notes: the column, the row if it lies between rows, and their shares.
+    Pane(usize, Option<usize>, Point<Pixels>, (f32, f32)),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -418,6 +418,9 @@ impl Tdx {
             sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
+        if let Some(v) = &t.vault {
+            t.n.grid = crate::tabs::Grid::from(&t.lay.tabs, t.lay.tab_at, |p| v.at(p).is_ok_and(|p| p.exists()));
+        }
         t.sync();
         t.look(cx);
         t.label();
@@ -714,7 +717,15 @@ impl Tdx {
 
     fn sift(&mut self, cx: &mut Context<Self>) {
         // TickTick puts its tasks on a calendar too. The ones already here as tasks are not shown twice.
-        let twin = |e: &Event| e.calendar.contains("TickTick") && self.b.items.values().any(|i| i.is_task() && i.title.trim() == e.title.trim());
+        // Nor are ones deleted here: its calendar is hours behind and keeps showing them.
+        let gone: HashSet<String> = self
+            .store
+            .conn
+            .prepare_cached("SELECT title FROM item WHERE deleted_at > ?1 AND title <> ''")
+            .and_then(|mut s| s.query_map([tdx_core::store::now_ms() - 60 * 86_400_000], |r| r.get::<_, String>(0))?.collect())
+            .unwrap_or_default();
+        let gone: HashSet<&str> = gone.iter().map(|t| t.trim()).collect();
+        let twin = |e: &Event| e.calendar.contains("TickTick") && (gone.contains(e.title.trim()) || self.b.items.values().any(|i| i.is_task() && i.title.trim() == e.title.trim()));
         let v: Vec<Event> = self.all_events.iter().filter(|e| !self.lay.cals_off.contains(&e.cal) && !twin(e)).cloned().collect();
         // A birthday both in Contacts and on a calendar is one birthday.
         let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
@@ -820,8 +831,14 @@ impl Tdx {
 
     pub fn list(&self, ctype: &str, cid: &str) -> Vec<String> {
         let mut v = self.whole_list(ctype, cid);
-        v.retain(|i| self.lit(i));
+        let folds = folds(ctype, cid) && !(self.lay.done && self.lay.done_open.iter().any(|d| *d == format!("{ctype}:{cid}")));
+        v.retain(|i| self.lit(i) && !(folds && self.b.item(i).is_some_and(|i| !i.open())));
         v
+    }
+
+    /// How many finished tasks a list has, folded away or not.
+    pub fn done_in(&self, ctype: &str, cid: &str) -> usize {
+        if !folds(ctype, cid) || !self.lay.done { 0 } else { self.whole_list(ctype, cid).iter().filter(|i| self.lit(i) && self.b.item(i).is_some_and(|i| !i.open())).count() }
     }
 
     fn whole_list(&self, ctype: &str, cid: &str) -> Vec<String> {
@@ -972,7 +989,7 @@ impl Tdx {
 
     fn region(&mut self, cx: &mut Context<Self>) {
         let mut areas: Vec<(&str, String)> = vec![match self.view {
-            View::Board | View::Month | View::Notes | View::Canvas | View::Vault => (DAY, self.today.clone()),
+            View::Board | View::Month | View::Notes | View::Vault => (DAY, self.today.clone()),
             View::Kanban => (STAGE, "next".into()),
             View::Matrix => (QUAD, "0".into()),
             View::Shelf => (SHELF, self.seg.clone()),
@@ -996,6 +1013,10 @@ impl Tdx {
         }
         if self.view == View::Vault {
             self.lock_vault(cx);
+            self.unpark();
+        }
+        if v == View::Vault {
+            self.park();
         }
         let i = |v: View| VIEWS.iter().position(|x| x.view == v).unwrap() as f32;
         self.slide = Some((Instant::now(), if i(v) > i(self.view) { 40. } else { -40. }));
@@ -1005,7 +1026,7 @@ impl Tdx {
         let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
         let (t, c) = match v {
             View::Board | View::Month => (DAY, day),
-            View::Notes | View::Canvas | View::Vault => {
+            View::Notes | View::Vault => {
                 self.enter_files(v);
                 return cx.notify();
             }
@@ -1027,7 +1048,7 @@ impl Tdx {
 
     /// The task a command is about: the open one, else the selected one if it can be seen.
     pub fn aimed(&self) -> Option<String> {
-        let seen = !matches!(self.view, View::Notes | View::Canvas | View::Vault) || match self.cur.ctype.as_str() {
+        let seen = !matches!(self.view, View::Notes | View::Vault) || match self.cur.ctype.as_str() {
             TRAY => self.lay.shown(Panel::Inbox),
             LIST | IMPORTANT => self.lay.shown(Panel::Lists),
             _ => false,
@@ -1058,9 +1079,9 @@ impl Tdx {
         let it = item.as_ref().and_then(|i| self.b.item(i)).cloned();
         match cmd {
             // Reaching for the text of a note that is being read: vim's i, a and o, and Enter.
-            "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && self.n.note.as_ref().is_some_and(|n| n.reading && n.page.is_none()) => return self.write_note(cmd, window, cx),
+            "new" | "rename" | "sub" | "open" if item.is_none() && self.view == View::Notes && !self.on_canvas() && self.n.note.as_ref().is_some_and(|n| n.page.is_none()) => return self.write_note(cmd, window, cx),
             // With no list on screen to write in.
-            "new" if matches!(self.view, View::Notes | View::Canvas) && item.is_none() => return self.run("new-inbox", window, cx),
+            "new" if self.view == View::Notes && item.is_none() => return self.run("new-inbox", window, cx),
             "palette" => return self.open_pal(Pal::Commands, None, window, cx),
             "new" => {
                 let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
@@ -1092,6 +1113,11 @@ impl Tdx {
             "week-back" | "week-on" => {
                 let d = if cmd == "week-on" { 7. } else { -7. };
                 return self.scroll_to(self.scroll_x + d * self.lay.day_w, cx);
+            }
+            "toggle-done" => {
+                self.lay.done = !self.lay.done;
+                self.lay.save();
+                return cx.notify();
             }
             "view-next" | "view-prev" => {
                 let i = VIEWS.iter().position(|v| v.view == self.view).unwrap().min(BAR - 1);
@@ -1596,7 +1622,7 @@ impl Tdx {
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(c) = cx.read_from_clipboard() else { return };
-        if self.view == View::Canvas && self.paste_canvas(&c, cx) {
+        if self.on_canvas() && self.paste_canvas(&c, cx) {
             return;
         }
         for e in c.entries() {
@@ -1715,6 +1741,12 @@ impl Tdx {
         self.pi_scroll.scroll_to_bottom();
         cx.notify();
     }
+}
+
+/// Whether a list keeps its finished tasks apart. The Done column is nothing else, and what
+/// is on the shelf is not done with.
+fn folds(ctype: &str, cid: &str) -> bool {
+    ctype != SHELF && !(ctype == STAGE && cid == "done")
 }
 
 /// Two threads, both asleep unless something happens: one syncs when asked, the other

@@ -63,7 +63,7 @@ impl Tdx {
             v.push(Seen { kind: "item", name: i.title.clone(), text: t });
         }
         match self.view {
-            View::Notes => {
+            View::Notes if !self.on_canvas() => {
                 if let Some(n) = self.n.note.as_ref().filter(|n| !n.private && self.vault.as_ref().is_some_and(|v| !v.hidden(&n.path, &n.ed.read(cx).value()))) {
                     let (text, sel) = n.ed.read_with(cx, |e, _| (e.value().to_string(), e.selected_range()));
                     let picked = text.get(sel).unwrap_or("").trim().to_string();
@@ -74,7 +74,7 @@ impl Tdx {
                     v.push(Seen { kind: "note", name: vault::stem(&n.path).into(), text: format!("Open note {} (linked from: {}):\n{}", n.path, if links.is_empty() { "nothing" } else { &links }, clip(&text, 12000)) });
                 }
             }
-            View::Canvas => {
+            View::Notes => {
                 if let Some(c) = self.n.canvas.as_ref().filter(|c| !self.shut_note(&c.path) && self.vault.as_ref().is_some_and(|v| !v.hidden(&c.path, ""))) {
                     v.push(Seen { kind: "canvas", name: vault::stem(&c.path).into(), text: format!("Open canvas {}:\n{}", c.path, clip(&c.words(), 8000)) });
                 }
@@ -334,7 +334,7 @@ impl Tdx {
             t.agent.told.clear();
             cx.notify()
         }));
-        let head = div().h(px(32.)).flex_none().flex().items_center().bg(k.hover).border_b_1().border_color(k.rule).child(pick("Pi", "agent", !hermes, false)).child(pick("Hermes", "hermes", hermes, true)).child(div().flex_1()).child(
+        let head = div().h(px(32.)).flex_none().flex().items_center().bg(k.head).child(pick("Pi", "agent", !hermes, false)).child(pick("Hermes", "hermes", hermes, true)).child(div().flex_1()).child(
             div().id("clear").px_2().h_full().flex().items_center().cursor_pointer().hover(|d| d.bg(k.rule)).child(chicago("New")).on_click(cx.listener(|t, _, _, cx| {
                 if t.lay.hermes {
                     t.agent.log.clear();
@@ -399,10 +399,7 @@ impl Tdx {
             .h_full()
             .flex_none()
             .flex()
-            .bg(k.sheet)
-            .border_l_1()
-            .border_color(k.rule)
-            .child(div().id("grip").w(px(4.)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+            .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
                 t.pull = Some(Pull::AgentW(f32::from(e.position.x), t.lay.agent_w));
                 cx.notify()
             })))
@@ -413,6 +410,9 @@ impl Tdx {
                     .h_full()
                     .flex()
                     .flex_col()
+                    .bg(k.panel)
+                    .border_1()
+                    .border_color(k.edge)
                     .child(head)
                     .child(self.render_mind(k, cx))
                     .child(

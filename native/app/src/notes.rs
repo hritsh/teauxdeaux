@@ -2,7 +2,7 @@
 //! checkboxes work the same here. Saving never overwrites a change made elsewhere, and
 //! private notes open only after Touch ID.
 
-use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, keys::run, pix::{pix, tile}, theme::*, vim::{self, Mode, Vim}};
+use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, tabs::Grid, keys::run, pix::{pix, tile}, theme::*, vim::{self, Mode, Vim}};
 use gpui_kit::{component::{input::{Editor, EditorState, Input, InputEvent, Redo, TextDecoration, TextDecorationCollection, Undo}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use regex::Regex;
 use std::{collections::HashSet, ops::Range, sync::LazyLock, time::{Duration, Instant}};
@@ -31,10 +31,17 @@ pub struct Note {
     /// The reading view's Markdown, made when it is needed.
     md: Option<String>,
     pub page: Option<crate::views::Page>,
+    scroll: ScrollHandle,
+}
+
+impl Note {
+    pub fn unsaved(&self) -> bool {
+        self.dirty || self.clash.is_some()
+    }
 }
 
 /// Completing a `[[link`: where the name starts, and the row chosen.
-struct Pop {
+pub struct Pop {
     from: usize,
     sel: usize,
     names: Vec<(String, String)>,
@@ -44,16 +51,18 @@ struct Pop {
 pub struct Files {
     pub note: Option<Note>,
     pub canvas: Option<Canvas>,
-    back: Vec<String>,
-    fwd: Vec<String>,
+    pub back: Vec<String>,
+    pub fwd: Vec<String>,
+    /// Every tab, this one's place included.
+    pub grid: Grid,
     /// Private by where they are.
     pub shut: HashSet<String>,
     /// Touch ID has been given; until the app has been away a while.
     pub open: bool,
     away: Option<Instant>,
     /// Waiting for Touch ID to open this.
-    want: Option<String>,
-    pop: Option<Pop>,
+    pub want: Option<String>,
+    pub pop: Option<Pop>,
 }
 
 fn styles(text: &str, k: Ink) -> Vec<TextDecoration> {
@@ -149,12 +158,30 @@ fn box_at(text: &str, at: usize) -> Option<Range<usize>> {
     (r.get(1..2) == Some("]") && (m - 1..=m + 1).contains(&at)).then_some(m..m + 1)
 }
 
+/// Headings: how deep, what they say, and where. Not the ones in code or front matter.
+fn heads(text: &str) -> Vec<(usize, String, usize)> {
+    let front = vault::front(text).map_or(0, |f| f.len() + 8);
+    let (mut v, mut at, mut fence) = (vec![], 0, false);
+    for l in text.split_inclusive('\n') {
+        let deep = l.bytes().take_while(|b| *b == b'#').count();
+        if l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~") {
+            fence = !fence;
+        } else if !fence && at >= front && (1..7).contains(&deep) && l[deep..].starts_with(' ') && !l[deep..].trim().is_empty() {
+            v.push((deep, l[deep..].trim().replace("**", "").replace("[[", "").replace("]]", "").replace('`', ""), at));
+        }
+        at += l.len();
+    }
+    v
+}
+
 impl Tdx {
     pub fn note_path(&self) -> Option<&str> {
-        match self.view {
-            View::Canvas => self.n.canvas.as_ref().map(|c| c.path.as_str()),
-            _ => self.n.note.as_ref().map(|n| n.path.as_str()),
-        }
+        self.n.canvas.as_ref().map(|c| c.path.as_str()).or_else(|| self.n.note.as_ref().map(|n| n.path.as_str()))
+    }
+
+    /// The tab in use is a canvas, so the letters are its tools.
+    pub fn on_canvas(&self) -> bool {
+        self.view == View::Notes && self.n.canvas.is_some()
     }
 
     pub fn shut_note(&self, path: &str) -> bool {
@@ -169,28 +196,42 @@ impl Tdx {
 
     pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(cx);
-        if let Some(was) = self.note_path().filter(|w| *w != path).map(String::from) {
-            self.n.back.push(was);
-            self.n.fwd.clear();
-        }
-        self.show_file(path, window, cx);
-    }
-
-    fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(v) = self.vault.clone() else { return };
-        if path.ends_with(".canvas") {
-            // Opened first: a canvas view with nothing open goes to the latest one by itself.
-            self.open_canvas(path, window, cx);
-            return self.set_view(View::Canvas, cx);
-        }
         if vault::is_image(path) {
-            if let Ok(p) = v.at(path) {
+            if let Some(p) = self.vault.as_ref().and_then(|v| v.at(path).ok()) {
                 cx.open_with_system(&p);
             }
             return;
         }
         self.set_view(View::Notes, cx);
+        // Already open somewhere: go there, rather than open it twice.
+        if let Some((id, t)) = self.find_tab(path).filter(|_| self.note_path() != Some(path)) {
+            self.go_tab(id, t, window, cx);
+        }
+        if self.note_path() == Some(path) {
+            return self.focus_leaf(window, cx);
+        }
+        self.load_leaves(window, cx);
+        if let Some(was) = self.note_path().filter(|w| *w != path).map(String::from) {
+            self.n.back.push(was);
+            self.n.fwd.clear();
+        }
+        self.show_file(path, true, window, cx);
+        self.keep_tabs();
+    }
+
+    /// Put a file in the tab in use. `ask`: a person wants it, so Touch ID may be asked for.
+    pub fn show_file(&mut self, path: &str, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(v) = self.vault.clone() else { return };
+        self.set_view(View::Notes, cx);
         self.save_note(window, cx);
+        self.save_canvas(cx);
+        if path.ends_with(".canvas") {
+            if v.private(path, "") && !self.n.open {
+                return self.shut_out(path, ask, cx);
+            }
+            self.n.want = None;
+            return self.open_canvas(path, window, cx);
+        }
         self.n.pop = None;
         let text = match v.read(path) {
             Ok(t) => t,
@@ -198,11 +239,10 @@ impl Tdx {
         };
         let private = v.private(path, &text);
         if private && !self.n.open {
-            self.n.note = None;
-            self.n.want = Some(path.into());
-            return self.unlock(cx);
+            return self.shut_out(path, ask, cx);
         }
         self.n.want = None;
+        self.n.canvas = None;
         self.edit_text(path, text, private, window, cx);
         let mut d = path;
         while let Some((up, _)) = d.rsplit_once('/') {
@@ -210,6 +250,14 @@ impl Tdx {
             d = up;
         }
         self.go.send(Job::Links(path.into())).ok();
+    }
+
+    fn shut_out(&mut self, path: &str, ask: bool, cx: &mut Context<Self>) {
+        (self.n.note, self.n.canvas) = (None, None);
+        self.n.want = Some(path.into());
+        if ask {
+            self.unlock(cx);
+        }
     }
 
     /// Put a text in the editor. Where it is saved follows from its path.
@@ -231,7 +279,7 @@ impl Tdx {
         let spot = (ed.update(cx, |e, cx| e.create_decorations_collection(vec![], cx)), vec![]);
         cx.observe(&ed, |t, _, cx| t.spot(cx)).detach();
         let page = if sealed { None } else { crate::views::Page::open(path, &text) };
-        self.n.note = Some(Note { path: path.into(), ed, marks, spot, dirty: false, clash: None, reading: self.lay.reading && !text.trim().is_empty() || page.is_some(), private, links: vec![], vim: Vim::default(), at: 0, md: None, page, base: text });
+        self.n.note = Some(Note { path: path.into(), ed, marks, spot, dirty: false, clash: None, reading: self.lay.reading && !text.trim().is_empty() || page.is_some(), private, links: vec![], vim: Vim::default(), at: 0, md: None, page, scroll: ScrollHandle::new(), base: text });
         self.load_page(cx);
         if let Some(n) = self.n.note.as_ref().filter(|n| !n.reading) {
             n.ed.clone().update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx));
@@ -270,10 +318,7 @@ impl Tdx {
                 Some(Ok(())) => {
                     t.n.open = true;
                     t.read_leaf();
-                    if let Some(p) = t.n.want.take() {
-                        let tx = t.tx.clone();
-                        tx.try_send(Msg::Go(format!("goto:{p}"))).ok();
-                    }
+                    t.tx.try_send(Msg::Go("tabs-load".into())).ok();
                     cx.notify();
                 }
                 Some(Err(e)) => t.say(format!("Still locked: {e}"), cx),
@@ -294,9 +339,16 @@ impl Tdx {
         } else if self.n.away.take().is_some_and(|t| t.elapsed() > Duration::from_secs(900)) && self.n.open {
             self.n.open = false;
             self.read_leaf();
-            if self.n.note.as_ref().is_some_and(|n| n.private) {
-                self.n.want = self.n.note.take().map(|n| n.path);
-            }
+            let shut = |t: &mut Self| {
+                if t.n.note.as_ref().is_some_and(|n| n.private && !n.path.starts_with(SEALED)) {
+                    t.n.want = t.n.note.take().map(|n| n.path);
+                }
+                if t.n.canvas.as_ref().is_some_and(|c| t.n.shut.contains(&c.path)) {
+                    t.n.want = t.n.canvas.take().map(|c| c.path);
+                }
+            };
+            shut(self);
+            self.each_leaf(shut);
             cx.notify();
         }
     }
@@ -307,6 +359,16 @@ impl Tdx {
         self.n.shut = v.shut(&self.files);
         self.pages = crate::views::pages(&v, &self.files);
         self.read_leaf();
+        self.leaf_changed(window, cx);
+        self.each_leaf(|t| t.leaf_changed(window, cx));
+    }
+
+    /// Take in what changed on disk, for the tab whose contents are in place.
+    fn leaf_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(v) = self.vault.clone() else { return };
+        if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) {
+            return;
+        }
         if self.n.note.as_ref().is_some_and(|n| n.dirty) {
             self.save_note(window, cx);
         }
@@ -331,9 +393,10 @@ impl Tdx {
     }
 
     pub fn got_links(&mut self, p: String, v: Vec<String>, cx: &mut Context<Self>) {
-        if let Some(n) = self.n.note.as_mut().filter(|n| n.path == p) {
+        let g = self.n.grid.cols.iter_mut().flat_map(|c| &mut c.panes).flat_map(|p| &mut p.tabs).filter_map(|l| l.note.as_mut());
+        for n in self.n.note.as_mut().into_iter().chain(g).filter(|n| n.path == p) {
             // A private note's name stays out of sight until it is unlocked.
-            n.links = v.into_iter().filter(|l| self.n.open || !self.n.shut.contains(l)).collect();
+            n.links = v.iter().filter(|l| self.n.open || !self.n.shut.contains(*l)).cloned().collect();
             cx.notify();
         }
     }
@@ -346,10 +409,8 @@ impl Tdx {
     }
 
     pub fn enter_files(&mut self, v: View) {
-        if v == View::Canvas && self.n.canvas.is_none()
-            && let Some(p) = self.files.iter().filter(|f| f.path.ends_with(".canvas")).max_by_key(|f| f.mtime)
-        {
-            self.tx.try_send(Msg::Go(format!("goto:{}", p.path))).ok();
+        if v == View::Notes {
+            self.tx.try_send(Msg::Go("tabs-load".into())).ok();
         }
     }
 
@@ -360,7 +421,7 @@ impl Tdx {
             }
             return true;
         }
-        self.view == View::Canvas && self.canvas_escape(window, cx)
+        self.on_canvas() && self.canvas_escape(window, cx)
     }
 
     // ---- saving ----------------------------------------------------------------------------
@@ -377,11 +438,20 @@ impl Tdx {
         if self.n.note.as_ref().is_some_and(|n| n.dirty) && !was {
             cx.spawn_in(window, async move |t, cx| {
                 cx.background_executor().timer(Duration::from_millis(800)).await;
-                t.update_in(cx, |t, w, cx| t.save_note(w, cx)).ok();
+                t.update_in(cx, |t, w, cx| t.save_tabs(w, cx)).ok();
             })
             .detach();
         }
         cx.notify();
+    }
+
+    /// Everything typed, in whichever tab.
+    fn save_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_note(window, cx);
+        self.each_leaf(|t| {
+            t.save_note(window, cx);
+            t.save_canvas(cx);
+        });
     }
 
     pub fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,8 +464,13 @@ impl Tdx {
         }
         let text = n.ed.read(cx).value().to_string();
         n.dirty = false;
+        let path = n.path.clone();
         match v.write(&n.path, &text, Some(&hash(&n.base))) {
-            Ok(Saved::Ok(_)) => n.base = text,
+            Ok(Saved::Ok(_)) => {
+                n.base = text;
+                // The same note in another pane follows.
+                self.each_leaf(|t| if t.n.note.as_ref().is_some_and(|n| n.path == path && !n.dirty) { t.leaf_changed(window, cx) });
+            }
             Ok(Saved::Changed(theirs)) => match vault::merge(&n.base, &text, &theirs) {
                 Some(both) => {
                     // Changed yet again in between: still unsaved, so it is tried once more.
@@ -413,7 +488,7 @@ impl Tdx {
                     } else {
                         cx.spawn_in(window, async move |t, cx| {
                             cx.background_executor().timer(Duration::from_millis(800)).await;
-                            t.update_in(cx, |t, w, cx| t.save_note(w, cx)).ok();
+                            t.update_in(cx, |t, w, cx| t.save_tabs(w, cx)).ok();
                         })
                         .detach();
                     }
@@ -439,10 +514,19 @@ impl Tdx {
         self.save_pad(cx);
         self.save_detail(cx);
         self.save_canvas(cx);
+        self.each_leaf(|t| {
+            t.save_canvas(cx);
+            t.flush_note(cx);
+        });
+        self.keep_tabs();
         if self.view == View::Vault {
             // Saves what is open, and shuts it.
             return self.lock_vault(cx);
         }
+        self.flush_note(cx);
+    }
+
+    fn flush_note(&mut self, cx: &mut Context<Self>) {
         let (Some(v), Some(n)) = (self.vault.clone(), self.n.note.as_mut()) else { return };
         if !std::mem::replace(&mut n.dirty, false) {
             return;
@@ -525,14 +609,29 @@ impl Tdx {
         if let Some(id) = from.strip_prefix(SEALED) {
             return self.sealed_rename(id, name, cx);
         }
-        let Some(v) = self.vault.clone() else { return };
-        self.save_note(window, cx);
-        self.save_canvas(cx);
         let dir = from.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
         let to = format!("{dir}{}.{}", vault::clean_name(name), vault::ext(from));
+        self.put_file(from, &to, window, cx);
+    }
+
+    /// Into another folder, "" for the top.
+    pub fn move_file(&mut self, from: &str, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = from.rsplit('/').next().unwrap_or(from);
+        let to = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
+        self.n.grid.drag.set(false);
+        if to != from && !from.is_empty() {
+            self.put_file(from, &to, window, cx);
+        }
+    }
+
+    fn put_file(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(v) = self.vault.clone() else { return };
         if to == from {
             return;
         }
+        self.save_tabs(window, cx);
+        self.save_canvas(cx);
+        let to = to.to_string();
         if let Err(e) = v.rename(from, &to) {
             return self.say(e.to_string(), cx);
         }
@@ -547,15 +646,7 @@ impl Tdx {
         }
         self.files.retain(|f| f.path != from);
         self.added(&to);
-        for s in self.n.back.iter_mut().chain(&mut self.n.fwd).filter(|s| *s == from) {
-            *s = to.clone();
-        }
-        if let Some(x) = self.n.note.as_mut().filter(|x| x.path == from) {
-            x.path = to.clone();
-        }
-        if let Some(x) = self.n.canvas.as_mut().filter(|x| x.path == from) {
-            x.path = to.clone();
-        }
+        self.tabs_renamed(from, &to);
         if n > 0 {
             self.say(format!("Renamed. {n} {} the new name", if n == 1 { "note now links to" } else { "notes now link to" }), cx);
         }
@@ -567,12 +658,7 @@ impl Tdx {
         match v.trash(path) {
             Ok(()) => {
                 self.files.retain(|f| f.path != path);
-                if self.n.note.as_ref().is_some_and(|n| n.path == path) {
-                    self.n.note = None;
-                }
-                if self.n.canvas.as_ref().is_some_and(|c| c.path == path) {
-                    self.n.canvas = None;
-                }
+                self.tabs_forget(path);
                 self.go.send(Job::Index(Box::new(self.b.clone()))).ok();
                 self.say(format!("Moved {} to the vault's .trash folder", vault::stem(path)), cx);
             }
@@ -584,7 +670,10 @@ impl Tdx {
 
     /// Commands about files. True if it was one.
     pub fn run_file(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.view == View::Canvas && self.run_canvas(cmd, window, cx) {
+        if self.on_canvas() && self.run_canvas(cmd, window, cx) {
+            return true;
+        }
+        if self.run_tabs(cmd, window, cx) {
             return true;
         }
         let here = self.note_path().map(String::from);
@@ -643,6 +732,10 @@ impl Tdx {
                 return true;
             }
             "note-save" => {
+                self.each_leaf(|t| {
+                    t.save_note(window, cx);
+                    t.save_canvas(cx);
+                });
                 if self.view != View::Notes {
                     self.save_note(window, cx);
                 }
@@ -652,8 +745,13 @@ impl Tdx {
                 let (from, to) = if cmd == "note-back" { (&mut self.n.back, &mut self.n.fwd) } else { (&mut self.n.fwd, &mut self.n.back) };
                 if let Some(p) = from.pop() {
                     to.extend(here);
-                    self.show_file(&p, window, cx);
+                    self.show_file(&p, true, window, cx);
+                    self.keep_tabs();
                 }
+                return true;
+            }
+            "daily" => {
+                self.daily(window, cx);
                 return true;
             }
             "read" if matches!(self.view, View::Notes | View::Vault) => {
@@ -679,7 +777,7 @@ impl Tdx {
                 window.dispatch_action(if cmd == "undo" { Box::new(Undo) } else { Box::new(Redo) }, cx);
                 return true;
             }
-            "rename" if matches!(self.view, View::Notes | View::Vault) => on("f-rename"),
+            "rename" if matches!(self.view, View::Notes | View::Vault) && here.is_some() && (self.on_canvas() || self.n.note.as_ref().is_none_or(|n| n.page.is_some())) => on("f-rename"),
             "note-reveal" => on("f-finder"),
             "note-obsidian" => on("f-obsidian"),
             "note-delete" => on("f-trash"),
@@ -703,6 +801,10 @@ impl Tdx {
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         NativeMenu::new()
             .menu("Open", c("goto"))
+            .menu("Open in a new tab", c("t-new"))
+            .menu("Open to the right", c("t-right"))
+            .menu("Open below", c("t-down"))
+            .separator()
             .menu("Rename…", c("f-rename"))
             .menu("Copy link", c("f-link"))
             .menu("New note beside it", run(format!("f-new:{dir}")))
@@ -713,6 +815,43 @@ impl Tdx {
             .separator()
             .menu("Move to trash", c("f-trash"))
             .show(at, window, cx);
+    }
+
+    /// Today's note, named and kept the way Obsidian's own daily notes are.
+    fn daily(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(v) = self.vault.clone() else { return };
+        let set: serde_json::Value = std::fs::read_to_string(v.root.join(".obsidian/daily-notes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let day: Vec<&str> = self.today.split('-').collect();
+        let name = set["format"].as_str().filter(|f| f.contains("YYYY") && f.contains("MM") && f.contains("DD")).unwrap_or("YYYY-MM-DD").replace("YYYY", day[0]).replace("MM", day[1]).replace("DD", day[2]);
+        // Any other letter is one of Obsidian's date words this does not know.
+        let name = if name.contains(|c: char| c.is_ascii_alphabetic()) { self.today.clone() } else { name };
+        let dir = set["folder"].as_str().unwrap_or("").trim_matches('/');
+        let p = if dir.is_empty() { format!("{name}.md") } else { format!("{dir}/{name}.md") };
+        if v.at(&p).is_ok_and(|p| !p.exists()) {
+            if let Err(e) = v.write(&p, "", None) {
+                return self.say(e.to_string(), cx);
+            }
+            self.added(&p);
+        }
+        self.open_file(&p, window, cx);
+    }
+
+    /// To a heading, by its number.
+    fn jump(&mut self, i: usize, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(n) = &self.n.note else { return };
+        if n.reading {
+            // What comes before the first heading is the first piece.
+            n.scroll.scroll_to_top_of_item(i + 1);
+        } else {
+            let text = n.ed.read(cx).value().to_string();
+            let line = text[..at].matches('\n').count() as u32;
+            n.ed.clone().update(cx, |e, cx| {
+                e.focus(window, cx);
+                e.set_cursor_position(gpui_kit::component::input::Position::new(line, 0), window, cx);
+            });
+            self.block(cx);
+        }
+        cx.notify();
     }
 
     fn toggle_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -738,13 +877,19 @@ impl Tdx {
     /// here would run the next word typed as commands. A cursor still at the very top goes
     /// past the front matter for i, and to the end for a and o.
     pub fn write_note(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_read(window, cx);
+        // Being edited already, only the keys are elsewhere: then the cursor stays put.
+        let reading = self.n.note.as_ref().is_some_and(|n| n.reading);
+        if reading {
+            self.toggle_read(window, cx);
+        }
         let at = self.cursor(cx);
         let Some(n) = self.n.note.as_ref().filter(|n| !n.reading) else { return };
         let ed = n.ed.clone();
         let text = ed.read(cx).value().to_string();
         let top = vault::front(&text).map_or(0, |f| text[4 + f.len() + 4..].find('\n').map_or(text.len(), |i| 4 + f.len() + 4 + i + 1));
-        if at < top || at == 0 {
+        if !reading {
+            ed.update(cx, |e, cx| e.focus(window, cx));
+        } else if at < top || at == 0 {
             let to = if matches!(cmd, "sub" | "new") { text.trim_end().len().max(top) } else { top };
             ed.update(cx, |e, cx| e.set_selected_range(to..to, cx));
         }
@@ -1103,7 +1248,11 @@ impl Tdx {
 
     // ---- drawing ---------------------------------------------------------------------------
 
-    pub fn render_notes(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// What is in one tab.
+    pub fn render_file(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.n.canvas.is_some() && self.view == View::Notes {
+            return self.render_canvas(k, window, cx);
+        }
         if let Some(p) = self.n.want.clone() {
             return div()
                 .size_full()
@@ -1124,21 +1273,36 @@ impl Tdx {
         let head = self.note_head(k, cx);
         let me = cx.entity().downgrade();
         let files = &self.files;
+        let mapped = self.lay.outline && self.n.grid.drawing == self.n.grid.act;
         let n = self.n.note.as_mut().unwrap();
+        let mapped = mapped && n.page.is_none();
         let body = if n.reading && n.page.is_some() {
             self.render_page(k, window, cx)
         } else if n.reading {
             let md = n.md.get_or_insert_with(|| vault::to_markdown(files, &n.ed.read(cx).value())).clone();
             let path = n.path.clone();
+            // With the outline open each heading starts a piece of its own, so it can be found.
+            let mut cuts = vec![0];
+            if mapped {
+                cuts.extend(heads(&md).iter().map(|h| h.2));
+            }
+            cuts.push(md.len());
+            let last = cuts.len() - 2;
+            let pieces: Vec<_> = cuts.windows(2).enumerate().map(|(i, w)| {
+                let (part, before) = (md[w[0]..w[1]].to_string(), boxes(&md[..w[0]]).len());
+                let id = if mapped { format!("note-{path}-{i}") } else { format!("note-{path}") };
+                div().w_full().child(div().mx_auto().max_w(px(760.)).px_6().pt(px(if i == 0 { 20. } else { 8. })).when(i == last, |d| d.pb(px(120.))).text_size(px(15.)).line_height(px(24.)).child(docview::view(SharedString::from(id), &part, k).on_task_toggle({
+                    let part = part.clone();
+                    move |e, w, cx| w.dispatch_action(run(format!("tick:{}", before + boxes(&part).iter().take_while(|b| b.end <= e.marker_range().start).count())), cx)
+                })))
+            }).collect();
             div()
                 .id(SharedString::from(format!("read-{path}")))
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&n.scroll)
                 .on_click(cx.listener(|t, e: &ClickEvent, w, cx| if e.click_count() == 2 { t.run("read", w, cx) }))
-                .child(div().mx_auto().max_w(px(760.)).px_6().pt_5().pb(px(120.)).text_size(px(15.)).line_height(px(24.)).child(docview::view(SharedString::from(format!("note-{path}")), &md, k).on_task_toggle({
-                    let md = md.clone();
-                    move |e, w, cx| w.dispatch_action(run(format!("tick:{}", boxes(&md).iter().take_while(|b| b.end <= e.marker_range().start).count())), cx)
-                })))
+                .children(pieces)
                 .into_any_element()
         } else {
             let ed = n.ed.clone();
@@ -1164,8 +1328,14 @@ impl Tdx {
                 .into_any_element()
         };
         let n = self.n.note.as_ref().unwrap();
+        let map = mapped.then(|| {
+            let hs = heads(&n.ed.read(cx).value());
+            div().id("map").w(px(200.)).h_full().flex_none().overflow_y_scroll().border_l_1().border_color(k.rule).bg(k.panel).py_2().when(hs.is_empty(), |d| d.child(div().px_3().text_color(k.soft).child("No headings yet. A line starting with # is one."))).children(hs.into_iter().enumerate().map(|(i, (deep, name, at))| {
+                div().id(("h", i)).pl(px(10. + (deep - 1) as f32 * 10.)).pr_2().py(px(3.)).text_size(px(12.5)).when(deep > 2, |d| d.text_color(k.soft)).cursor_pointer().hover(|d| d.bg(k.hover)).child(div().truncate().child(name)).on_click(cx.listener(move |t, _, w, cx| t.jump(i, at, w, cx)))
+            }))
+        });
         let foot = (!n.links.is_empty() && n.page.is_none()).then(|| {
-            div().flex_none().px_4().py(px(6.)).flex().flex_wrap().gap_2().items_center().border_t_1().border_color(k.rule).bg(k.sheet).child(pix("link", 16.)).child(chicago("Linked from")).children(n.links.iter().take(12).map(|l| {
+            div().flex_none().px_4().py(px(6.)).flex().flex_wrap().gap_2().items_center().border_t_1().border_color(k.rule).bg(k.panel).child(pix("link", 16.)).child(chicago("Linked from")).children(n.links.iter().take(12).map(|l| {
                 let p = l.clone();
                 div().id(SharedString::from(format!("bl-{l}"))).px_2().border_1().border_color(k.rule).cursor_pointer().hover(|d| d.bg(k.hover)).child(vault::stem(l).to_string()).on_click(cx.listener(move |t, _, w, cx| match p.strip_prefix("item:") {
                     Some(id) => t.open(id, w, cx),
@@ -1189,7 +1359,7 @@ impl Tdx {
                 .child(b("mine", "Keep this one").on_click(cx.listener(|t, _, w, cx| t.settle_clash(true, w, cx))))
                 .child(b("theirs", "Take the other").on_click(cx.listener(|t, _, w, cx| t.settle_clash(false, w, cx))))
         });
-        div().size_full().flex().flex_col().bg(k.paper).child(head).children(clash).child(div().flex_1().min_h_0().w_full().child(body)).children(foot).children(self.link_list(k, cx)).into_any_element()
+        div().size_full().flex().flex_col().bg(k.paper).child(head).children(clash).child(div().flex_1().min_h_0().w_full().flex().child(div().flex_1().min_w_0().h_full().child(body)).children(map)).children(foot).children(self.link_list(k, cx)).into_any_element()
     }
 
     fn note_head(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1214,7 +1384,7 @@ impl Tdx {
             .flex()
             .items_center()
             .gap_1()
-            .bg(k.sheet)
+            .bg(k.paper)
             .border_b_1()
             .border_color(k.rule)
             .child(b("back", "note-back", !self.n.back.is_empty()))
@@ -1286,7 +1456,7 @@ impl Tdx {
         let recent: Vec<_> = v.iter().take(18).map(|f| {
             let p = f.path.clone();
             let icon = if f.path.ends_with(".canvas") { "canvas" } else { "doc" };
-            card(format!("r-{p}"), pix(icon, 32.), f.name().into(), ago(f.mtime)).on_click(cx.listener(move |t, _, w, cx| t.open_file(&p, w, cx)))
+            card(format!("r-{p}"), pix(icon, 32.), f.name().into(), ago(f.mtime)).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| if e.modifiers().platform { t.new_tab(&p, w, cx) } else { t.open_file(&p, w, cx) }))
         }).collect();
         let pages: Vec<_> = self.pages.iter().map(|(p, name, icon)| {
             let p2 = p.clone();
@@ -1327,6 +1497,8 @@ mod tests {
         assert_eq!(box_at(t, t.find("[x]").unwrap() + 1).map(|r| &t[r]), Some("x"));
         assert_eq!(box_at(t, t.len()), None);
         assert_eq!(box_at("", 0), None);
+        let t = "---\n# no: 1\n---\n# A\ntext\n```\n# not\n```\n### B [[c]]\n#tag\n# \n";
+        assert_eq!(heads(t).into_iter().map(|h| (h.0, h.1, t[h.2..].starts_with('#'))).collect::<Vec<_>>(), [(1, "A".into(), true), (3, "B c".into(), true)]);
         assert_eq!(boxes("- [ ] a\n1. [x] b\n- [y] no\ntext - [ ] no\n> - [X] c").len(), 3);
     }
 }

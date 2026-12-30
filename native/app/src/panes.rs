@@ -24,7 +24,7 @@ impl Tdx {
                     .border_color(k.rule)
                     .flex()
                     .flex_col()
-                    .when(*id == "doing", |d| d.flex_grow(1.4).bg(k.sheet))
+                    .when(*id == "doing", |d| d.flex_grow(1.4).bg(k.panel))
                     .child(
                         div().h(px(36.)).px_2().flex_none().flex().gap_2().items_center().bg(bg).text_color(on).child(pix(icon, 16.)).child(chicago(*name).text_size(px(13.))).child(div().flex_1()).child(chicago(match (ids.len(), ms / 60_000) {
                             (0, _) => String::new(),

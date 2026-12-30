@@ -8,7 +8,13 @@ use gpui_kit::{component::{Theme, ThemeMode}, *};
 pub struct Ink {
     pub dark: bool,
     pub paper: Hsla,
-    /// Cards and panels.
+    /// What the panels lie on. It shows between them, so each reads as its own thing.
+    pub desk: Hsla,
+    pub panel: Hsla,
+    /// A panel's title bar, and the line around it.
+    pub head: Hsla,
+    pub edge: Hsla,
+    /// Cards, and anything floating.
     pub sheet: Hsla,
     pub hover: Hsla,
     pub ink: Hsla,
@@ -62,12 +68,16 @@ impl Ink {
         Self {
             dark,
             paper: c(0xf7f6f2, 0x111215),
-            sheet: c(0xffffff, 0x181a1f),
-            hover: c(0xefece6, 0x1f2229),
+            desk: c(0xc9c5ba, 0x000000),
+            panel: c(0xf1eee7, 0x17191f),
+            head: c(0xe2ded3, 0x2b2f3a),
+            edge: c(0x9d998e, 0x3f4452),
+            sheet: c(0xffffff, 0x232731),
+            hover: c(0xe9e5dc, 0x2b2f3a),
             ink: c(0x111113, 0xf4f4f6),
             soft: c(0x52525b, 0xa6a8b2),
-            faint: c(0x6e6e78, 0x808390),
-            rule: c(0xd8d6d0, 0x2d3039),
+            faint: c(0x66666f, 0x949aa8),
+            rule: c(0xd2cec4, 0x333845),
             red: c(0xb3261a, 0xff8a7d),
             green: c(0x1c7a35, 0x55c96e),
             bar: c(0x111113, 0x000000),
@@ -123,6 +133,9 @@ impl Ink {
     }
 }
 
+/// The gap between panels, which is also the handle that resizes them.
+pub const GAP: f32 = 6.;
+
 pub const CHICAGO: &str = "ChicagoFLF";
 
 pub fn chicago(s: impl Into<SharedString>) -> Div {
@@ -135,7 +148,7 @@ pub fn fonts(cx: &App) {
 
 /// Follow the system between light and dark.
 pub fn follow(window: &mut Window, cx: &mut App) {
-    let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark) && !(cfg!(debug_assertions) && std::env::var_os("TDX_LIGHT").is_some());
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
 }
 
@@ -162,7 +175,7 @@ mod tests {
             assert!(ratio(solid, on) >= 4.5, "{n} solid {}", ratio(solid, on));
             assert!(ratio(light, 0x52525b) >= 4.5 && ratio(dark, 0xa6a8b2) >= 4.5, "{n} tint");
         }
-        for (text, papers) in [(0x6e6e78, [0xf7f6f2, 0xffffff]), (0xb3261a, [0xefece6, 0xf7f6f2]), (0x808390, [0x111215, 0x181a1f]), (0xff8a7d, [0x1f2229, 0x181a1f])] {
+        for (text, papers) in [(0x66666f, [0xf1eee7, 0xffffff]), (0xb3261a, [0xe9e5dc, 0xf1eee7]), (0x949aa8, [0x111215, 0x232731]), (0xff8a7d, [0x2b2f3a, 0x232731]), (0x52525b, [0xe2ded3, 0xf1eee7]), (0xa6a8b2, [0x2b2f3a, 0x232731])] {
             for p in papers {
                 assert!(ratio(text, p) >= 4.5, "{text:x} on {p:x} is {}", ratio(text, p));
             }

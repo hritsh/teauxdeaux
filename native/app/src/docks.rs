@@ -1,7 +1,7 @@
 //! Panels around the main view (inbox, scratchpad, lists), which can sit on any side, and
 //! the sidebar with categories, lists and files.
 
-use crate::{app::{*, View}, keys::run, layout::*, pix::{pix, tile}, theme::*};
+use crate::{app::{*, View}, keys::run, layout::*, pix::{pix, tile}, tabs::{FileDrag, FileGhost}, theme::*};
 use gpui_kit::{component::{input::Textarea, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::collections::BTreeMap;
 use tdx_core::{model::*, vault};
@@ -26,7 +26,7 @@ impl Tdx {
         for (i, p) in panels.iter().enumerate() {
             if i > 0 && !across {
                 kids.push(
-                    div().id(("split", i)).h(px(5.)).flex_none().w_full().cursor_ns_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
+                    div().id(("split", i)).h(px(GAP)).flex_none().w_full().bg(k.desk).cursor_ns_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
                         let h = f32::from(window.viewport_size().height) - 36.;
                         t.pull = Some(Pull::Split(36., h));
                         cx.notify()
@@ -49,7 +49,9 @@ impl Tdx {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .when(across && i > 0, |d| d.border_l_1().border_color(k.rule))
+                    .bg(k.panel)
+                    .border_1()
+                    .border_color(k.edge)
                     .child(self.panel_head(p, k, cx))
                     .child(body)
                     .drag_over::<PanelDrag>(move |d, _, _, _| d.border_t_4().border_color(k.go))
@@ -62,7 +64,7 @@ impl Tdx {
                     .into_any_element(),
             );
         }
-        let grip = div().id("grip").flex_none().hover(|d| d.bg(k.go)).map(|d| if across { d.h(px(4.)).w_full().cursor_ns_resize() } else { d.w(px(4.)).h_full().cursor_ew_resize() }).on_mouse_down(
+        let grip = div().id("grip").flex_none().hover(|d| d.bg(k.go)).map(|d| if across { d.h(px(GAP)).w_full().cursor_ns_resize() } else { d.w(px(GAP)).h_full().cursor_ew_resize() }).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |t, e: &MouseDownEvent, _, cx| {
                 let was = match side {
@@ -74,12 +76,12 @@ impl Tdx {
                 cx.notify()
             }),
         );
-        let inner = div().flex_1().min_w_0().min_h_0().flex().when(!across, |d| d.flex_col()).children(kids);
-        let d = div().flex_none().flex().bg(k.sheet).border_color(k.rule);
+        let inner = div().flex_1().min_w_0().min_h_0().flex().when(!across, |d| d.flex_col()).when(across, |d| d.gap(px(GAP))).children(kids);
+        let d = div().flex_none().flex().bg(k.desk);
         match side {
-            Side::Left => d.w(px(self.lay.left_w)).h_full().border_r_1().child(inner).child(grip),
-            Side::Right => d.w(px(self.lay.right_w)).h_full().border_l_1().child(grip).child(inner),
-            Side::Bottom => d.h(px(self.lay.bottom_h)).w_full().flex_col().border_t_1().child(grip).child(inner),
+            Side::Left => d.w(px(self.lay.left_w)).h_full().child(inner).child(grip),
+            Side::Right => d.w(px(self.lay.right_w)).h_full().child(grip).child(inner),
+            Side::Bottom => d.h(px(self.lay.bottom_h)).w_full().flex_col().child(grip).child(inner),
         }
         .into_any_element()
     }
@@ -92,23 +94,21 @@ impl Tdx {
         let moving = self.panel_drag.clone();
         div()
             .id("head")
-            .h(px(30.))
-            .px_2()
+            .h(px(32.))
+            .pr_2()
             .flex_none()
             .flex()
             .items_center()
             .gap_2()
-            .bg(k.hover)
-            .border_b_1()
-            .border_color(k.rule)
+            .bg(k.head)
             .cursor_grab()
-            .child(self.cap(match p { Panel::Inbox => "new-inbox", Panel::Pad => "pad", Panel::Lists => "" }, p.icon(), k))
-            .child(chicago(p.name()))
+            .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().bg(k.solid(p.colour()).0).child(self.cap(match p { Panel::Inbox => "new-inbox", Panel::Pad => "pad", Panel::Lists => "" }, p.icon(), k)))
+            .child(chicago(p.name()).text_size(px(13.)))
             .when(n > 0, |d| d.child(div().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
             .child(div().flex_1())
             .when(p == Panel::Inbox, |d| {
                 d.child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
-                    if matches!(t.view, View::Notes | View::Canvas) { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
+                    if t.view == View::Notes { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
                 })))
             })
             .when(p == Panel::Pad, |d| d.child(div().text_size(px(11.)).text_color(k.soft).child(format!("{} here, ⌘↵ sends", self.key("pad")))))
@@ -161,15 +161,17 @@ impl Tdx {
             .flex()
             .flex_col()
             .when(trays.len() > 1, |d| {
-                d.child(div().flex().flex_wrap().flex_none().border_b_1().border_color(k.rule).children(trays.into_iter().map(|t| {
+                d.child(div().px(px(5.)).pt(px(5.)).gap(px(4.)).flex().flex_wrap().flex_none().text_color(k.soft).children(trays.into_iter().map(|t| {
                     let on = t.id == cur;
                     let (id, id2) = (t.id.clone(), t.id.clone());
                     div()
                         .id(SharedString::from(format!("tray-{}", t.id)))
-                        .px_2()
-                        .py_1()
+                        .px(px(7.))
+                        .py(px(2.))
+                        .border_1()
+                        .border_color(if on { k.ink } else { k.rule })
                         .cursor_pointer()
-                        .when(on, |d| d.bg(k.ink).text_color(k.paper))
+                        .when(on, |d| d.text_color(k.ink).bg(k.head))
                         .when(!on, |d| d.hover(|d| d.bg(k.hover)))
                         .child(chicago(t.name))
                         .on_click(cx.listener(move |t, _, _, cx| {
@@ -188,12 +190,15 @@ impl Tdx {
         let col = |title: String, colour: Option<&str>, ctype: &'static str, cid: &str, cx: &mut Context<Self>| {
             let n = self.list(ctype, cid).iter().filter(|i| self.b.items[*i].open()).count();
             div()
-                .map(|d| if across { d.w(px(230.)).h_full().border_r_1() } else { d.w_full().h(px((n as f32 * 44. + 80.).min(320.))).border_b_1() })
+                .map(|d| if across { d.w(px(224.)).h_full() } else { d.w_full().h(px((n as f32 * 44. + 80.).min(320.))) })
                 .flex_none()
+                .bg(k.paper)
+                .border_1()
                 .border_color(k.rule)
                 .flex()
                 .flex_col()
-                .child(div().h(px(26.)).px_2().flex_none().flex().gap_2().items_center().child(div().size(px(10.)).flex_none().bg(colour.map_or(k.faint, |c| k.solid(c).0))).child(div().min_w_0().truncate().child(chicago(title))).child(div().text_size(px(12.)).text_color(k.soft).child(if n > 0 { n.to_string() } else { String::new() })))
+                .child(div().h(px(3.)).w_full().flex_none().bg(colour.map_or(k.faint, |c| k.solid(c).0)))
+                .child(div().h(px(26.)).px_2().flex_none().flex().gap_2().items_center().bg(k.hover).child(div().min_w_0().truncate().child(chicago(title))).child(div().text_size(px(12.)).text_color(k.soft).child(if n > 0 { n.to_string() } else { String::new() })))
                 .child(self.column(ctype, cid, 0., k, cx))
         };
         let mut v = vec![col("Important".into(), Some("yellow"), IMPORTANT, "", cx)];
@@ -201,7 +206,7 @@ impl Tdx {
             let name = match &l.emoji { Some(e) if !e.is_empty() => format!("{e} {}", l.name), _ => l.name.clone() };
             v.push(col(name, l.color.as_deref(), LIST, &l.id, cx));
         }
-        div().id("lists").flex_1().min_h_0().w_full().flex().map(|d| if across { d.overflow_x_scroll() } else { d.flex_col().overflow_y_scroll() }).children(v)
+        div().id("lists").flex_1().min_h_0().w_full().flex().gap(px(GAP)).p(px(GAP)).map(|d| if across { d.overflow_x_scroll() } else { d.flex_col().overflow_y_scroll() }).children(v)
     }
 
     // ---- sidebar -----------------------------------------------------------------------------
@@ -307,13 +312,13 @@ impl Tdx {
             .h_full()
             .flex_none()
             .flex()
-            .bg(k.sheet)
-            .border_r_1()
-            .border_color(k.rule)
             .child(
                 div()
                     .id("sidebar")
                     .flex_1()
+                    .bg(k.panel)
+                    .border_1()
+                    .border_color(k.edge)
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
@@ -331,7 +336,7 @@ impl Tdx {
                     .when(!lists.is_empty(), |d| d.child(head("Lists")).children(lists))
                     .children(self.render_tree(k, cx)),
             )
-            .child(div().id("grip").w(px(4.)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+            .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
                 t.pull = Some(Pull::SideW(f32::from(e.position.x), t.lay.side_w));
                 cx.notify()
             })))
@@ -351,7 +356,7 @@ impl Tdx {
                 v.push(self.tree_row(&p.0, &p.1, Some(p.2.clone()), 0, k, cx));
             }
         }
-        v.push(head("Notes"));
+        v.push(div().id("top-folder").child(head("Notes")).drag_over::<FileDrag>(move |d, _, _, _| d.bg(k.go.opacity(0.4))).on_drop(cx.listener(|t, d: &FileDrag, w, cx| t.move_file(&d.path, "", w, cx))).into_any_element());
         let paths: Vec<&str> = self.files.iter().map(|f| f.path.as_str()).filter(|p| ["md", "canvas"].contains(&vault::ext(p).as_str())).collect();
         let mut last: Vec<&str> = vec![];
         for p in paths {
@@ -362,7 +367,7 @@ impl Tdx {
                 let path = dirs[..=n].join("/");
                 if !shut && last.get(..=n) != Some(&dirs[..=n]) {
                     let open = self.open_dirs.contains(&path);
-                    let p2 = path.clone();
+                    let (p2, p3) = (path.clone(), path.clone());
                     v.push(
                         div()
                             .id(SharedString::from(format!("dir-{path}")))
@@ -383,6 +388,8 @@ impl Tdx {
                                 }
                                 cx.notify()
                             }))
+                            .drag_over::<FileDrag>(move |d, _, _, _| d.bg(k.go).text_color(k.on_go))
+                            .on_drop(cx.listener(move |t, d: &FileDrag, w, cx| t.move_file(&d.path, &p3, w, cx)))
                             .into_any_element(),
                     );
                 }
@@ -397,8 +404,8 @@ impl Tdx {
     }
 
     fn tree_row(&self, path: &str, name: &str, icon: Option<String>, depth: usize, k: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.note_path() == Some(path) && matches!(self.view, View::Notes | View::Canvas);
-        let (p, p2) = (path.to_string(), path.to_string());
+        let on = self.note_path() == Some(path) && self.view == View::Notes;
+        let (p, p2, drag) = (path.to_string(), path.to_string(), self.n.grid.drag.clone());
         let icon = icon.unwrap_or_else(|| if path.ends_with(".canvas") { "canvas".into() } else if self.shut_note(path) { "lock".into() } else { "doc".into() });
         div()
             .id(SharedString::from(format!("f-{path}")))
@@ -413,7 +420,13 @@ impl Tdx {
             .when(!on, |d| d.hover(|d| d.bg(k.hover)))
             .child(pix(&icon, 16.))
             .child(div().min_w_0().truncate().child(name.to_string()))
-            .on_click(cx.listener(move |t, _, window, cx| t.open_file(&p, window, cx)))
+            // ⌘ opens it beside what is there, as in a browser.
+            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| if e.modifiers().platform { t.new_tab(&p, window, cx) } else { t.open_file(&p, window, cx) }))
+            .on_drag(FileDrag { path: path.into(), from: None }, move |d, _, _, cx| {
+                drag.set(true);
+                let p = d.path.clone();
+                cx.new(|_| FileGhost(p))
+            })
             .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, w, cx| t.file_menu(&p2, e.position, w, cx)))
             .into_any_element()
     }

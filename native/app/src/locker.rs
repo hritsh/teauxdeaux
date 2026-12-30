@@ -507,9 +507,7 @@ impl Tdx {
         match r {
             Ok(e) => {
                 self.files.retain(|f| f.path != path);
-                if self.n.note.as_ref().is_some_and(|n| n.path == path) {
-                    self.n.note = None;
-                }
+                self.tabs_forget(path);
                 self.look(cx);
                 self.v.part = Part::Notes;
                 self.v.at[1] = e.id.clone();
@@ -732,7 +730,8 @@ impl Tdx {
             "open" if self.v.part == Part::Notes => self.start_typing(window, cx),
             "delete" if self.v.part == Part::Notes && !ids.is_empty() => self.sealed_delete(&ids[at].clone(), cx),
             "undo" if !self.v.gone.is_empty() => self.sealed_undo(window, cx),
-            "rename" | "read" | "undo" | "redo" | "follow" if self.v.part == Part::Notes => return false,
+            "rename" if self.v.part == Part::Notes && self.n.note.is_some() => self.write_note(cmd, window, cx),
+            "read" | "undo" | "redo" | "follow" if self.v.part == Part::Notes => return false,
             _ => {}
         }
         true
@@ -746,7 +745,7 @@ impl Tdx {
         }
         let main = match self.v.part {
             Part::Blog => self.render_feed(k, cx),
-            Part::Notes if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) => self.render_notes(k, window, cx),
+            Part::Notes if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) => self.render_file(k, window, cx),
             Part::Notes => self.nothing("note", "Nothing private here yet", "⌘N starts a note. In Notes, right-click one to move it in.", k).into_any_element(),
             Part::Chats if self.v.picks.is_some() => self.render_picks(k, cx),
             Part::Chats => self.render_talk(k, cx),
@@ -833,7 +832,7 @@ impl Tdx {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(k.sheet)
+            .bg(k.panel)
             .border_r_1()
             .border_color(k.rule)
             .child(tabs)
@@ -928,7 +927,7 @@ impl Tdx {
                     .id(SharedString::from(format!("card-{id}")))
                     .mx_auto()
                     .max_w(px(680.))
-                    .bg(k.sheet)
+                    .bg(k.panel)
                     .border_2()
                     .border_color(if on { k.go } else { k.rule })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, _, cx| {

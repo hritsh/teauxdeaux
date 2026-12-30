@@ -225,7 +225,7 @@ impl Tdx {
                 .bg(k.paper)
                 .flex()
                 .child(
-                    div().w(px(190.)).h_full().flex_none().bg(k.sheet).border_r_1().border_color(k.rule).pt_2().children(nav).child(
+                    div().w(px(190.)).h_full().flex_none().bg(k.panel).border_r_1().border_color(k.rule).pt_2().children(nav).child(
                         div().id("close").mt_4().mx_3().px_2().py_1().border_1().border_color(k.rule).cursor_pointer().hover(|d| d.bg(k.hover)).child(chicago("Close  esc")).on_click(cx.listener(|t, _, _, cx| {
                             t.close_settings(cx);
                         })),
@@ -290,6 +290,7 @@ impl Tdx {
                     .into_any_element(),
             );
         }
+        v.push(row("Finished tasks", "At the bottom of each list, folded away until you click “Done”. Off hides them everywhere but Kanban's Done.", flag("done", self.lay.done, cx, |l| l.done = !l.done)).into_any_element());
         v.push(row("Trackpad taps", "A small tap when a card lines up or lands", flag("haptics", self.lay.haptics, cx, |l| l.haptics = !l.haptics)).into_any_element());
         v.push(row("Vim keys in notes", "Off is an ordinary editor. It starts the way Obsidian is set.", flag("vim", self.lay.vim, cx, |l| l.vim = !l.vim)).into_any_element());
         v.push(row("Day width", "Pinch the board, or ⌘+ and ⌘−", button("dayw".into(), format!("{:.0}", self.lay.day_w), false).on_click(cx.listener(|t, _, w, cx| {

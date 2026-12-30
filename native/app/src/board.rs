@@ -88,7 +88,7 @@ impl Render for Tdx {
         // The Vault has the window to itself: no panels, no agent.
         let alone = self.view == View::Vault;
         let l = &self.lay;
-        let bottom = !l.bottom.is_empty() && self.view != View::Notes && self.view != View::Canvas;
+        let bottom = !l.bottom.is_empty() && self.view != View::Notes;
         let full = [l.side_w, l.left_w, l.right_w, l.agent_w, l.bottom_h];
         // Beside the agent there may be no room for the inbox too; it comes back when the agent goes.
         let room = f32::from(v.width) - if l.sidebar { l.side_w } else { 0. } - l.agent_w - l.right_w;
@@ -111,7 +111,6 @@ impl Render for Tdx {
             View::Kanban => self.render_kanban(k, window, cx),
             View::Month => self.render_month(k, window, cx),
             View::Notes => self.render_notes(k, window, cx),
-            View::Canvas => self.render_canvas(k, window, cx),
             View::Matrix => self.render_matrix(k, window, cx),
             View::Shelf => self.render_shelf(k, window, cx),
             View::Vault => self.render_vault(k, window, cx),
@@ -120,7 +119,7 @@ impl Render for Tdx {
         let drop = self.panel_drag.get();
         // A panel keeps its width and slides out from under the edge it sits on.
         let slot = |i: usize, child: AnyElement| {
-            let d = div().relative().flex_none().overflow_hidden().bg(k.sheet);
+            let d = div().relative().flex_none().overflow_hidden().bg(k.desk);
             let c = div().absolute().child(child);
             match i {
                 4 => d.w_full().h(px(wide[i])).child(c.top_0().left_0().right_0().h(px(full[i])).flex().flex_col()),
@@ -133,7 +132,10 @@ impl Render for Tdx {
             .key_context(if normal { "Tdx Normal" } else { "Tdx" })
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_run))
-            .on_action(cx.listener(|t, _: &crate::CloseWindow, _, cx| {
+            .on_action(cx.listener(|t, _: &crate::CloseWindow, window, cx| {
+                if t.close_front(window, cx) {
+                    return;
+                }
                 t.flush(cx);
                 cx.hide()
             }))
@@ -163,6 +165,8 @@ impl Render for Tdx {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .bg(k.desk)
+                    .when(!alone, |d| d.p(px(GAP)))
                     .when(wide[0] > 0.5, |d| d.child(slot(0, self.render_sidebar(k, window, cx))))
                     .when(wide[1] > 0.5, |d| d.child(slot(1, self.render_dock(Side::Left, k, window, cx))))
                     .child(
@@ -173,7 +177,7 @@ impl Render for Tdx {
                             .relative()
                             .flex()
                             .flex_col()
-                            .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(Nudge(point(px(shift), px(0.)), div().size_full().child(main).into_any_element())))
+                            .child(div().flex_1().min_h_0().w_full().overflow_hidden().bg(k.paper).when(!alone && self.view != View::Notes, |d| d.border_1().border_color(k.edge)).when(self.view == View::Notes, |d| d.bg(k.desk)).child(Nudge(point(px(shift), px(0.)), div().size_full().child(main).into_any_element())))
                             .when(wide[4] > 0.5, |d| d.child(slot(4, self.render_dock(Side::Bottom, k, window, cx))))
                             .when(drop, |d| d.children([Side::Left, Side::Right, Side::Bottom].map(|s| self.dock_target(s, k, cx)))),
                     )
@@ -185,7 +189,7 @@ impl Render for Tdx {
             .children(self.render_settings(k, window, cx))
             .children(self.render_palette(k, window, cx))
             .children(self.toast.clone().map(|(m, _)| {
-                div().absolute().bottom(px(if self.view == View::Canvas { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
+                div().absolute().bottom(px(if self.on_canvas() { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
             }))
             // While something is being resized the pointer belongs to it, wherever it goes.
             .when(self.pull.is_some(), |d| {
@@ -196,7 +200,7 @@ impl Render for Tdx {
                         .size_full()
                         .occlude()
                         .map(|d| match &self.pull {
-                            Some(Pull::Dock(Side::Bottom, ..) | Pull::Split(..) | Pull::Free { edge: Edge::Bottom, .. }) => d.cursor_ns_resize(),
+                            Some(Pull::Dock(Side::Bottom, ..) | Pull::Split(..) | Pull::Pane(_, Some(_), ..) | Pull::Free { edge: Edge::Bottom, .. }) => d.cursor_ns_resize(),
                             Some(Pull::Free { edge: Edge::Corner, .. }) => d.cursor_nwse_resize(),
                             _ => d.cursor_ew_resize(),
                         })
@@ -250,7 +254,7 @@ impl Tdx {
             .child(div().flex_1())
             .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))
             // The sidebar says so when it is open. Closed, tasks would just look gone.
-            .when(!self.lay.picked.is_empty() && !self.lay.sidebar && !matches!(self.view, View::Notes | View::Canvas | View::Vault), |d| {
+            .when(!self.lay.picked.is_empty() && !self.lay.sidebar && !matches!(self.view, View::Notes | View::Vault), |d| {
                 let n = self.lay.picked.len();
                 d.child(div().id("only").px_2().h(px(24.)).mr_2().flex().items_center().gap_1().cursor_pointer().bg(k.today).text_color(black()).child(pix("eye", 16.)).child(chicago(if n == 1 { "1 category. Show all".into() } else { format!("{n} categories. Show all") })).on_click(cx.listener(|t, _, _, cx| {
                     t.lay.picked.clear();
@@ -377,6 +381,8 @@ impl Tdx {
         let here = self.cur.item.as_deref() == Some(&i.id) && self.cur.ctype == ctype && self.cur.cid == cid;
         let lifted = self.drag.as_ref().is_some_and(|d| d.card.item == i.id);
         let ink = if here { k.on_go } else if i.open() { k.ink } else { k.faint };
+        // Finished: one quiet line.
+        let shut = !i.open();
         let bg = if here { k.go } else { self.b.color(i).filter(|_| i.open()).and_then(|c| k.tint(&c)).unwrap_or(k.sheet) };
         let (icon, colour) = self.face(i);
         let (id, id2) = (i.id.clone(), i.id.clone());
@@ -394,10 +400,11 @@ impl Tdx {
                 .relative()
                 .w_full()
                 .px(px(7.))
-                .py(px(6.))
-                .bg(bg)
+                .py(px(if shut { 3. } else { 6. }))
+                .when(!shut || here, |d| d.bg(bg))
                 .border_1()
-                .border_color(if here { k.go } else { k.rule })
+                .border_color(if here { k.go } else if shut { hsla(0., 0., 0., 0.) } else { k.rule })
+                .when(shut && !here, |d| d.opacity(0.6).text_size(px(12.5)))
                 .when(!here, |d| d.hover(|d| d.border_color(k.faint)))
                 .when(lifted, |d| d.opacity(0.35))
                 .text_color(ink)
@@ -406,7 +413,7 @@ impl Tdx {
                         .flex()
                         .gap(px(7.))
                         .when(i.is_task(), |d| d.child(self.check(i, if here { k.on_go } else { k.soft }, k, cx)))
-                        .child(tile(&icon, colour, 20., k).when(!i.open(), |d| d.opacity(0.45)))
+                        .when(!shut, |d| d.child(tile(&icon, colour, 20., k)))
                         .child(
                             div()
                                 .flex_1()
@@ -416,17 +423,17 @@ impl Tdx {
                                 } else {
                                     div()
                                         .pt(px(1.))
-                                        .line_clamp(4)
+                                        .line_clamp(if shut { 1 } else { 4 })
                                         .font_weight(FontWeight::MEDIUM)
                                         .when(i.status == "done" || i.status == "wont_do", |d| d.line_through().font_weight(FontWeight::NORMAL))
                                         .child(if i.title.is_empty() { "Untitled".into() } else { i.title.clone() })
                                         .into_any_element()
                                 })
-                                .when(!meta.is_empty(), |d| d.child(div().flex().flex_wrap().gap_x(px(8.)).text_size(px(11.5)).line_height(px(16.)).children(meta))),
+                                .when(!meta.is_empty() && !shut, |d| d.child(div().flex().flex_wrap().gap_x(px(8.)).text_size(px(11.5)).line_height(px(16.)).children(meta))),
                         )
                         .when(i.open() && !i.badge().is_empty(), |d| d.child(div().flex_none().font_weight(FontWeight::BOLD).text_color(if here { k.on_go } else if i.urgent { k.red } else { k.ink }).child(i.badge()))),
                 )
-                .children(kids.iter().filter_map(|c| self.b.item(c)).map(|c| {
+                .children(kids.iter().filter(|_| !shut).filter_map(|c| self.b.item(c)).map(|c| {
                     let cid = c.id.clone();
                     div().pl(px(23.)).pt(px(4.)).flex().gap(px(7.)).text_size(px(12.5)).text_color(if here { k.on_go } else if c.open() { k.ink } else { k.faint }).child(self.check(c, if here { k.on_go } else { k.soft }, k, cx)).child(
                         div().id(SharedString::from(format!("k-{cid}"))).flex_1().min_w_0().pt(px(1.)).child(c.title.clone()).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| {
@@ -581,7 +588,10 @@ impl Tdx {
             _ => None,
         };
         let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
-        let mut rows: Vec<AnyElement> = vec![];
+        let (mut rows, mut done): (Vec<AnyElement>, Vec<AnyElement>) = (vec![], vec![]);
+        let finished = self.done_in(ctype, cid);
+        let fold = format!("{ctype}:{cid}");
+        let open = self.lay.done_open.contains(&fold);
         // What was placed by hand over this day. The list flows past it, so it covers nothing.
         let (mut y, mut unsure) = (HEAD + self.above(cid) + 5., false);
         let blocks = if ctype == DAY && self.view == View::Board { self.blocks(cid) } else { vec![] };
@@ -601,8 +611,9 @@ impl Tdx {
                     t.dropped(c, ctype, &cid, Some(&id), window, cx)
                 }));
             }
+            let last = finished > 0 && !i.open();
             let mut skip = 0.;
-            if !blocks.is_empty() {
+            if !blocks.is_empty() && !last {
                 let h = self.motion.borrow().seen.get(slot(DAY, "", &i.id).as_str()).map(|b| f32::from(b.size.height));
                 unsure |= h.is_none();
                 let h = h.unwrap_or(34.);
@@ -610,7 +621,8 @@ impl Tdx {
                 y += skip + h + 4.;
             }
             let c = div().w_full().flex_none().relative().mt(px(skip)).child(c).when(line == Some(Some(i.id.clone())), bar);
-            rows.push(slide(slot(ctype, cid2(ctype, &c2), &i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), c).into_any_element());
+            let c = slide(slot(ctype, cid2(ctype, &c2), &i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), c).into_any_element();
+            if last { &mut done } else { &mut rows }.push(c);
         }
         if unsure {
             // Heights are known once drawn, so draw once more.
@@ -635,7 +647,7 @@ impl Tdx {
                 div()
                     .id("rest")
                     .w_full()
-                    .min_h(px(44.))
+                    .min_h(px(if finished > 0 { 14. } else { 44. }))
                     .flex_grow(1.)
                     .flex_shrink_0()
                     .cursor_text()
@@ -651,12 +663,43 @@ impl Tdx {
                         if t.view == View::Board {
                             m = m.menu("Wider days", run("zoom-in")).menu("Narrower days", run("zoom-out")).menu("Go to today", run("today")).separator();
                         }
-                        m.menu("Settings…", run("settings")).show(e.position, window, cx);
+                        m.menu(if t.lay.done { "Hide finished tasks" } else { "Show finished tasks" }, run("toggle-done")).menu("Settings…", run("settings")).show(e.position, window, cx);
                     })),
             )
+            // What is finished waits at the very bottom, folded until asked for.
+            .when(finished > 0, |d| {
+                d.child(
+                    div()
+                        .id("fold")
+                        .w_full()
+                        .flex_none()
+                        .h(px(24.))
+                        .px(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .border_t_1()
+                        .border_color(k.rule)
+                        .text_color(k.faint)
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(k.ink).bg(k.hover))
+                        .child(div().w(px(10.)).text_size(px(15.)).child(if open { "▾" } else { "▸" }))
+                        .child(chicago(format!("Done {finished}")).text_size(px(11.)))
+                        .on_click(cx.listener(move |t, _, _, cx| {
+                            t.lay.flip_done(&fold);
+                            cx.notify()
+                        })),
+                )
+                .children(done)
+            })
             .when(ctype != DAY, |d| {
                 d.drag_over::<Card>(move |d, _, _, _| d.bg(k.hover)).on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, ctype, &c2, None, window, cx)))
             })
+    }
+
+    /// For cards with a place of their own: switched on, and not finished when those are hidden.
+    fn drawn(&self, id: &str) -> bool {
+        self.lit(id) && (self.lay.done || self.b.item(id).is_none_or(|i| i.open()))
     }
 
     /// Top and bottom of the cards placed by hand that reach into a day, highest first.
@@ -667,7 +710,7 @@ impl Tdx {
             .b
             .places
             .iter()
-            .filter(|p| p.ctype == DAY && p.free && held != Some(&p.item_id) && self.lit(&p.item_id))
+            .filter(|p| p.ctype == DAY && p.free && held != Some(&p.item_id) && self.drawn(&p.item_id))
             .filter_map(|p| {
                 let l = (self.day_index(&p.cid) as f32 + p.x as f32 - at) * w;
                 // A sliver over the edge of the day is not in the way.
@@ -861,6 +904,10 @@ impl Tdx {
             Some(Pull::Split(top, height)) => self.lay.split = ((f32::from(e.position.y) - *top) / height.max(1.)).clamp(0.15, 0.85),
             Some(Pull::SideW(from, was)) => self.lay.side_w = (*was + f32::from(e.position.x) - *from).clamp(180., 420.),
             Some(Pull::AgentW(from, was)) => self.lay.agent_w = (*was - f32::from(e.position.x) + *from).clamp(280., 720.),
+            Some(Pull::Pane(c, r, from, was)) => {
+                let (c, r, from, was) = (*c, *r, *from, *was);
+                self.pull_pane(c, r, from, was, e.position);
+            }
             None => return,
         }
         if hit {
@@ -887,6 +934,7 @@ impl Tdx {
                 self.act(cx, |s| s.float(&item, None, &today, r));
                 self.tap(Tap::Land);
             }
+            Some(Pull::Pane(..)) => self.keep_tabs(),
             Some(Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),
             _ => {}
         }
@@ -917,7 +965,7 @@ impl Tdx {
     /// (row, first day, days, item id or event index)
     fn lanes(&self, from: i64, to: i64) -> Vec<(usize, i64, i64, Result<String, usize>)> {
         let mut bars: Vec<(i64, i64, Result<String, usize>)> = vec![];
-        for p in self.b.places.iter().filter(|p| p.ctype == DAY && !p.free && self.lit(&p.item_id)) {
+        for p in self.b.places.iter().filter(|p| p.ctype == DAY && !p.free && self.drawn(&p.item_id)) {
             let mut n = p.span;
             if let Some(Pull::Span { item, span, .. }) = &self.pull && *item == p.item_id {
                 // Keep it a bar while the hand is on it.
@@ -1041,7 +1089,7 @@ impl Tdx {
             .b
             .places
             .iter()
-            .filter(|p| p.ctype == DAY && p.free && self.lit(&p.item_id))
+            .filter(|p| p.ctype == DAY && p.free && self.drawn(&p.item_id))
             .filter(|p| {
                 let l = self.day_index(&p.cid) as f32 + p.x as f32;
                 l <= last as f32 && l + p.w as f32 >= first as f32

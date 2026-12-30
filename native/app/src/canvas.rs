@@ -1,7 +1,7 @@
 //! The canvas: boxes of text, notes and pictures anywhere on an endless page, joined by
 //! arrows, with a pen. Saved as Obsidian's own `.canvas` files.
 
-use crate::{app::{*, View}, keys::run, motion::Tap, pix::pix, theme::*};
+use crate::{app::*, keys::run, motion::Tap, pix::pix, theme::*};
 use gpui_kit::{component::{input::{InputEvent, Textarea, TextareaState}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 use tdx_core::{canvas::{Doc, Edge as Line, Node, facing, stroke}, vault::{self, Saved, hash}};
@@ -30,6 +30,8 @@ pub struct Canvas {
     at: (f32, f32),
     z: f32,
     fitted: bool,
+    /// Where fitting put it, and the size it was fitted to. Until moved by hand it stays fitted.
+    fit: ((f32, f32), f32, Size<Pixels>),
     sel: HashSet<String>,
     tool: Tool,
     act: Option<Act>,
@@ -88,10 +90,12 @@ impl Tdx {
             return cx.notify();
         }
         self.save_canvas(cx);
+        self.save_note(window, cx);
         let Some(v) = self.vault.clone() else { return };
         match v.read(path).and_then(|t| Ok((Doc::parse(&t).map_err(|e| anyhow::anyhow!("{path}: {e}"))?, t))) {
             Ok((doc, base)) => {
-                self.n.canvas = Some(Canvas { path: path.into(), base, doc, at: (0., 0.), z: 1., fitted: false, sel: HashSet::new(), tool: Tool::Pick, act: None, guides: (None, None), edit: None, undo: vec![], redo: vec![], dirty: false, notes: HashMap::new(), space: Rc::default() });
+                self.n.canvas = Some(Canvas { path: path.into(), base, doc, at: (0., 0.), z: 1., fitted: false, fit: Default::default(), sel: HashSet::new(), tool: Tool::Pick, act: None, guides: (None, None), edit: None, undo: vec![], redo: vec![], dirty: false, notes: HashMap::new(), space: Rc::default() });
+                self.n.note = None;
                 self.read_embeds();
                 window.focus(&self.focus, cx);
             }
@@ -461,7 +465,7 @@ impl Tdx {
 
     /// Letters that pick a tool. True if used.
     pub fn canvas_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.view != View::Canvas || k.modifiers.control || k.modifiers.alt || !self.focus.is_focused(window) || self.settings.is_some() || self.detail.is_some() {
+        if !self.on_canvas() || k.modifiers.control || k.modifiers.alt || !self.focus.is_focused(window) || self.settings.is_some() || self.detail.is_some() {
             return false;
         }
         let cmd = match (k.modifiers.platform, k.modifiers.shift, k.key.as_str()) {
@@ -745,6 +749,9 @@ impl Tdx {
         let naming = self.n.canvas.as_ref().is_some_and(|c| self.edit == Some(Edit::File(c.path.clone())));
         let c = self.n.canvas.as_mut().unwrap();
         let size = c.space.get().size;
+        if c.fitted && size != c.fit.2 && (c.at, c.z) == (c.fit.0, c.fit.1) {
+            c.fitted = false;
+        }
         if !c.fitted && size.width > px(0.) {
             c.fitted = true;
             (c.at, c.z) = match c.doc.extent() {
@@ -755,6 +762,7 @@ impl Tdx {
                 }
                 None => ((-f32::from(size.width) / 2., -f32::from(size.height) / 2.), 1.),
             };
+            c.fit = (c.at, c.z, size);
         } else if !c.fitted {
             window.request_animation_frame();
         }
@@ -850,6 +858,7 @@ impl Tdx {
             _ => None,
         };
         let tool = c.tool;
+        let seat = self.n.grid.drawing;
         let hot = |cmd: &'static str, icon: &'static str, tip: &'static str, on: bool| {
             div().id(cmd).p(px(7.)).cursor_pointer().when(on, |d| d.bg(k.go)).when(!on, |d| d.hover(|d| d.bg(k.hover))).child(pix(icon, 16.)).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
         };
@@ -872,29 +881,37 @@ impl Tdx {
             .on_mouse_down(MouseButton::Left, cx.listener(|t, e, w, cx| t.canvas_down(e, w, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(|t, e, w, cx| t.canvas_down(e, w, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|t, e, w, cx| t.canvas_menu(e, w, cx)))
-            .on_mouse_move(cx.listener(|t, e, _, cx| t.canvas_move(e, cx)))
+            .on_mouse_move(cx.listener(move |t, e, _, cx| if t.n.grid.act == seat { t.canvas_move(e, cx) }))
             .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.canvas_up(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.canvas_up(cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|t, _, _, cx| t.canvas_up(cx)))
-            .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(move |t, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(18.));
-                if e.modifiers.platform {
-                    t.canvas_zoom((f32::from(d.y) * 0.006).exp(), Some(e.position));
-                } else if let Some(c) = &mut t.n.canvas {
-                    c.at = (c.at.0 - f32::from(d.x) / c.z, c.at.1 - f32::from(d.y) / c.z);
+                t.over_pane(seat, |t| {
+                    if e.modifiers.platform {
+                        t.canvas_zoom((f32::from(d.y) * 0.006).exp(), Some(e.position));
+                    } else if let Some(c) = &mut t.n.canvas {
+                        c.at = (c.at.0 - f32::from(d.x) / c.z, c.at.1 - f32::from(d.y) / c.z);
+                    }
+                });
+                cx.notify();
+            }))
+            .on_pinch(cx.listener(move |t, e: &PinchEvent, _, cx| {
+                t.over_pane(seat, |t| t.canvas_zoom(1. + e.delta, Some(e.position)));
+                cx.notify();
+            }))
+            .on_drop(cx.listener(move |t, c: &Card, w, cx| {
+                if let Some(p) = t.n.grid.pane(seat) {
+                    t.go_tab(seat, p.at, w, cx);
                 }
-                cx.notify();
-            }))
-            .on_pinch(cx.listener(|t, e: &PinchEvent, _, cx| {
-                t.canvas_zoom(1. + e.delta, Some(e.position));
-                cx.notify();
-            }))
-            .on_drop(cx.listener(|t, c: &Card, w, cx| {
                 let at = t.n.canvas.as_ref().map_or((0., 0.), |c| c.spot(w.mouse_position()));
                 t.put(Node::new("text", &format!("- [ ] {}", c.title), at.0 - 130., at.1 - 24., 260., 52.), cx);
                 t.tap(Tap::Land);
             }))
-            .on_drop(cx.listener(|t, p: &ExternalPaths, w, cx| {
+            .on_drop(cx.listener(move |t, p: &ExternalPaths, w, cx| {
+                if let Some(p) = t.n.grid.pane(seat) {
+                    t.go_tab(seat, p.at, w, cx);
+                }
                 let at = t.n.canvas.as_ref().map_or((0., 0.), |c| c.spot(w.mouse_position()));
                 t.canvas_files(p.paths().to_vec(), at, cx);
             }))
