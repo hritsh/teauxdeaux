@@ -1,5 +1,16 @@
 # What changed
 
+## 3.2, 30 December 2026
+
+- The selected task stays in sight. `j`, `k` and the rest now scroll every list with them. In Month, going past what fits opens the day.
+- **Lists are yours to change.** Right-click one to rename, colour, move or delete it. Drag it by its name to reorder, double-click the name to rename. "+ New list" is at the end of the strip, and "+" in the sidebar.
+- Deleting a list keeps its tasks: any that were nowhere else go to the inbox. ⌘Z brings the list back.
+- The lists in the inbox, such as "Saved for later", can be renamed, moved and deleted too.
+- Drag the tabs at the top into any order. ⌘1 to ⌘6 follow the order you chose.
+- Hold ⌃ and press Tab to pick from the views and notes used last. A quick ⌃Tab goes back to the one before.
+- ⌘} and ⌘{ go to the next and previous view, or tab in Notes. ⌃Tab used to do that.
+- A day's list keeps clear of cards placed over it while it scrolls.
+
 ## 3.1, 30 December 2026
 
 ### Panels you can tell apart

@@ -78,3 +78,7 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 48 | Canvas is a type of note, as in Obsidian | done | opens in a tab, beside a note |
 | 49 | Finished tasks at the bottom, faded, foldable, with a setting to hide them | done | folded, unfolded, and switched off |
 | 50 | What is Shelf? | answered | saved things to read, saved AI answers, ideas. Not a research base; a rename was offered |
+| 51 | `j` and `k` go down but the view does not follow | done | walked past the end in Matrix, the board and a Month day; the selected task stayed in sight |
+| 52 | Delete, reorder, edit, add and colour lists | done | each done and undone on made-up lists, from the strip and the sidebar. The right-click menu itself needs a human |
+| 53 | Reorder the main tabs | done | dragged Month to the front; ⌘1 opened it |
+| 54 | ⌃Tab menu of recent places | done | held it, walked to a note, let go, and it opened |
