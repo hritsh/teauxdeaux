@@ -129,6 +129,9 @@ impl Tdx {
             }))
         });
         let rows: Vec<_> = rows.collect();
+        if self.spill.take() == Some(true) {
+            self.month_open = Some(self.cur.cid.clone());
+        }
         let button = |id: &'static str, s: &'static str, n: i32, cx: &mut Context<Self>| {
             div().id(id).px_2().py(px(3.)).cursor_pointer().border_1().border_color(k.rule).hover(|d| d.bg(k.go).text_color(k.on_go)).child(chicago(s)).on_click(cx.listener(move |t, _, _, cx| if n == 0 {
                 let d = t.today.clone();
@@ -183,6 +186,14 @@ impl Tdx {
             .into_any_element()
     }
 
+    /// The open tasks a day's square shows, in its order.
+    pub fn month_ids(&self, d: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self.b.places.iter().filter(|p| p.ctype == DAY && self.day_index(&p.cid) <= self.day_index(d) && self.day_index(d) < self.day_index(&p.cid) + p.span).map(|p| p.item_id.clone()).filter(|i| self.lit(i) && self.b.items[i].open() && self.b.items[i].kind != "image").collect();
+        ids.dedup();
+        ids.sort_by_key(|i| (self.b.items[i].overdue_since.is_none(), !self.b.items[i].urgent, self.b.items[i].minute()));
+        ids
+    }
+
     fn month_cell(&self, date: NaiveDate, room: usize, narrow: bool, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let d = date.to_string();
         let (is, out) = (d == self.today, date.month() != self.month.month());
@@ -218,13 +229,14 @@ impl Tdx {
                     .into_any_element(),
             );
         }
-        let mut ids: Vec<String> = self.b.places.iter().filter(|p| p.ctype == DAY && self.day_index(&p.cid) <= self.day_index(&d) && self.day_index(&d) < self.day_index(&p.cid) + p.span).map(|p| p.item_id.clone()).filter(|i| self.lit(i) && self.b.items[i].open() && self.b.items[i].kind != "image").collect();
-        ids.dedup();
-        ids.sort_by_key(|i| (self.b.items[i].overdue_since.is_none(), !self.b.items[i].urgent, self.b.items[i].minute()));
-        for id in ids {
+        let mut at = None;
+        for id in self.month_ids(&d) {
             let i = &self.b.items[&id];
             let (icon, colour) = self.face(i);
             let on = here && self.cur.item.as_deref() == Some(&id);
+            if on {
+                at = Some(rows.len());
+            }
             let (day, id1, id2, day2) = (d.clone(), id.clone(), id.clone(), d.clone());
             let row = div()
                 .id(SharedString::from(format!("m-{id}{d}")))
@@ -260,6 +272,10 @@ impl Tdx {
         let n = rows.len();
         let more = if n > room { n - room.saturating_sub(1) } else { 0 };
         rows.truncate(if more > 0 { room.saturating_sub(1) } else { room });
+        // Selected but under "+more": open the day, so it can be seen.
+        if self.spill.get().is_some() && at.is_some_and(|a| a >= rows.len()) && self.month_open.is_none() {
+            self.spill.set(Some(true));
+        }
         let (d1, d2, d3) = (d.clone(), d.clone(), d.clone());
         div()
             .id(SharedString::from(format!("cell-{d}")))

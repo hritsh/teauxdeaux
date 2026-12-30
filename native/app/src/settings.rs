@@ -311,8 +311,8 @@ impl Tdx {
 
     fn page_keys(&self, s: &Settings, k: Ink, cx: &mut Context<Self>) -> AnyElement {
         let mut groups: Vec<(&str, Vec<AnyElement>)> = vec![];
-        for (cmd, _, name, group) in KEYS.iter().filter(|x| !x.2.is_empty()) {
-            let cmd = *cmd;
+        for (cmd, _, _, group) in KEYS.iter().filter(|x| !x.2.is_empty()) {
+            let (cmd, name) = (*cmd, self.called(cmd));
             let now = keys::of(cmd, &self.own);
             let mine = self.own.contains_key(cmd);
             let rec = s.record == Some(cmd);
@@ -331,7 +331,7 @@ impl Tdx {
                         .cursor_pointer()
                         .when(rec, |d| d.bg(k.today).text_color(black()))
                         .when(!rec, |d| d.hover(|d| d.bg(k.hover)))
-                        .child(div().flex_1().min_w_0().truncate().child(*name))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
                         .when(mine && !rec, |d| {
                             d.child(div().id("back").text_size(px(12.)).text_color(k.soft).hover(|d| d.text_color(k.ink)).child("reset").on_click(cx.listener(move |t, _, _, cx| {
                                 cx.stop_propagation();

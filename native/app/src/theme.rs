@@ -51,14 +51,23 @@ fn hex(c: u32) -> Hsla {
 
 /// Names the first version used for list colours.
 fn row(name: &str) -> Option<&'static (&'static str, u32, u32, u32, u32)> {
-    let n = match name {
+    let n = plain(name);
+    COLOURS.iter().find(|r| r.0 == n)
+}
+
+/// The colour's name today.
+fn plain(name: &str) -> &str {
+    match name {
         "amber" => "yellow",
         "sky" => "blue",
         "mint" | "lime" => "green",
         "violet" => "purple",
         n => n,
-    };
-    COLOURS.iter().find(|c| c.0 == n)
+    }
+}
+
+pub fn same_colour(a: &str, b: &str) -> bool {
+    plain(a) == plain(b)
 }
 
 impl Ink {

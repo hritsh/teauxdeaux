@@ -266,7 +266,30 @@ impl Tdx {
     }
 
     /// The file of the tab in use, open or not. "" for a new tab.
-    fn front_path(&self) -> String {
+    /// Every file open in a tab, once.
+    pub fn open_paths(&self) -> Vec<String> {
+        let mut v = vec![];
+        for p in self.n.grid.panes() {
+            for t in 0..p.tabs.len() {
+                let path = self.tab_path(p, t);
+                if !path.is_empty() && !v.contains(&path) {
+                    v.push(path);
+                }
+            }
+        }
+        v
+    }
+
+    /// A tab's icon and name.
+    pub fn tab_face(&self, path: &str) -> (String, String) {
+        match self.pages.iter().find(|x| x.0 == path) {
+            Some(x) => (x.2.clone(), x.1.clone()),
+            None if path.is_empty() => ("plus".into(), "New tab".into()),
+            None => (if path.ends_with(".canvas") { "canvas" } else if self.shut_note(path) { "lock" } else { "doc" }.into(), vault::stem(path).to_string()),
+        }
+    }
+
+    pub fn front_path(&self) -> String {
         let (id, t) = self.seat();
         self.n.canvas.as_ref().map(|c| c.path.clone()).or_else(|| self.n.note.as_ref().map(|n| n.path.clone())).or_else(|| self.n.want.clone()).unwrap_or_else(|| self.n.grid.pane(id).and_then(|p| p.tabs.get(t)).map_or(String::new(), |l| l.path.clone()))
     }
@@ -672,12 +695,7 @@ impl Tdx {
             .map(|t| {
                 let path = self.tab_path(p, t);
                 let front = t == p.at;
-                let page = self.pages.iter().find(|x| x.0 == path);
-                let (icon, name) = match page {
-                    Some(x) => (x.2.clone(), x.1.clone()),
-                    None if path.is_empty() => ("plus".into(), "New tab".into()),
-                    None => (if path.ends_with(".canvas") { "canvas" } else if self.shut_note(&path) { "lock" } else { "doc" }.into(), vault::stem(&path).to_string()),
-                };
+                let (icon, name) = self.tab_face(&path);
                 let (p2, drag) = (path.clone(), self.n.grid.drag.clone());
                 div()
                     .id(("tab", t))

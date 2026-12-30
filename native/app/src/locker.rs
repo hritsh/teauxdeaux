@@ -796,6 +796,7 @@ impl Tdx {
         let rows: Vec<(String, String, String)> = self.v.order.iter().filter_map(|id| self.v.entry(id)).map(|e| (e.id.clone(), e.title.clone(), if part == Part::Notes { date_of(e.changed) } else { day(&e.day).map(|d| d.format("%-d %b %y").to_string()).unwrap_or_default() })).collect();
         let at = self.v.at[part as usize].clone();
         let none = rows.is_empty();
+        let ix = rows.iter().position(|r| r.0 == at);
         let list: Vec<_> = rows
             .into_iter()
             .map(|(id, title, when)| {
@@ -838,7 +839,7 @@ impl Tdx {
             .child(tabs)
             .child(find)
             .when(part == Part::Blog, |d| d.child(self.render_months(k, cx)))
-            .child(div().id("v-list").flex_1().min_h_0().overflow_y_scroll().when(none, |d| d.child(div().p_3().text_color(k.soft).child(if self.v.find.read(cx).value().is_empty() { "Nothing here yet" } else { "Nothing matches" }))).children(list))
+            .child(div().id("v-list").track_scroll(&self.track(&format!("vault:{}", part as usize), ix)).flex_1().min_h_0().overflow_y_scroll().when(none, |d| d.child(div().p_3().text_color(k.soft).child(if self.v.find.read(cx).value().is_empty() { "Nothing here yet" } else { "Nothing matches" }))).children(list))
             .child(div().flex_none().p_2().flex().border_t_1().border_color(k.rule).child(foot).child(div().flex_1()).child(button("v-lock", "Lock", k).tooltip(self.tip("vault")).on_click(cx.listener(|t, _, w, cx| t.vault_key(w, cx)))))
     }
 

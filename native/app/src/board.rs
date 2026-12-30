@@ -1,6 +1,6 @@
 //! The window frame, the card, and the day timeline.
 
-use crate::{app::{*, View}, keys::run, layout::*, motion::{Tap, slide}, pix::{pix, tile}, theme::*};
+use crate::{app::{*, View}, keys::run, layout::*, motion::{LENGTH, ms, Tap, slide}, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::Input, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use tdx_core::{helper::Event, model::*, parse::format_time, reader::blob_dir};
@@ -75,6 +75,7 @@ fn slot(ctype: &str, cid: &str, id: &str) -> String {
 
 impl Render for Tdx {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mark_place();
         let k = self.ink(cx);
         let normal = self.focus.is_focused(window);
         // A new window size, panel or zoom moves everything; that is not a card moving.
@@ -139,9 +140,20 @@ impl Render for Tdx {
                 t.flush(cx);
                 cx.hide()
             }))
-            .on_modifiers_changed(cx.listener(|t, e: &ModifiersChangedEvent, _, cx| t.held(&e.modifiers, cx)))
+            .on_modifiers_changed(cx.listener(|t, e: &ModifiersChangedEvent, w, cx| t.held(&e.modifiers, w, cx)))
             // A shortcut was meant, not a look at them.
-            .capture_key_down(cx.listener(|t, _, _, cx| {
+            .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                if t.switch.is_some() {
+                    match e.keystroke.key.as_str() {
+                        "escape" => t.switch = None,
+                        "down" | "j" => t.switch_step(1, w, cx),
+                        "up" | "k" => t.switch_step(-1, w, cx),
+                        "enter" => t.switch_go(w, cx),
+                        _ => return,
+                    }
+                    cx.notify();
+                    return cx.stop_propagation();
+                }
                 t.hold += 1;
                 if std::mem::take(&mut t.hints) {
                     cx.notify();
@@ -188,6 +200,7 @@ impl Render for Tdx {
             .children(self.render_sweep(k, window, cx))
             .children(self.render_settings(k, window, cx))
             .children(self.render_palette(k, window, cx))
+            .children(self.render_switch(k, window, cx))
             .children(self.toast.clone().map(|(m, _)| {
                 div().absolute().bottom(px(if self.on_canvas() { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
             }))
@@ -209,6 +222,17 @@ impl Render for Tdx {
                         .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.pull_end(cx))),
                 )
             })
+            // Every list has been drawn, and brought its selected row into sight if asked.
+            .map(|d| {
+                if self.follow.get() > 0 {
+                    // A panel still sliding changes what fits, so that does not count.
+                    if self.doors.iter().all(|d| d.1.is_none_or(|w| ms(w.0) > LENGTH + 40.)) {
+                        self.follow.set(self.follow.get() - 1);
+                    }
+                    cx.on_next_frame(window, |_, _, cx| cx.notify());
+                }
+                d
+            })
     }
 }
 
@@ -216,10 +240,10 @@ impl Tdx {
     fn render_top(&self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let wide = f32::from(window.viewport_size().width) > 1050.;
         let grey: Hsla = rgb(0xb9bdc9).into();
-        let tab = |i: usize| {
-            let t = &VIEWS[i];
+        let tab = |(i, v): (usize, usize)| {
+            let t = &VIEWS[v];
             let on = t.view == self.view;
-            div()
+            let d = div()
                 .id(t.name)
                 .h_full()
                 .px(px(11.))
@@ -231,7 +255,13 @@ impl Tdx {
                 .when(!on, |d| d.text_color(grey).hover(|d| d.bg(rgb(0x2b2d34)).text_color(white())))
                 .child(self.cap(&format!("view-{i}"), t.icon, k))
                 .when(on || wide, |d| d.child(chicago(t.name)))
-                .on_click(cx.listener(move |t, _, window, cx| t.run(&format!("view-{i}"), window, cx)))
+                .on_click(cx.listener(move |t, _, window, cx| t.run(&format!("view-{i}"), window, cx)));
+            self.bar_drag(d, i, v, cx)
+        };
+        let tabs: Vec<_> = self.order().into_iter().enumerate().map(tab).collect();
+        // The bar holds things that are dragged themselves, so only its empty parts move the window.
+        let grip = |d: Div| {
+            d.h_full().on_mouse_down(MouseButton::Left, |e, w, _| if e.click_count == 2 { w.titlebar_double_click() } else { w.start_window_move() })
         };
         let icon = |name: &'static str, cmd: &'static str, on: bool| {
             div().id(cmd).h_full().px(px(9.)).flex().items_center().cursor_pointer().when(on, |d| d.bg(rgb(0x3a3d46))).hover(|d| d.bg(rgb(0x2b2d34))).child(self.cap(cmd, name, k)).tooltip(self.tip(cmd)).on_click(cx.listener(move |t, _, w, cx| t.run(cmd, w, cx)))
@@ -247,11 +277,10 @@ impl Tdx {
             .items_center()
             .bg(k.bar)
             .text_color(white())
-            .window_control_area(WindowControlArea::Drag)
-            .child(div().w(px(80.)).flex_none())
+            .child(grip(div().w(px(80.)).flex_none()))
             .child(icon("sidebar", "sidebar", self.lay.sidebar))
-            .children((0..BAR).map(tab))
-            .child(div().flex_1())
+            .children(tabs)
+            .child(grip(div().flex_1()))
             .children(off.map(|n| div().id("offline").px_2().max_w(px(220.)).flex().items_center().gap_1().text_size(px(12.)).text_color(rgb(0xffdd33)).child(pix("warning", 16.)).child(div().truncate().child(format!("offline: {n}")))))
             // The sidebar says so when it is open. Closed, tasks would just look gone.
             .when(!self.lay.picked.is_empty() && !self.lay.sidebar && !matches!(self.view, View::Notes | View::Vault), |d| {
@@ -293,7 +322,7 @@ impl Tdx {
 
     /// A tooltip that says what a button does and its shortcut.
     pub fn tip(&self, cmd: &str) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
-        let name = crate::keys::KEYS.iter().find(|k| k.0 == cmd).map_or(cmd, |k| k.2).to_string();
+        let name = self.called(cmd).to_string();
         let key = self.key(cmd);
         move |w, cx| gpui_kit::component::tooltip::Tooltip::new(if key.is_empty() { name.clone() } else { format!("{name}  {key}") }).build(w, cx)
     }
@@ -589,11 +618,13 @@ impl Tdx {
         };
         let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
         let (mut rows, mut done): (Vec<AnyElement>, Vec<AnyElement>) = (vec![], vec![]);
+        let (mut live, mut gone): (Vec<String>, Vec<String>) = (vec![], vec![]);
         let finished = self.done_in(ctype, cid);
         let fold = format!("{ctype}:{cid}");
+        let fold_key = fold.clone();
         let open = self.lay.done_open.contains(&fold);
         // What was placed by hand over this day. The list flows past it, so it covers nothing.
-        let (mut y, mut unsure) = (HEAD + self.above(cid) + 5., false);
+        let (mut y, mut unsure) = (HEAD + self.above(cid) + 5. + f32::from(self.track(&fold, None).offset().y), false);
         let blocks = if ctype == DAY && self.view == View::Board { self.blocks(cid) } else { vec![] };
         for i in ids.into_iter().filter_map(|id| self.b.item(&id).cloned()) {
             if ctype == DAY && self.b.placed(&i.id, DAY).is_some_and(|p| p.span > 1) {
@@ -612,6 +643,7 @@ impl Tdx {
                 }));
             }
             let last = finished > 0 && !i.open();
+            if last { &mut gone } else { &mut live }.push(i.id.clone());
             let mut skip = 0.;
             if !blocks.is_empty() && !last {
                 let h = self.motion.borrow().seen.get(slot(DAY, "", &i.id).as_str()).map(|b| f32::from(b.size.height));
@@ -624,6 +656,10 @@ impl Tdx {
             let c = slide(slot(ctype, cid2(ctype, &c2), &i.id), &self.motion, point(px(sx), px(0.)), self.born.contains(&i.id), c).into_any_element();
             if last { &mut done } else { &mut rows }.push(c);
         }
+        let sel = self.cur.item.as_deref().filter(|_| self.cur.ctype == ctype && self.cur.cid == cid);
+        // After the open ones come the drop line, the new task's field, the empty paper and the fold.
+        let field = rows.len() + (line == Some(None)) as usize;
+        let at = if adding { Some(field) } else { sel.and_then(|s| live.iter().position(|i| i == s).or_else(|| gone.iter().position(|i| i == s).map(|i| field + 2 + i))) };
         if unsure {
             // Heights are known once drawn, so draw once more.
             cx.spawn(async move |t, cx| t.update(cx, |_, cx| cx.notify()).ok()).detach();
@@ -634,6 +670,7 @@ impl Tdx {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.track(&fold_key, at))
             .flex()
             .flex_col()
             .gap(px(4.))

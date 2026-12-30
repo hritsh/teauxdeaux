@@ -1,7 +1,7 @@
 //! Panels around the main view (inbox, scratchpad, lists), which can sit on any side, and
 //! the sidebar with categories, lists and files.
 
-use crate::{app::{*, View}, keys::run, layout::*, pix::{pix, tile}, tabs::{FileDrag, FileGhost}, theme::*};
+use crate::{app::{*, View}, keys::run, layout::*, lists::ListDrag, pix::{pix, tile}, tabs::{FileDrag, FileGhost}, theme::*};
 use gpui_kit::{component::{input::Textarea, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::collections::BTreeMap;
 use tdx_core::{model::*, vault};
@@ -164,7 +164,10 @@ impl Tdx {
                 d.child(div().px(px(5.)).pt(px(5.)).gap(px(4.)).flex().flex_wrap().flex_none().text_color(k.soft).children(trays.into_iter().map(|t| {
                     let on = t.id == cur;
                     let (id, id2) = (t.id.clone(), t.id.clone());
-                    div()
+                    let name = t.name.clone();
+                    let field = self.list_field(TRAY, &t.id, false, k);
+                    let tid = t.id.clone();
+                    let d = div()
                         .id(SharedString::from(format!("tray-{}", t.id)))
                         .px(px(7.))
                         .py(px(2.))
@@ -173,13 +176,14 @@ impl Tdx {
                         .cursor_pointer()
                         .when(on, |d| d.text_color(k.ink).bg(k.head))
                         .when(!on, |d| d.hover(|d| d.bg(k.hover)))
-                        .child(chicago(t.name))
+                        .child(field.unwrap_or_else(|| div().child(chicago(t.name))))
                         .on_click(cx.listener(move |t, _, _, cx| {
                             let i = t.list(TRAY, &id).first().cloned();
                             t.select(TRAY, &id, i, cx)
                         }))
                         .drag_over::<Card>(move |d, _, _, _| d.bg(k.go).text_color(k.on_go))
-                        .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, TRAY, &id2, None, window, cx)))
+                        .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, TRAY, &id2, None, window, cx)));
+                    self.list_moves(d, TRAY, &tid, &name, false, k, cx)
                 })))
             })
             .when(empty, |d| d.child(div().px_3().pt_3().text_color(k.soft).child(format!("Empty. {} adds a task from anywhere, and what you tell the watch lands here.", self.key("new-inbox")))))
@@ -198,7 +202,29 @@ impl Tdx {
                 .flex()
                 .flex_col()
                 .child(div().h(px(3.)).w_full().flex_none().bg(colour.map_or(k.faint, |c| k.solid(c).0)))
-                .child(div().h(px(26.)).px_2().flex_none().flex().gap_2().items_center().bg(k.hover).child(div().min_w_0().truncate().child(chicago(title))).child(div().text_size(px(12.)).text_color(k.soft).child(if n > 0 { n.to_string() } else { String::new() })))
+                .child({
+                    let field = if ctype == LIST { self.list_field(LIST, cid, false, k) } else { None };
+                    let naming = field.is_some();
+                    let d = div().id(SharedString::from(format!("lh-{ctype}{cid}"))).h(px(26.)).px_2().flex_none().flex().gap_2().items_center().bg(colour.and_then(|c| k.tint(c)).unwrap_or(k.hover)).child(field.unwrap_or_else(|| div().min_w_0().truncate().child(chicago(title.clone())))).child(div().text_size(px(12.)).text_color(k.soft).child(if n > 0 && !naming { n.to_string() } else { String::new() }));
+                    if ctype != LIST {
+                        // Important stays put, so a list dropped on it becomes the first after it.
+                        d.drag_over::<ListDrag>(move |d, l, _, _| if l.0 == LIST { d.bg(k.go).text_color(k.on_go) } else { d }).on_drop(cx.listener(|t, d: &ListDrag, _, cx| {
+                            if d.0 == LIST && let Some(f) = t.b.lists.first().map(|l| l.id.clone()) {
+                                t.act(cx, |s| s.list_move(LIST, &d.1, &f));
+                            }
+                        })).on_mouse_down(MouseButton::Right, cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            t.list_menu(LIST, "", false, e.position, w, cx)
+                        }))
+                    } else if naming {
+                        d
+                    } else {
+                        let id = cid.to_string();
+                        self.list_moves(d.cursor_grab(), LIST, cid, &title, false, k, cx).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| if e.click_count() > 1 {
+                            t.run(&format!("l-name:{LIST}|{id}|false"), w, cx)
+                        }))
+                    }
+                })
                 .child(self.column(ctype, cid, 0., k, cx))
         };
         let mut v = vec![col("Important".into(), Some("yellow"), IMPORTANT, "", cx)];
@@ -206,7 +232,31 @@ impl Tdx {
             let name = match &l.emoji { Some(e) if !e.is_empty() => format!("{e} {}", l.name), _ => l.name.clone() };
             v.push(col(name, l.color.as_deref(), LIST, &l.id, cx));
         }
-        div().id("lists").flex_1().min_h_0().w_full().flex().gap(px(GAP)).p(px(GAP)).map(|d| if across { d.overflow_x_scroll() } else { d.flex_col().overflow_y_scroll() }).children(v)
+        let field = self.list_field(LIST, "", false, k);
+        let naming = field.is_some();
+        let more = div()
+            .id("new-list")
+            .map(|d| if across { d.w(px(if naming { 224. } else { 110. })) } else { d.w_full() })
+            .h(px(29.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px_1()
+            .border_1()
+            .border_dashed()
+            .border_color(k.faint)
+            .text_color(k.soft)
+            .cursor_pointer()
+            .hover(|d| d.bg(k.hover).text_color(k.ink))
+            .child(field.unwrap_or_else(|| div().child(chicago("+ New list"))))
+            .when(!naming, |d| d.on_click(cx.listener(|t, _, w, cx| t.run("l-new:false", w, cx))));
+        let at = match self.cur.ctype.as_str() {
+            IMPORTANT => Some(0),
+            LIST => self.b.lists.iter().position(|l| l.id == self.cur.cid).map(|i| i + 1),
+            _ => None,
+        };
+        div().id("lists").track_scroll(&self.track("lists", at)).flex_1().min_h_0().w_full().flex().gap(px(GAP)).p(px(GAP)).map(|d| if across { d.overflow_x_scroll() } else { d.flex_col().overflow_y_scroll() }).children(v).child(more)
     }
 
     // ---- sidebar -----------------------------------------------------------------------------
@@ -285,7 +335,8 @@ impl Tdx {
             .iter()
             .map(|l| {
                 let (id, id2) = (l.id.clone(), l.id.clone());
-                div()
+                let field = self.list_field(LIST, &l.id, true, k);
+                let d = div()
                     .id(SharedString::from(format!("sl-{}", l.id)))
                     .h(px(26.))
                     .px_2()
@@ -295,7 +346,7 @@ impl Tdx {
                     .cursor_pointer()
                     .hover(|d| d.bg(k.hover))
                     .child(div().w(px(20.)).flex().justify_center().child(div().size(px(10.)).bg(l.color.as_deref().map_or(k.faint, |c| k.solid(c).0))))
-                    .child(div().flex_1().min_w_0().truncate().child(l.name.clone()))
+                    .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(l.name.clone())))
                     .child(div().text_size(px(12.)).text_color(k.soft).child(self.b.cards(LIST, &l.id).iter().filter(|p| self.b.items[&p.item_id].open()).count().to_string()))
                     .drag_over::<Card>(move |d, _, _, _| d.bg(k.go).text_color(k.on_go))
                     .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, LIST, &id2, None, window, cx)))
@@ -304,7 +355,8 @@ impl Tdx {
                         t.lay.save();
                         let first = t.list(LIST, &id).first().cloned();
                         t.select(LIST, &id, first, cx)
-                    }))
+                    }));
+                self.list_moves(d, LIST, &l.id, &l.name, true, k, cx)
             })
             .collect();
         div()
@@ -333,7 +385,9 @@ impl Tdx {
                     })
                     .child(head("Categories"))
                     .children(cats)
-                    .when(!lists.is_empty(), |d| d.child(head("Lists")).children(lists))
+                    .child(head("Lists").flex().justify_between().child(div().id("sl-add").w(px(24.)).flex().justify_center().cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child("+").on_click(cx.listener(|t, _, w, cx| t.run("l-new:true", w, cx)))))
+                    .children(lists)
+                    .children(self.list_field(LIST, "", true, k).map(|f| div().px_2().h(px(26.)).flex().items_center().child(f)))
                     .children(self.render_tree(k, cx)),
             )
             .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {

@@ -87,6 +87,8 @@ pub struct Layout {
     /// The pane in use, counted across the columns.
     pub tab_at: usize,
     pub outline: bool,
+    /// The tabs at the top, in order, by name.
+    pub bar: Vec<String>,
 }
 
 pub type TabCol = (f32, Vec<(f32, usize, Vec<String>)>);
@@ -122,6 +124,7 @@ impl Default for Layout {
             tabs: vec![],
             tab_at: 0,
             outline: false,
+            bar: vec![],
         }
     }
 }

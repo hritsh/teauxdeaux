@@ -12,6 +12,7 @@ impl Tdx {
             .size_full()
             .flex()
             .overflow_x_scroll()
+            .track_scroll(&self.track("kanban", STAGES.iter().position(|s| self.cur.ctype == STAGE && s.0 == self.cur.cid)))
             .children(STAGES.iter().zip(LOOK).map(|((id, name), (icon, colour))| {
                 let ids = self.list(STAGE, id);
                 let ms: i64 = ids.iter().map(|i| self.b.focus_ms(i)).sum();
@@ -76,6 +77,7 @@ impl Tdx {
         let adding = matches!(&self.edit, Some(Edit::Add { ctype, .. }) if ctype == SHELF);
         let mut rows: Vec<AnyElement> = vec![];
         let mut last = "";
+        let mut at = None;
         for i in &items {
             if i.kind != last && seg.is_empty() {
                 last = &i.kind;
@@ -84,6 +86,9 @@ impl Tdx {
                 rows.push(div().px_2().pt_3().pb_1().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(tile(icon, Some(colour), 20., k)).child(chicago(name)).into_any_element());
             }
             let on = sel.as_ref().is_some_and(|s| s.id == i.id);
+            if on {
+                at = Some(rows.len());
+            }
             let id = i.id.clone();
             let read = i.read_at.is_some() && i.kind == "doc";
             rows.push(
@@ -109,6 +114,9 @@ impl Tdx {
         }
         for (path, title) in files {
             let on = self.doc.as_deref().and_then(|d| d.strip_prefix("file:")) == Some(&path);
+            if on {
+                at = Some(rows.len());
+            }
             let shut = self.shut_note(&path) && !self.n.open;
             rows.push(
                 div()
@@ -170,6 +178,7 @@ impl Tdx {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.track(&format!("shelf:{seg}"), if adding { Some(0) } else { at }))
                     .when(adding, |d| d.child(div().px_2().py_1().border_b_1().border_color(k.ink).child(Input::new(&self.input).appearance(false).bordered(false).h(px(18.)))))
                     .when(rows.is_empty() && !adding, |d| d.child(div().p_3().text_color(k.soft).child(empty)))
                     .children(rows)),

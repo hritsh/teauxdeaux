@@ -59,7 +59,8 @@ impl Tdx {
                 let mut v: Vec<(i32, Row)> = KEYS
                     .iter()
                     .filter(|k| !k.2.is_empty() && !matches!(k.0, "vault" | "palette"))
-                    .filter_map(|(c, _, name, _)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
+                    .map(|k| (k.0, self.called(k.0)))
+                    .filter_map(|(c, name)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
                 if q.is_empty() {
                     const FIRST: [&str; 6] = ["new-inbox", "files", "today", "ask", "sweep", "help"];

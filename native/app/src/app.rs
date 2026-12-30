@@ -67,6 +67,8 @@ pub enum Edit {
     /// A new record in a view, and one field of an old one.
     Record,
     Cell(String, String),
+    /// The name of a list or tray; no id is a new list. `side` is the one in the sidebar.
+    List { t: &'static str, id: String, side: bool },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -179,6 +181,11 @@ pub struct Tdx {
     pub focus: FocusHandle,
     pub cur: Cur,
     pub scroll_x: f32,
+    /// How far each list is scrolled, and whether the next drawing brings what is
+    /// selected into sight. Only commands ask for that; the wheel and the mouse do not.
+    pub scrolls: std::cell::RefCell<std::collections::HashMap<String, ScrollHandle>>,
+    /// Counted in drawings: scrolling can make a day flow differently, so it looks again.
+    pub follow: Cell<u8>,
     pub glide: Option<(Instant, f32)>,
     pub lay: Layout,
     pub motion: Stage,
@@ -204,6 +211,12 @@ pub struct Tdx {
     pub month: NaiveDate,
     pub month_box: Rc<Cell<Bounds<Pixels>>>,
     pub month_open: Option<String>,
+    /// Where one has been, latest first, and the switcher while its key is held: since
+    /// when, what is in it, which one.
+    pub recent: Vec<crate::lists::Place>,
+    pub switch: Option<(Instant, Vec<crate::lists::Place>, usize)>,
+    /// In Month j or k was pressed; true once the task it reached turns out not to fit its square.
+    pub spill: Cell<Option<bool>>,
     pub swipe: (f32, Option<Instant>),
     pub open_dirs: HashSet<String>,
     /// Notes that are views: path, name, icon.
@@ -411,8 +424,8 @@ impl Tdx {
         let mut t = Self {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
             store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
-            motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
-            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
+            scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
+            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
@@ -583,7 +596,10 @@ impl Tdx {
     }
 
     /// ⌘ went down or up. Held on its own for a moment, everything it opens shows its key.
-    pub fn held(&mut self, m: &Modifiers, cx: &mut Context<Self>) {
+    pub fn held(&mut self, m: &Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switch.is_some() && !(m.control || m.alt || m.platform) {
+            self.switch_go(window, cx);
+        }
         self.hold += 1;
         if std::mem::take(&mut self.hints) {
             cx.notify();
@@ -833,6 +849,10 @@ impl Tdx {
         let mut v = self.whole_list(ctype, cid);
         let folds = folds(ctype, cid) && !(self.lay.done && self.lay.done_open.iter().any(|d| *d == format!("{ctype}:{cid}")));
         v.retain(|i| self.lit(i) && !(folds && self.b.item(i).is_some_and(|i| !i.open())));
+        if self::folds(ctype, cid) {
+            // Drawn under the rest, so walked after the rest.
+            v.sort_by_key(|i| self.b.item(i).is_some_and(|i| !i.open()));
+        }
         v
     }
 
@@ -956,8 +976,32 @@ impl Tdx {
         }
     }
 
+    /// The handle of one scrolling list. `at` is which of its children is selected, if any.
+    pub fn track(&self, key: &str, at: Option<usize>) -> ScrollHandle {
+        let h = self.scrolls.borrow_mut().entry(key.into()).or_default().clone();
+        if let Some(i) = at.filter(|_| self.follow.get() > 0) {
+            // The first one shows the very top, padding and all.
+            if i == 0 { h.set_offset(Point::default()) } else { h.scroll_to_item(i) }
+        }
+        h
+    }
+
+    /// What j and k walk: a list in the order it is drawn.
+    fn walk(&self, ctype: &str, cid: &str) -> Vec<String> {
+        if ctype != DAY || self.view != View::Month {
+            return self.list(ctype, cid);
+        }
+        if self.month_open.as_deref() == Some(cid) {
+            return self.list(ctype, cid).into_iter().filter(|i| self.b.placed(i, DAY).is_none_or(|p| p.span < 2)).collect();
+        }
+        self.month_ids(cid)
+    }
+
     fn step(&mut self, dx: i64, dy: i64, cx: &mut Context<Self>) {
-        let here = self.list(&self.cur.ctype, &self.cur.cid);
+        if self.view == View::Month {
+            self.spill.set(Some(false));
+        }
+        let here = self.walk(&self.cur.ctype, &self.cur.cid);
         let at = if self.cur.ctype == SHELF { self.doc.as_ref() } else { self.cur.item.as_ref() }.and_then(|i| here.iter().position(|x| x == i));
         if dy != 0 {
             let n = here.len() as i64;
@@ -982,7 +1026,10 @@ impl Tdx {
                 (t.to_string(), v[(i + dx).clamp(0, v.len() as i64 - 1) as usize].clone())
             }
         };
-        let there = self.list(&t, &c);
+        if self.month_open.as_ref().is_some_and(|o| *o != c) {
+            self.month_open = None;
+        }
+        let there = self.walk(&t, &c);
         let i = at.unwrap_or(0).min(there.len().saturating_sub(1));
         self.select(&t, &c, there.get(i).cloned(), cx);
     }
@@ -1018,7 +1065,8 @@ impl Tdx {
         if v == View::Vault {
             self.park();
         }
-        let i = |v: View| VIEWS.iter().position(|x| x.view == v).unwrap() as f32;
+        let order = self.order();
+        let i = |v: View| order.iter().position(|i| VIEWS[*i].view == v).unwrap_or(BAR) as f32;
         self.slide = Some((Instant::now(), if i(v) > i(self.view) { 40. } else { -40. }));
         self.view = v;
         self.motion.borrow_mut().clear();
@@ -1057,6 +1105,10 @@ impl Tdx {
     }
 
     pub fn run(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow.set(3);
+        if cmd == "recent" || cmd == "recent-back" {
+            return self.switch_step(if cmd == "recent" { 1 } else { -1 }, window, cx);
+        }
         if cmd == "vault" {
             return self.vault_key(window, cx);
         }
@@ -1072,7 +1124,7 @@ impl Tdx {
         if self.view == View::Vault && self.run_vault(cmd, window, cx) {
             return;
         }
-        if self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
+        if self.run_list(cmd, window, cx) || self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
             return;
         }
         let item = self.aimed();
@@ -1120,12 +1172,12 @@ impl Tdx {
                 return cx.notify();
             }
             "view-next" | "view-prev" => {
-                let i = VIEWS.iter().position(|v| v.view == self.view).unwrap().min(BAR - 1);
-                let n = BAR;
-                return self.set_view(VIEWS[if cmd == "view-next" { (i + 1) % n } else { (i + n - 1) % n }].view, cx);
+                let v = self.order();
+                let (i, n) = (v.iter().position(|i| VIEWS[*i].view == self.view).unwrap_or(0), v.len());
+                return self.set_view(VIEWS[v[if cmd == "view-next" { (i + 1) % n } else { (i + n - 1) % n }]].view, cx);
             }
             v if v.starts_with("view-") => {
-                if let Some(t) = v[5..].parse::<usize>().ok().and_then(|i| VIEWS[..BAR].get(i)) {
+                if let Some(t) = v[5..].parse::<usize>().ok().and_then(|i| self.order().get(i).map(|i| &VIEWS[*i])) {
                     window.focus(&self.focus, cx);
                     self.set_view(t.view, cx);
                 }
@@ -1429,6 +1481,7 @@ impl Tdx {
     /// Enter saves. After adding, the field stays open for the next one (empty Enter ends).
     fn commit_edit(&mut self, _shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.edit.take() else { return };
+        self.follow.set(3);
         let v = self.input.read(cx).value().trim().to_string();
         let typing = self.input.read(cx).focus_handle(cx).is_focused(window);
         if v.is_empty() {
@@ -1441,6 +1494,7 @@ impl Tdx {
         match &e {
             Edit::File(p) => self.rename_file(p, &v, window, cx),
             Edit::Cell(p, f) => self.commit_cell(p, f, &v, cx),
+            Edit::List { t, id, .. } => self.list_named(t, id, &v, cx),
             Edit::Record => {
                 self.commit_record(&v, cx);
                 again = Some(e.clone());

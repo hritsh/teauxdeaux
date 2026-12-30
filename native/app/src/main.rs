@@ -7,6 +7,7 @@ mod docks;
 mod docview;
 mod keys;
 mod layout;
+mod lists;
 mod locker;
 mod month;
 mod motion;
@@ -44,20 +45,25 @@ fn main() {
                 w.update(cx, |_, w, _| w.minimize_window()).ok();
             }
         });
-        let go = |name: &'static str, cmd: &'static str| MenuItem::action(name, keys::Run(cmd.into()));
-        cx.set_menus([
-            Menu::new(APP).items([go("Settings…", "settings"), go("What changed", "changelog"), MenuItem::separator(), MenuItem::action(format!("Hide {APP}"), Hide), MenuItem::action(format!("Quit {APP}"), Quit)]),
-            Menu::new("File").items([go("New Task", "new-inbox"), go("New Note", "new-note"), go("New Canvas", "new-canvas"), go("New Tab", "tab-new"), go("Bring Back Closed Tab", "tab-reopen"), go("Open Markdown…", "import"), MenuItem::separator(), MenuItem::action("Close Tab or Window", CloseWindow)]),
-            Menu::new("Edit").items([go("Undo", "undo"), go("Redo", "redo"), MenuItem::separator(), go("Paste", "paste")]),
-            Menu::new("View").items(app::VIEWS[..app::BAR].iter().enumerate().map(|(i, v)| MenuItem::action(v.name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Split Right", "split-right"), go("Split Down", "split-down"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
-            Menu::new("Window").items([MenuItem::action("Minimise", Minimise)]),
-            Menu::new("Help").items([go("Shortcuts", "help")]),
-        ]);
+        menus(&lists::bar(&layout::Layout::load().bar), cx);
         open(cx);
         if std::env::var_os("GPUI_KIT_DRIVER").is_none() || std::env::var_os("BEDROQ_FRONT").is_some() {
             cx.activate(true);
         }
     });
+}
+
+/// The menu bar. The View menu follows the order of the tabs.
+pub fn menus(bar: &[usize], cx: &mut App) {
+    let go = |name: &'static str, cmd: &'static str| MenuItem::action(name, keys::Run(cmd.into()));
+    cx.set_menus([
+        Menu::new(APP).items([go("Settings…", "settings"), go("What changed", "changelog"), MenuItem::separator(), MenuItem::action(format!("Hide {APP}"), Hide), MenuItem::action(format!("Quit {APP}"), Quit)]),
+        Menu::new("File").items([go("New Task", "new-inbox"), go("New Note", "new-note"), go("New Canvas", "new-canvas"), go("New Tab", "tab-new"), go("Bring Back Closed Tab", "tab-reopen"), go("Open Markdown…", "import"), MenuItem::separator(), MenuItem::action("Close Tab or Window", CloseWindow)]),
+        Menu::new("Edit").items([go("Undo", "undo"), go("Redo", "redo"), MenuItem::separator(), go("Paste", "paste")]),
+        Menu::new("View").items(bar.iter().enumerate().map(|(i, v)| MenuItem::action(app::VIEWS[*v].name, keys::Run(format!("view-{i}").into()))).chain([MenuItem::separator(), go("Sidebar", "sidebar"), go("Agent", "agent"), go("Scratchpad", "toggle-pad"), go("Inbox", "toggle-inbox"), go("Lists", "toggle-lists"), go("Split Right", "split-right"), go("Split Down", "split-down"), go("Put the panels back", "reset-layout"), MenuItem::separator(), go("Commands", "palette")])),
+        Menu::new("Window").items([MenuItem::action("Minimise", Minimise)]),
+        Menu::new("Help").items([go("Shortcuts", "help")]),
+    ]);
 }
 
 actions!(tdx, [Quit, CloseWindow, Hide, Minimise]);
@@ -70,6 +76,8 @@ fn open(cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(was.unwrap_or_else(|| Bounds::centered(None, size(px(1320.), px(840.)), cx)))),
         titlebar: Some(TitlebarOptions { title: Some(APP.into()), appears_transparent: true, traffic_light_position: Some(point(px(12.), px(12.))) }),
         window_min_size: Some(size(px(720.), px(480.))),
+        // The tabs up there can be dragged, so the window is moved by hand from the empty parts.
+        app_owns_titlebar_drag: true,
         ..Default::default()
     };
     gpui_kit::open_window(o, cx, |window, cx| cx.new(|cx| app::Tdx::new(window, cx))).detach_and_log_err(cx);

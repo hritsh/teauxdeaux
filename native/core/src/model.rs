@@ -697,6 +697,10 @@ impl Store {
         }
         // Same name on two offline machines gives the same id, so they merge.
         let id = format!("l-{want}");
+        // It was renamed since: the old word still means that list, and must not undo the rename.
+        if all.iter().any(|l| l.0 == id) {
+            return Ok(id);
+        }
         let ord = frac::between(all.last().map(|l| l.2.as_str()), None);
         self.write("list", &id, &[("name", json!(name.trim_start_matches(['#', '@']).trim())), ("ord", json!(ord)), ("created_at", json!(now_ms())), ("deleted_at", Value::Null)])?;
         Ok(id)
@@ -706,6 +710,90 @@ impl Store {
         self.batch(&format!("tag #{name}"), |s| {
             let l = s.list_named(name)?;
             s.place(item, LIST, &l, None)
+        })
+    }
+
+    /// Lists and trays are looked after the same way; `t` is LIST or TRAY.
+    fn named(&self, t: &str) -> Result<Vec<(String, String, String)>> {
+        if t != LIST && t != TRAY {
+            bail!("not a list");
+        }
+        let mut st = self.conn.prepare(&format!("SELECT id,name,ord FROM {t} WHERE deleted_at IS NULL ORDER BY ord,id"))?;
+        Ok(st.query_map([], |r| Ok((r.get(0)?, text(r, "name")?, text(r, "ord")?)))?.collect::<Result<_, _>>()?)
+    }
+
+    fn free_name(&self, t: &str, id: &str, name: &str) -> Result<String> {
+        let name = name.trim_start_matches(['#', '@']).trim();
+        if name.is_empty() {
+            bail!("A list needs a name");
+        }
+        if self.named(t)?.iter().any(|l| l.0 != id && l.1.eq_ignore_ascii_case(name)) {
+            bail!("There is already a list called {name}");
+        }
+        Ok(name.into())
+    }
+
+    /// A new empty list at the end.
+    pub fn list_new(&mut self, name: &str) -> Result<String> {
+        let name = self.free_name(LIST, "", name)?;
+        let last = self.named(LIST)?.pop().map(|l| l.2);
+        let id = new_id();
+        self.batch(&format!("new list {name}"), |s| s.write(LIST, &id, &[("name", json!(name)), ("ord", json!(frac::between(last.as_deref(), None))), ("created_at", json!(now_ms())), ("deleted_at", Value::Null)]))?;
+        Ok(id)
+    }
+
+    pub fn list_rename(&mut self, t: &str, id: &str, name: &str) -> Result<()> {
+        let name = self.free_name(t, id, name)?;
+        self.batch(&format!("rename list to {name}"), |s| s.write(t, id, &[("name", json!(name))]))
+    }
+
+    pub fn list_colour(&mut self, id: &str, colour: Option<&str>) -> Result<()> {
+        self.batch("list colour", |s| s.write(LIST, id, &[("color", colour.map_or(Value::Null, |c| json!(c)))]))
+    }
+
+    /// Move a list to the place of another: past it when going on, before it when going back.
+    pub fn list_move(&mut self, t: &str, id: &str, to: &str) -> Result<()> {
+        let mut all = self.named(t)?;
+        let at = |x: &str| all.iter().position(|l| l.0 == x);
+        let (Some(from), Some(dest)) = (at(id), at(to)) else { bail!("That list is gone") };
+        if from == dest {
+            return Ok(());
+        }
+        let one = all.remove(from);
+        all.insert(dest, one);
+        self.batch("move list", |s| {
+            let edge = |i: Option<usize>| i.and_then(|i| all.get(i)).map(|l| l.2.as_str());
+            let (a, b) = (edge(dest.checked_sub(1)), edge(Some(dest + 1)));
+            // Two made at once on two Macs can share a place, and nothing fits between equals.
+            if a.is_some() && a == b {
+                let mut last: Option<String> = None;
+                for l in &all {
+                    let o = frac::between(last.as_deref(), None);
+                    s.write(t, &l.0, &[("ord", json!(o))])?;
+                    last = Some(o);
+                }
+                return Ok(());
+            }
+            s.write(t, id, &[("ord", json!(frac::between(a, b)))])
+        })
+    }
+
+    /// Delete a list but never what is in it: a task that was nowhere else goes to the inbox.
+    /// Says how many did. One undo brings it all back.
+    pub fn list_delete(&mut self, t: &str, id: &str) -> Result<usize> {
+        if t == TRAY && id == INBOX {
+            bail!("The inbox stays: it is where everything lands");
+        }
+        let name = self.named(t)?.into_iter().find(|l| l.0 == id).map(|l| l.1).unwrap_or_default();
+        self.batch(&format!("delete list {name}"), |s| {
+            let mut n = 0;
+            for p in s.live(t, id)? {
+                s.lift(&p.id)?;
+                n += s.of_item(&p.item_id)?.is_empty() as usize;
+                s.never_homeless(&p.item_id)?;
+            }
+            s.write(t, id, &[("deleted_at", json!(now_ms()))])?;
+            Ok(n)
         })
     }
 
@@ -1175,5 +1263,36 @@ mod tests {
         let bd = Board::load(&b).unwrap();
         assert_eq!(bd.lists.len(), 1);
         assert_eq!(bd.cards(LIST, &bd.lists[0].id).len(), 2);
+    }
+
+    #[test]
+    fn lists_are_renamed_moved_and_deleted_without_losing_tasks() {
+        let mut s = Store::memory().unwrap();
+        s.ensure_defaults().unwrap();
+        let a = s.list_named("personal").unwrap();
+        let (b, c) = (s.list_new("Shop").unwrap(), s.list_new("Uni").unwrap());
+        assert!(s.list_new("shop").is_err());
+        s.list_rename(LIST, &a, "Me").unwrap();
+        assert_eq!(s.list_named("personal").unwrap(), a);
+        let names = |s: &Store| Board::load(s).unwrap().lists.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Me", "Shop", "Uni"]);
+        s.list_move(LIST, &c, &a).unwrap();
+        assert_eq!(names(&s), ["Uni", "Me", "Shop"]);
+        s.list_move(LIST, &c, &b).unwrap();
+        assert_eq!(names(&s), ["Me", "Shop", "Uni"]);
+        s.list_move(LIST, &a, &b).unwrap();
+        assert_eq!(names(&s), ["Shop", "Me", "Uni"]);
+        s.list_colour(&b, Some("red")).unwrap();
+        let p = crate::parse::parse("milk", chrono::Local::now().naive_local());
+        let i = s.add("task", &p, "t").unwrap();
+        s.drop_on(&i, Some((TRAY, INBOX)), (LIST, &b), None).unwrap();
+        assert!(Board::load(&s).unwrap().cards(TRAY, INBOX).is_empty());
+        assert_eq!(s.list_delete(LIST, &b).unwrap(), 1);
+        assert_eq!(names(&s), ["Me", "Uni"]);
+        assert_eq!(Board::load(&s).unwrap().cards(TRAY, INBOX).len(), 1);
+        s.undo().unwrap();
+        let bd = Board::load(&s).unwrap();
+        assert_eq!((bd.lists[0].color.as_deref(), bd.cards(LIST, &b).len(), bd.cards(TRAY, INBOX).len()), (Some("red"), 1, 0));
+        assert!(s.list_delete(TRAY, INBOX).is_err());
     }
 }
