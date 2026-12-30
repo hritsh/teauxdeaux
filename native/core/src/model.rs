@@ -77,6 +77,8 @@ pub struct Item {
     pub icon: Option<String>,
     /// The category was guessed, not chosen.
     pub auto: bool,
+    /// Height in points of a card pulled bigger than it needs to be. None is ordinary.
+    pub size: Option<f64>,
     pub read_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -210,6 +212,7 @@ fn item_row(r: &Row) -> rusqlite::Result<Item> {
         category: r.get("category")?,
         icon: r.get("icon")?,
         auto: flag(r, "auto")?,
+        size: r.get("size")?,
         read_at: r.get("read_at")?,
         created_at: r.get::<_, Option<i64>>("created_at")?.unwrap_or(0),
         updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),

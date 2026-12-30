@@ -17,6 +17,7 @@ mod panes;
 mod pi;
 mod pix;
 mod settings;
+mod size;
 mod sweep;
 mod tabs;
 mod tree;

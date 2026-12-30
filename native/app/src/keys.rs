@@ -83,6 +83,8 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ("copy", "y", "Copy as text", "Task"),
     ("export", "", "Copy as Markdown", "Task"),
     ("float", "f", "Float freely / back into the day", "Move"),
+    ("bigger", "z", "Bigger card", "Move"),
+    ("smaller", "Z", "Smaller card", "Move"),
     ("stretch", ">", "One day longer", "Move"),
     ("shrink", "<", "One day shorter", "Move"),
     ("move-left", "H shift-left", "Move left (day, column)", "Move"),

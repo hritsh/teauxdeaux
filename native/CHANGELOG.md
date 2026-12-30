@@ -1,5 +1,16 @@
 # What changed
 
+## 3.4, 30 December 2026
+
+### Cards as big as you like
+![One card pulled far bigger than the others](docs/shots/big.webp)
+
+- Drag the bottom right corner of any card. The checkbox, icon and words grow until they fill it, as far as you care to go. Works on the board, Kanban, Matrix, the inbox and lists.
+- On the board, pull it sideways past its day and it lifts out of the list and lies over the days. As with any card there, the days it covers become its days.
+- `z` is bigger, `Z` is smaller. Double-click the corner for its ordinary size. Right-click, Size, goes up to Absurd.
+- A big card keeps its size everywhere and on every Mac. Ticking it off makes it small.
+- Smaller floating cards always lie on top of bigger ones.
+
 ## 3.3, 30 December 2026
 
 - **In Notes the sidebar starts with your notes.** They come first, under buttons for back, forward, today's note and a new note. Categories and lists are below.

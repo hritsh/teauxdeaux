@@ -84,3 +84,4 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 54 | ⌃Tab menu of recent places | done | held it, walked to a note, let go, and it opened |
 | 55 | In Notes, the notes come first in the sidebar, easy to move to and from | done | sidebar opens with notes on top; moved, opened, folded, trashed and made notes by keys, in a folder of 45; light and dark |
 | 56 | Fuzzy search for notes on ⌘K | done | initials, swapped letters and words inside notes all found; ⌘K again searches everything |
+| 57 | Resize any card on the board, comically, like Samsung's Good Lock | done | corners pulled in the board, inbox and over several days, by keys and undone; sizes seen in Kanban; random pulling. Not felt with a real trackpad |

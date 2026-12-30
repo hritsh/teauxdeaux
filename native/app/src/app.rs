@@ -140,6 +140,9 @@ pub enum Pull {
     Span { item: String, day: String, w: f32, span: i64 },
     /// Resizing a floating card by any edge. The rect is (left, top, width, height) in points.
     Free { item: String, edge: Edge, from: Point<Pixels>, was: [f32; 4], now: [f32; 4] },
+    /// Pulling a card in a list bigger by its corner: the list it is in, where the hand began,
+    /// the card then, its height now and its ordinary one, and whether it is a bar over days.
+    Size { item: String, at: (String, String), from: Point<Pixels>, was: Bounds<Pixels>, now: f32, plain: f32, long: bool },
     /// A divider, and what it measured when the pull began.
     Dock(Side, Point<Pixels>, f32),
     Split(f32, f32),
@@ -197,6 +200,8 @@ pub struct Tdx {
     pub over: Rc<Cell<bool>>,
     /// A stretched edge springing back to its line: card, start, points still to go.
     pub settle: Option<(String, Instant, f32, f32)>,
+    /// The same for this frame: which card, and the points it still has to go.
+    pub bump: (String, f32, f32),
     pub own: Own,
     pub events: Vec<Event>,
     /// Every event and calendar, the hidden ones too.
@@ -427,7 +432,7 @@ impl Tdx {
         let mut t = Self {
             cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
             store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
-            scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, own,
+            scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, bump: Default::default(), own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
@@ -1380,10 +1385,11 @@ impl Tdx {
             "float" => {
                 if let Some(p) = self.b.placed(&id, DAY).cloned() {
                     let y = self.clear_y(&p.cid) as f64;
-                    let r = if p.free { None } else { Some((0.03, y, if p.w > 0.2 { p.w } else { 0.86 }, p.h.max(70.))) };
+                    let r = if p.free { None } else { Some((0.03, y, if p.w > 0.2 { p.w } else { 0.86 }, it.size.unwrap_or(70.))) };
                     self.act(cx, |s| s.set_free(&id, &p.cid, r));
                 }
             }
+            "bigger" | "smaller" => self.resize_step(&id, cmd == "bigger", cx),
             "stretch" | "shrink" => {
                 if let Some(p) = self.b.placed(&id, DAY).cloned() {
                     self.act(cx, |s| s.set_span(&id, &p.cid, p.span + if cmd == "stretch" { 1 } else { -1 }));
@@ -1698,7 +1704,7 @@ impl Tdx {
     // ---- paste and import -------------------------------------------------------------------
 
     /// Just under a day's rows, so something pasted never hides a task.
-    fn clear_y(&self, day: &str) -> f32 {
+    pub fn clear_y(&self, day: &str) -> f32 {
         crate::board::HEAD + self.b.cards(DAY, day).len() as f32 * 40. + 16.
     }
 

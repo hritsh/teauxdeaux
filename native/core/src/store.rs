@@ -15,7 +15,7 @@ pub const TABLES: &[(&str, &[&str])] = &[
     ("item", &[
         "kind", "title", "body", "parent_id", "status", "closed_at", "stage", "stage_ord", "due_date", "due_time",
         "daypart", "deadline", "estimate", "urgent", "important", "color", "texture", "remind_at", "overdue_since",
-        "source", "source_url", "capture_id", "image", "private", "collapsed", "category", "icon", "auto", "read_at", "created_at", "updated_at", "deleted_at",
+        "source", "source_url", "capture_id", "image", "private", "collapsed", "category", "icon", "auto", "size", "read_at", "created_at", "updated_at", "deleted_at",
     ]),
     ("placement", &["item_id", "ctype", "cid", "ord", "span", "free", "x", "y", "w", "h", "fx", "fw", "created_at", "deleted_at"]),
     ("list", &["category_id", "name", "emoji", "ord", "color", "texture", "color_scope", "private", "created_at", "deleted_at"]),

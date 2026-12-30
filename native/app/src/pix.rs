@@ -82,6 +82,41 @@ pub fn tile(name: &str, colour: Option<&str>, size: f32, k: Ink) -> Div {
     div().size(px(size)).flex_none().flex().items_center().justify_center().bg(bg).child(pix(name, inner))
 }
 
+/// The same at any size. Past what is kept as a texture it is painted cell by cell, so a huge
+/// icon is as sharp as a small one and costs no memory.
+pub fn tile_at(name: &str, colour: Option<&str>, size: f32, k: Ink) -> Div {
+    if (size - 20.).abs() < 0.5 {
+        return tile(name, colour, 20., k);
+    }
+    let grid = GRIDS.get(name).or_else(|| GRIDS.get("box"));
+    let bg = colour.map_or(k.hover, |c| k.solid(c).0);
+    div().size(px(size)).flex_none().bg(bg).child(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let Some(grid) = grid else { return };
+                let c = f32::from(b.size.width) * 0.8 / 16.;
+                let o = b.origin + point(px(c * 2.), px(c * 2.));
+                for (y, row) in grid.iter().enumerate() {
+                    let row = row.as_bytes();
+                    let mut x = 0;
+                    while x < row.len() {
+                        let n = row[x..].iter().take_while(|v| **v == row[x]).count();
+                        let [b, g, r, a] = self::colour(row[x]);
+                        if a > 0 {
+                            // A hair over, so no seams show between cells.
+                            let at = Bounds::new(o + point(px(x as f32 * c), px(y as f32 * c)), gpui_kit::size(px(n as f32 * c + 0.3), px(c + 0.3)));
+                            window.paint_quad(fill(at, rgb((r as u32) << 16 | (g as u32) << 8 | b as u32)));
+                        }
+                        x += n;
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

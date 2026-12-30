@@ -69,13 +69,24 @@ impl Element for Nudge {
     }
 }
 
-fn slot(ctype: &str, cid: &str, id: &str) -> String {
+/// How big what is in a card is drawn: the words, the small print, the icon, and whether the
+/// words go under the icon.
+#[derive(Clone, Copy)]
+pub struct Fit {
+    pub s: f32,
+    pub m: f32,
+    pub icon: f32,
+    pub stack: bool,
+}
+
+pub fn slot(ctype: &str, cid: &str, id: &str) -> String {
     if ctype == LIST { format!("{ctype}|{cid}|{id}") } else { format!("{ctype}|{id}") }
 }
 
 impl Render for Tdx {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mark_place();
+        self.bump = self.springing(window, cx);
         let k = self.ink(cx);
         let normal = self.focus.is_focused(window);
         // A new window size, panel or zoom moves everything; that is not a card moving.
@@ -330,24 +341,28 @@ impl Tdx {
     // ---- the card -----------------------------------------------------------------------
 
     pub fn check(&self, i: &Item, line: Hsla, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.check_at(i, 16., line, k, cx)
+    }
+
+    pub fn check_at(&self, i: &Item, z: f32, line: Hsla, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = i.id.clone();
         let doing = i.open() && self.b.running.as_ref().is_some_and(|r| r.0 == i.id);
         div()
             .id(SharedString::from(format!("c-{}", i.id)))
-            .mt(px(2.))
-            .size(px(16.))
+            .mt(px(z / 8.))
+            .size(px(z))
             .flex_none()
-            .border_2()
+            .border(px((z / 8.).round().max(2.)))
             .border_color(line)
             .bg(if i.open() { k.sheet } else { k.hover })
             .cursor_pointer()
             .flex()
             .items_center()
             .justify_center()
-            .when(doing, |d| d.child(div().size(px(6.)).bg(rgb(0xc92a1d))))
+            .when(doing, |d| d.child(div().size(px(z * 0.375)).bg(rgb(0xc92a1d))))
             .when(i.open() && !doing, |d| d.hover(|d| d.bg(rgb(0x49c74b))))
-            .when(i.status == "done", |d| d.border_color(k.green).child(div().size(px(8.)).bg(k.green)))
-            .when(i.status == "wont_do", |d| d.child(div().w(px(8.)).h(px(2.)).bg(k.faint)))
+            .when(i.status == "done", |d| d.border_color(k.green).child(div().size(px(z / 2.)).bg(k.green)))
+            .when(i.status == "wont_do", |d| d.child(div().w(px(z / 2.)).h(px(z / 8.)).bg(k.faint)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |t, _, _, cx| {
                 cx.stop_propagation();
@@ -371,8 +386,17 @@ impl Tdx {
     }
 
     fn meta(&self, i: &Item, ctype: &str, cid: &str, on: Option<Hsla>, k: Ink) -> Vec<AnyElement> {
-        let mut v: Vec<AnyElement> = vec![];
-        let chip = |s: String, c: Hsla| div().text_color(on.unwrap_or(c)).child(s).into_any_element();
+        self.chips(i, ctype, cid, k).into_iter().map(|(s, c)| div().text_color(on.unwrap_or(c)).child(s).into_any_element()).collect()
+    }
+
+    pub fn meta_text(&self, i: &Item, ctype: &str, cid: &str, cx: &App) -> Vec<String> {
+        self.chips(i, ctype, cid, Ink::of(cx)).into_iter().map(|c| c.0).collect()
+    }
+
+    /// The small print: each piece and its colour.
+    fn chips(&self, i: &Item, ctype: &str, cid: &str, k: Ink) -> Vec<(String, Hsla)> {
+        let mut v = vec![];
+        let chip = |s: String, c: Hsla| (s, c);
         if let Some(s) = i.overdue_since.as_ref().filter(|_| i.open()) {
             v.push(chip(format!("{}d late", late_days(s, &self.today)), k.red));
         }
@@ -423,13 +447,23 @@ impl Tdx {
         let adding = self.edit == Some(Edit::Sub(i.id.clone())) && here;
         let field = || Input::new(&self.input).appearance(false).bordered(false).h(px(20.));
 
+        // Pulled to a size of its own, everything in it grows to fill it.
+        let high = self.size_of(i, ctype, cid);
+        let fit = high.map(|h| self.fit_of(i, &self.meta_text(i, ctype, cid, cx), self.width_of(i, ctype, cid).unwrap_or(230.), h, cx)).filter(|f| f.s > 1.);
+        let big = fit.is_some();
+        let meta_now = if big { vec![] } else { meta };
+        let corner = (!shut).then(|| self.corner(i, ctype, cid, here, k, cx));
+        let inside = fit.map(|f| self.blown(i, f, self.meta(i, ctype, cid, here.then_some(k.on_go), k), here, renaming, high.unwrap_or(0.), k, cx));
+        let meta = meta_now;
+
         self.draggable(
             div()
                 .id(SharedString::from(format!("{}|{ctype}|{cid}", i.id)))
+                .group("card")
                 .relative()
                 .w_full()
-                .px(px(7.))
-                .py(px(if shut { 3. } else { 6. }))
+                .when(!big, |d| d.px(px(7.)).py(px(if shut { 3. } else { 6. })))
+                .when_some(high, |d, h| if big { d.h(px(h)).overflow_hidden() } else { d.min_h(px(h)) })
                 .when(!shut || here, |d| d.bg(bg))
                 .border_1()
                 .border_color(if here { k.go } else if shut { hsla(0., 0., 0., 0.) } else { k.rule })
@@ -437,7 +471,8 @@ impl Tdx {
                 .when(!here, |d| d.hover(|d| d.border_color(k.faint)))
                 .when(lifted, |d| d.opacity(0.35))
                 .text_color(ink)
-                .child(
+                .children(inside)
+                .when(!big, |d| d.child(
                     div()
                         .flex()
                         .gap(px(7.))
@@ -461,8 +496,8 @@ impl Tdx {
                                 .when(!meta.is_empty() && !shut, |d| d.child(div().flex().flex_wrap().gap_x(px(8.)).text_size(px(11.5)).line_height(px(16.)).children(meta))),
                         )
                         .when(i.open() && !i.badge().is_empty(), |d| d.child(div().flex_none().font_weight(FontWeight::BOLD).text_color(if here { k.on_go } else if i.urgent { k.red } else { k.ink }).child(i.badge()))),
-                )
-                .children(kids.iter().filter(|_| !shut).filter_map(|c| self.b.item(c)).map(|c| {
+                ))
+                .children(kids.iter().filter(|_| !shut && !big).filter_map(|c| self.b.item(c)).map(|c| {
                     let cid = c.id.clone();
                     div().pl(px(23.)).pt(px(4.)).flex().gap(px(7.)).text_size(px(12.5)).text_color(if here { k.on_go } else if c.open() { k.ink } else { k.faint }).child(self.check(c, if here { k.on_go } else { k.soft }, k, cx)).child(
                         div().id(SharedString::from(format!("k-{cid}"))).flex_1().min_w_0().pt(px(1.)).child(c.title.clone()).on_click(cx.listener(move |t, e: &ClickEvent, w, cx| {
@@ -473,7 +508,8 @@ impl Tdx {
                         })),
                     )
                 }))
-                .when(adding, |d| d.child(div().ml(px(23.)).mt(px(4.)).bg(k.sheet).text_color(k.ink).child(field())))
+                .when(adding, |d| d.child(div().ml(px(23.)).mt(px(4.)).bg(k.sheet).text_color(k.ink).when(big, |d| d.absolute().left_0().right(px(20.)).bottom(px(4.))).child(field())))
+                .children(corner)
                 .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
                     let was = t.cur.item.as_deref() == Some(id.as_str()) && t.cur.ctype == t1 && t.cur.cid == c1;
                     window.focus(&t.focus, cx);
@@ -491,7 +527,7 @@ impl Tdx {
                     t.item_menu(e.position, window, cx)
                 })),
             i,
-            Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), w: 0.94, h: 60. },
+            Card { item: i.id.clone(), ctype: ctype.into(), cid: cid.into(), title: i.title.clone(), w: 0.94, h: i.size.map_or_else(|| self.motion.borrow().seen.get(slot(ctype, cid2(ctype, cid), &i.id).as_str()).map_or(60., |b| f32::from(b.size.height) + 2.), |s| s as f32) },
         )
     }
 
@@ -536,7 +572,7 @@ impl Tdx {
         if i.is_task() {
             m = m.menu(if i.open() { "Done" } else { "Not done" }, run("done")).menu(if running { "Stop timer" } else { "Start timer" }, run("timer"));
         }
-        m = m.separator().submenu("When", when).submenu("Category", cats).submenu("Lists", lists).submenu("Stage", stage);
+        m = m.separator().submenu("When", when).submenu("Category", cats).submenu("Lists", lists).submenu("Stage", stage).submenu("Size", ["Ordinary", "Big", "Huge", "Ridiculous", "Absurd"].iter().enumerate().fold(NativeMenu::new(), |m, (n, s)| m.menu(*s, run(format!("size:{n}")))).separator().menu("Bigger", run("bigger")).menu("Smaller", run("smaller")));
         m = m.menu_with_check("Urgent", i.urgent, run("urgent")).menu_with_check("Important", i.important, run("important"));
         if self.b.placed(&i.id, DAY).is_some() {
             let free = self.b.placed(&i.id, DAY).is_some_and(|p| p.free);
@@ -594,6 +630,10 @@ impl Tdx {
                         let d = p.date.map(|d| d.to_string());
                         self.act(cx, |s| s.schedule(&id, d.as_deref(), None, None));
                     }
+                    "size" => {
+                        let n: usize = arg.parse().unwrap_or(0);
+                        self.resize(&id, n.checked_sub(1).and_then(|n| crate::size::STEPS.get(n)).copied(), cx);
+                    }
                     "stage" => {
                         self.act(cx, |s| s.set_stage(&id, arg, None));
                     }
@@ -642,6 +682,7 @@ impl Tdx {
                     t.dropped(c, ctype, &cid, Some(&id), window, cx)
                 }));
             }
+            unsure |= i.size.is_some() && self.width_of(&i, ctype, cid2(ctype, &c2)).is_none();
             let last = finished > 0 && !i.open();
             if last { &mut gone } else { &mut live }.push(i.id.clone());
             let mut skip = 0.;
@@ -649,7 +690,9 @@ impl Tdx {
                 let h = self.motion.borrow().seen.get(slot(DAY, "", &i.id).as_str()).map(|b| f32::from(b.size.height));
                 unsure |= h.is_none();
                 let h = h.unwrap_or(34.);
-                skip = past(y, h, &blocks);
+                // One being pulled stays under the hand; it moves out of the way after.
+                let held = matches!(&self.pull, Some(Pull::Size { item, .. }) if *item == i.id);
+                skip = if held { 0. } else { past(y, h, &blocks) };
                 y += skip + h + 4.;
             }
             let c = div().w_full().flex_none().relative().mt(px(skip)).child(c).when(line == Some(Some(i.id.clone())), bar);
@@ -751,7 +794,7 @@ impl Tdx {
             .filter_map(|p| {
                 let l = (self.day_index(&p.cid) as f32 + p.x as f32 - at) * w;
                 // A sliver over the edge of the day is not in the way.
-                (l.max(5.) + 14. < (l + p.w as f32 * w).min(w - 5.)).then_some((p.y as f32, (p.y + p.h) as f32))
+                (l.max(5.) + 14. < (l + p.w as f32 * w).min(w - 5.)).then_some((p.y as f32, (p.y + self.height(p)) as f32))
             })
             .collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -877,7 +920,7 @@ impl Tdx {
 
     fn stretch_handle(&self, id: &str, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = id.to_string();
-        div().id("stretch").absolute().right_0().top_0().bottom_0().w(px(6.)).cursor_ew_resize().hover(|d| d.bg(k.ink)).on_mouse_down(
+        div().id("stretch").absolute().right_0().top_0().bottom(px(16.)).w(px(6.)).cursor_ew_resize().hover(|d| d.bg(k.ink)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |t, _, _, cx| {
                 cx.stop_propagation();
@@ -890,6 +933,9 @@ impl Tdx {
     }
 
     fn pull_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pull_corner(e, cx) {
+            return;
+        }
         let (left, sx, dw) = (self.body.get().origin.x, self.scroll_x, self.lay.day_w);
         let at = f32::from(e.position.x - left) + sx;
         let exact = e.modifiers.platform;
@@ -945,7 +991,7 @@ impl Tdx {
                 let (c, r, from, was) = (*c, *r, *from, *was);
                 self.pull_pane(c, r, from, was, e.position);
             }
-            None => return,
+            Some(Pull::Size { .. }) | None => return,
         }
         if hit {
             self.tap(Tap::Snap);
@@ -964,13 +1010,19 @@ impl Tdx {
             Some(Pull::Free { item, was, now, .. }) if was != now => {
                 let r = ((now[0] / dw) as f64, now[1] as f64, (now[2] / dw) as f64, now[3] as f64);
                 // The edge lets go of the last few points on its own.
-                let bump = |a: f32, b: f32| (b - a).clamp(-10., 10.);
+                let bump = |a: f32, b: f32| ((b - a) * 0.2).clamp(-36., 36.);
                 self.settle = Some((item.clone(), std::time::Instant::now(), bump(was[2], now[2]), bump(was[3], now[3])));
                 self.motion.borrow_mut().forget(&format!("free|{item}"));
                 let today = self.today.clone();
-                self.act(cx, |s| s.float(&item, None, &today, r));
+                self.act(cx, |s| {
+                    s.batch("resize", |s| {
+                        s.float(&item, None, &today, r)?;
+                        s.edit(&item, "", &[("size", serde_json::json!(r.3))])
+                    })
+                });
                 self.tap(Tap::Land);
             }
+            Some(Pull::Size { item, was, now, plain, .. }) => self.corner_end(&item, was.size.height.into(), now, plain, cx),
             Some(Pull::Pane(..)) => self.keep_tabs(),
             Some(Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),
             _ => {}
@@ -979,11 +1031,13 @@ impl Tdx {
     }
 
     /// Points a stretched card still has to spring back, sideways and down.
-    fn settling(&self, id: &str, window: &mut Window, cx: &App) -> (f32, f32) {
-        match &self.settle {
-            Some((i, t, dx, dy)) if i == id => (self.moving(Some((*t, *dx)), window, cx), self.moving(Some((*t, *dy)), window, cx)),
-            _ => (0., 0.),
-        }
+    fn settling(&self, id: &str) -> (f32, f32) {
+        if self.bump.0 == id { (self.bump.1, self.bump.2) } else { (0., 0.) }
+    }
+
+    /// Worked out once a frame, since the same card can be in several lists.
+    fn springing(&self, window: &mut Window, cx: &App) -> (String, f32, f32) {
+        self.settle.as_ref().map_or_else(Default::default, |(i, t, dx, dy)| (i.clone(), self.moving(Some((*t, *dx)), window, cx), self.moving(Some((*t, *dy)), window, cx)))
     }
 
     pub fn zoom(&mut self, w: f32, about: f32, cx: &mut Context<Self>) {
@@ -1121,7 +1175,7 @@ impl Tdx {
             })
             .collect();
 
-        let bars: Vec<_> = bars.into_iter().filter_map(|(lane, start, n, what)| self.bar(lane, start, n, what, sx, k, window, cx)).collect();
+        let bars: Vec<_> = bars.into_iter().filter_map(|(lane, start, n, what)| self.bar(lane, start, n, what, sx, k, cx)).collect();
         let frees: Vec<Placement> = self
             .b
             .places
@@ -1133,7 +1187,10 @@ impl Tdx {
             })
             .cloned()
             .collect();
-        let frees: Vec<_> = frees.into_iter().filter_map(|p| self.free_card(&p, sx, k, window, cx)).collect();
+        let mut frees: Vec<_> = frees;
+        // The smaller lie on top, so a huge one buries nothing.
+        frees.sort_by(|a, b| (b.w * b.h).total_cmp(&(a.w * a.h)));
+        let frees: Vec<_> = frees.into_iter().filter_map(|p| self.free_card(&p, sx, k, cx)).collect();
 
         div()
             .id("timeline")
@@ -1170,7 +1227,7 @@ impl Tdx {
             .children(days)
             .children(bars)
             .children(frees)
-            .children(self.landing(sx, k))
+            .children(self.landing(sx, k, cx))
             // A way home once today has gone off the side.
             .when(sx > w * 0.9 || sx < -width + w * 0.3, |d| {
                 let past = sx < 0.;
@@ -1181,7 +1238,7 @@ impl Tdx {
     }
 
     /// The card where it would come to rest, and the lines it has found.
-    fn landing(&self, sx: f32, k: Ink) -> Vec<AnyElement> {
+    fn landing(&self, sx: f32, k: Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(Drag { card, land: Some(Land::Free { x, y, w, h, lines }) }) = &self.drag else { return vec![] };
         let dw = self.lay.day_w;
         let Some(i) = self.b.item(&card.item) else { return vec![] };
@@ -1209,7 +1266,10 @@ impl Tdx {
                 .shadow_lg()
                 .child(match &i.image {
                     Some(n) => img(blob_dir().join(n)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                    None => div().p_2().flex().gap_2().child(tile(&icon, colour, 20., k)).child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(card.title.clone())).into_any_element(),
+                    None => {
+                        let f = self.fit_of(i, &self.meta_text(i, DAY, "", cx), w * dw - 2., *h - 2., cx);
+                        if f.s > 1. { self.blown(i, f, self.meta(i, DAY, "", None, k), false, false, *h, k, cx) } else { div().p_2().flex().gap_2().child(tile(&icon, colour, 20., k)).child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(card.title.clone())).into_any_element() }
+                    }
                 })
                 .into_any_element(),
         );
@@ -1242,7 +1302,7 @@ impl Tdx {
             .on_click(cx.listener(move |t, c: &ClickEvent, window, cx| t.event_menu(&e2, c.position(), window, cx)))
     }
 
-    fn bar(&self, lane: usize, start: i64, n: i64, what: Result<String, usize>, sx: f32, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn bar(&self, lane: usize, start: i64, n: i64, what: Result<String, usize>, sx: f32, k: Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let w = self.lay.day_w;
         let left = start as f32 * w - sx + 5.;
         // Keep the title on screen while its card starts off to the left.
@@ -1269,7 +1329,7 @@ impl Tdx {
         let day = self.day_at(start);
         let here = self.cur.item.as_deref() == Some(&id) && self.cur.ctype == DAY;
         let lifted = self.drag.as_ref().is_some_and(|d| d.card.item == id);
-        let mut wide = n as f32 * w - 10. + self.settling(&id, window, cx).0;
+        let mut wide = n as f32 * w - 10. + self.settling(&id).0;
         if let Some(Pull::Span { item, w: pw, .. }) = &self.pull && *item == id {
             wide = pw - 5.;
         }
@@ -1287,7 +1347,9 @@ impl Tdx {
             .child(tile(&icon, colour, 20., k))
             .child(div().truncate().font_weight(FontWeight::MEDIUM).child(i.title.clone()))
             .child(div().text_size(px(11.5)).flex_none().when(!here, |d| d.text_color(k.soft)).child(format!("{n} days")))
+            .group("card")
             .child(self.stretch_handle(&id, k, cx))
+            .child(self.corner(&i, DAY, &day, here, k, cx))
             .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
                 window.focus(&t.focus, cx);
                 t.select(DAY, &day1, Some(id1.clone()), cx);
@@ -1304,11 +1366,11 @@ impl Tdx {
         Some(slide(format!("day|{id}"), &self.motion, point(px(sx), px(0.)), false, self.draggable(d, &i, card)).into_any_element())
     }
 
-    fn free_card(&self, p: &Placement, sx: f32, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn free_card(&self, p: &Placement, sx: f32, k: Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let i = self.b.item(&p.item_id)?.clone();
         let dw = self.lay.day_w;
-        let (sw, sh) = self.settling(&i.id, window, cx);
-        let mut r = [(self.day_index(&p.cid) as f32 + p.x as f32) * dw, p.y as f32, p.w as f32 * dw + sw, p.h as f32 + sh];
+        let (sw, sh) = self.settling(&i.id);
+        let mut r = [(self.day_index(&p.cid) as f32 + p.x as f32) * dw, p.y as f32, p.w as f32 * dw + sw, self.height(p) as f32 + sh];
         let mut held = false;
         if let Some(Pull::Free { item, now, .. }) = &self.pull && *item == p.item_id {
             (r, held) = (*now, true);
@@ -1319,6 +1381,8 @@ impl Tdx {
         let (id2, day2) = (i.id.clone(), p.cid.clone());
         let (icon, colour) = self.face(&i);
         let meta = self.meta(&i, DAY, &p.cid, None, k);
+        let fit = self.fit_of(&i, &self.meta_text(&i, DAY, &p.cid, cx), r[2] - 2., r[3] - 2., cx);
+        let renaming = here && self.edit == Some(Edit::Rename(i.id.clone()));
         let edge = |e: Edge, d: Stateful<Div>, cx: &mut Context<Self>| {
             let id = i.id.clone();
             d.absolute().hover(|d| d.bg(k.go)).on_mouse_down(
@@ -1334,11 +1398,12 @@ impl Tdx {
             edge(Edge::Left, div().id("l").left_0().top_0().bottom_0().w(px(5.)).cursor_ew_resize(), cx),
             edge(Edge::Right, div().id("r").right_0().top_0().bottom_0().w(px(5.)).cursor_ew_resize(), cx),
             edge(Edge::Bottom, div().id("b").left_0().right_0().bottom_0().h(px(5.)).cursor_ns_resize(), cx),
-            edge(Edge::Corner, div().id("c").right_0().bottom_0().size(px(12.)).cursor_nwse_resize(), cx),
+            edge(Edge::Corner, div().id("c").right_0().bottom_0().size(px(18.)).cursor_nwse_resize().child(div().absolute().right(px(3.)).bottom(px(3.)).size(px(9.)).border_r_2().border_b_2().border_color(k.ink).when(!here, |d| d.invisible().group_hover("card", |d| d.visible()))), cx),
         ];
         let card = Card { item: i.id.clone(), ctype: DAY.into(), cid: p.cid.clone(), title: i.title.clone(), w: p.w as f32, h: p.h as f32 };
         let d = div()
             .id(SharedString::from(format!("free-{}", i.id)))
+            .group("card")
             .occlude()
             .absolute()
             .left(px(r[0] - sx))
@@ -1353,6 +1418,7 @@ impl Tdx {
             .when(lifted, |d| d.opacity(0.25))
             .child(match &i.image {
                 Some(n) => img(blob_dir().join(n)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                None if fit.s > 1. && i.open() => self.blown(&i, fit, meta, false, renaming, r[3], k, cx),
                 None => div()
                     .p_2()
                     .flex()
@@ -1386,7 +1452,7 @@ fn past(y: f32, h: f32, blocks: &[(f32, f32)]) -> f32 {
 }
 
 /// Lists can show the same card twice, so their name is part of its place.
-fn cid2<'a>(ctype: &str, cid: &'a str) -> &'a str {
+pub fn cid2<'a>(ctype: &str, cid: &'a str) -> &'a str {
     if ctype == LIST { cid } else { "" }
 }
 
