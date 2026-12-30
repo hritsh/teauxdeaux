@@ -6,7 +6,7 @@
 Every panel has a gap around it, its own title and a colour: Inbox blue, Scratchpad yellow, Lists purple.
 
 ### Tabs and splits in Notes
-![Two panes, three notes and a canvas](docs/shots/split.webp)
+![A note, a canvas and another note side by side](docs/shots/split.webp)
 
 - ⌘T opens a tab, ⌘W closes it, ⌘⇧T brings it back. ⌃Tab goes to the next one.
 - ⌘\ splits to the right, ⌘| splits down, ⌃W goes to the next pane. Drag the line between them.
