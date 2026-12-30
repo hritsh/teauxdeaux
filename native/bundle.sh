@@ -4,7 +4,7 @@
 # FEATURES=driver-in-release sh bundle.sh makes one that can be driven from stdin, for testing.
 set -eu
 cd "$(dirname "$0")"
-BEDROQ_VERSION="3.0.1 ($(git rev-parse --short HEAD))" cargo build --release -p bedroq -p tdx ${FEATURES:+--features bedroq/$FEATURES}
+BEDROQ_VERSION="3.1 ($(git rev-parse --short HEAD))" cargo build --release -p bedroq -p tdx ${FEATURES:+--features bedroq/$FEATURES}
 swiftc -O helper/main.swift -o target/bedroq-helper
 rm -rf bedroq.app
 app=bedroq.app/Contents
@@ -21,7 +21,7 @@ cat > "$app/Info.plist" <<P
 <key>CFBundleExecutable</key><string>bedroq</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>3.0.1</string>
+<key>CFBundleShortVersionString</key><string>3.1</string>
 <key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>

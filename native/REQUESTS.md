@@ -68,3 +68,13 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 42 | It lives in a hidden tab called Vault: hotkey only, fingerprint, password, encrypted, private notes too | partly | password, encryption, locking, delete and undo all seen; no readable trace left on disk after moving a note in. The fingerprint needs yours |
 | 43 | Posts grow: add context to a post later, from the ChatGPT megathread and its forks | partly | seen with a made-up export with forks. Needs your real ChatGPT export |
 | 44 | Holding ⌘ shows the numbers and letters on the things they open | done | ⌘ held for a moment shows them |
+
+## 30 Dec 2026
+| # | Asked | State | Checked by |
+|---|---|---|---|
+| 45 | A deleted task still shows as a TickTick event | built | TickTick had dropped it; its calendar feed lags. bedroq now hides such events |
+| 46 | Panels look like one mess | done | gaps, titles and colours seen on every view, light and dark |
+| 47 | Notes: tabs, split views, more features | done | opened, split, dragged, closed, brought back, restarted; outline, daily note, moving files by dragging; random input |
+| 48 | Canvas is a type of note, as in Obsidian | done | opens in a tab, beside a note |
+| 49 | Finished tasks at the bottom, faded, foldable, with a setting to hide them | done | folded, unfolded, and switched off |
+| 50 | What is Shelf? | answered | saved things to read, saved AI answers, ideas. Not a research base; a rename was offered |

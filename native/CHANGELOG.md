@@ -1,12 +1,37 @@
 # What changed
 
+## 3.1, 30 December 2026
+
+### Panels you can tell apart
+Every panel has a gap around it, its own title and a colour: Inbox blue, Scratchpad yellow, Lists purple.
+
+### Tabs and splits in Notes
+![Two panes, three notes and a canvas](docs/shots/split.webp)
+
+- ⌘T opens a tab, ⌘W closes it, ⌘⇧T brings it back. ⌃Tab goes to the next one.
+- ⌘\ splits to the right, ⌘| splits down, ⌃W goes to the next pane. Drag the line between them.
+- Drag a tab, or a file from the sidebar, onto the edge of a pane to split it. Drag a file onto a folder to move it.
+- Tabs and splits are still there after a restart.
+- ⌘⇧L lists the headings of a note. ⌘⇧D opens today's note.
+
+### Canvas is a kind of note
+It opens in a tab like any other file, and next to one. Its own view is gone, so Matrix is ⌘5 and Shelf is ⌘6.
+
+### Finished tasks
+They wait at the bottom of each list under "Done", faded and folded. Click to unfold. Settings, or a right-click on empty space, hides them completely.
+
+### Fixed
+- A deleted task no longer comes back as an event from TickTick's calendar.
+- `i` on a note types. It used to rename the file.
+
+
 ## 3.0.1, 30 December 2026
 
 After an outside review of the whole app.
 
 - A canvas in a private folder is no longer offered to Pi or Hermes. Notes there never were.
 - If a note changed twice elsewhere while you typed, your words are kept every time.
-- `i`, `a` and `o` on a note you are reading start typing at once.
+- `a` and `o` on a note you are reading start typing at once.
 - Opening a canvas opens that one, not the latest one.
 - Odd digits or emoji in a task or note cannot stop the app or the hub.
 - An open task has buttons to start, flag and delete it. The board has a way back to today.
