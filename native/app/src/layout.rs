@@ -89,6 +89,8 @@ pub struct Layout {
     /// The pane in use, counted across the columns.
     pub tab_at: usize,
     pub outline: bool,
+    /// Notes whose text is centred (1) or on the right (2).
+    pub aligned: std::collections::BTreeMap<String, u8>,
     /// The tabs at the top, in order, by name.
     pub bar: Vec<String>,
 }
@@ -127,6 +129,7 @@ impl Default for Layout {
             tabs: vec![],
             tab_at: 0,
             outline: false,
+            aligned: Default::default(),
             bar: vec![],
         }
     }

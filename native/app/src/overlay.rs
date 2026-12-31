@@ -542,7 +542,7 @@ impl Tdx {
                 .child(if d.reading && !body.trim().is_empty() {
                     div().id("read").flex_1().min_h_0().overflow_y_scroll().px_3().pb_4().child(docview::view("detail-md", &body, k)).into_any_element()
                 } else {
-                    div().flex_1().min_h_0().px_1().child(Textarea::new(&d.body).appearance(false).bordered(false).h(relative(1.))).into_any_element()
+                    div().flex_1().min_h_0().px_1().relative().child(Textarea::new(&d.body).appearance(false).bordered(false).h(relative(1.))).children(self.pen_caret(&d.body, k.go)).into_any_element()
                 })
                 .children(raw.filter(|r| r.trim() != i.title).map(|r| div().id("raw").max_h(px(120.)).overflow_y_scroll().px_3().py_2().border_t_1().border_color(k.rule).text_color(k.soft).text_size(px(12.5)).child(chicago("As you said it")).child(r)))
                 .into_any_element(),

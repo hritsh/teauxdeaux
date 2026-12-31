@@ -2,7 +2,7 @@
 //! checkboxes work the same here. Saving never overwrites a change made elsewhere, and
 //! private notes open only after Touch ID.
 
-use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, tabs::Grid, keys::run, pix::{pix, tile}, theme::*, vim::{self, Mode, Vim}};
+use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, pen, tabs::Grid, keys::run, pix::{pix, tile}, theme::*, vim::{Mode, Vim}};
 use gpui_kit::{component::{input::{Editor, EditorState, Input, InputEvent, Redo, TextDecoration, TextDecorationCollection, Undo}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use regex::Regex;
 use std::{collections::HashSet, ops::Range, sync::LazyLock, time::{Duration, Instant}};
@@ -670,6 +670,9 @@ impl Tdx {
         }
         self.files.retain(|f| f.path != from);
         self.added(&to);
+        if let Some(a) = self.lay.aligned.remove(from) {
+            self.lay.aligned.insert(to.clone(), a);
+        }
         self.tabs_renamed(from, &to);
         if n > 0 {
             self.say(format!("Renamed. {n} {} the new name", if n == 1 { "note now links to" } else { "notes now link to" }), cx);
@@ -1025,15 +1028,10 @@ impl Tdx {
         }
     }
 
-    /// Show the block cursor of vim's normal mode as a selected letter.
     fn block(&mut self, cx: &mut Context<Self>) {
-        let Some(n) = self.n.note.as_ref().filter(|n| self.lay.vim && n.vim.mode == Mode::Normal) else { return };
-        n.ed.clone().update(cx, |e, cx| {
-            let t = e.value();
-            let c = e.selected_range().start.min(t.len());
-            let w = t[c..].chars().next().filter(|c| *c != '\n').map_or(0, |c| c.len_utf8());
-            e.set_selected_range(c..c + w, cx);
-        });
+        if let Some(n) = self.n.note.as_ref().filter(|_| self.lay.vim) {
+            pen::block(&n.vim, &n.ed, cx);
+        }
     }
 
     /// Keys while the editor has them: the link list, then vim. True if used.
@@ -1042,6 +1040,10 @@ impl Tdx {
             return false;
         }
         let m = &k.modifiers;
+        if let Some(a) = pen::align_key(k) {
+            self.align(a, cx);
+            return true;
+        }
         if let Some(p) = &mut self.n.pop {
             let len = p.names.len().max(1);
             match k.key.as_str() {
@@ -1068,15 +1070,7 @@ impl Tdx {
         if !self.lay.vim || m.platform || m.alt || m.function {
             return false;
         }
-        let key = if m.control {
-            format!("ctrl-{}", k.key)
-        } else {
-            match &k.key_char {
-                Some(c) if c.chars().count() == 1 && !c.chars().all(char::is_control) && k.key != "space" => c.clone(),
-                _ if m.shift && k.key.len() == 1 => k.key.to_uppercase(),
-                _ => k.key.clone(),
-            }
-        };
+        let key = pen::name(k);
         self.vim_key(&key, window, cx)
     }
 
@@ -1085,103 +1079,17 @@ impl Tdx {
         if n.vim.mode == Mode::Insert && key != "escape" && key != "ctrl-[" {
             n.vim.key(key, "", 0);
             // A new line in a list starts with its bullet; an empty bullet ends the list.
-            return key == "enter" && self.enter(window, cx);
-        }
-        let ed = n.ed.clone();
-        let text = ed.read(cx).value().to_string();
-        let sel = ed.read(cx).selected_range();
-        let block = text[sel.start.min(text.len())..].chars().next().map_or(0, |c| c.len_utf8());
-        let mut cur = if sel.is_empty() { ed.read(cx).cursor() } else { sel.start };
-        match n.vim.mode {
-            Mode::Visual | Mode::Line => cur = n.at,
-            // Text selected with the mouse is a visual selection.
-            Mode::Normal if sel.len() > block => {
-                n.vim.key("v", &text, sel.start);
-                cur = text[..sel.end].char_indices().next_back().map_or(sel.start, |c| c.0);
-            }
-            _ => {}
+            return key == "enter" && pen::enter(&n.ed.clone(), window, cx);
         }
         // As in vim-vinegar: up to the folder this note is in.
-        if key == "-" && n.vim.mode == Mode::Normal {
+        if key == "-" && n.vim.mode == Mode::Normal && n.ed.read(cx).selected_range().len() <= 4 {
             self.run("folder", window, cx);
             return true;
         }
-        if key == "." && n.vim.mode == Mode::Normal {
-            let keys = n.vim.repeat();
-            n.vim.replay(true);
-            for k in keys {
-                let ins = self.n.note.as_ref().is_some_and(|n| n.vim.mode == Mode::Insert);
-                if ins && k != "escape" {
-                    let c = self.cursor(cx);
-                    let s = match k.as_str() { "space" => " ", "enter" => "\n", "tab" => "\t", k if k.chars().count() == 1 => k, _ => "" };
-                    ed.update(cx, |e, cx| {
-                        if k == "backspace" {
-                            let p = e.value()[..c].char_indices().next_back().map_or(0, |x| x.0);
-                            e.replace_ranges([(p..c, "")], window, cx);
-                            e.set_selected_range(p..p, cx);
-                        } else {
-                            e.replace_ranges([(c..c, s)], window, cx);
-                            e.set_selected_range(c + s.len()..c + s.len(), cx);
-                        }
-                    });
-                } else {
-                    self.vim_key(&k, window, cx);
-                }
-            }
-            if let Some(n) = &mut self.n.note {
-                n.vim.replay(false);
-            }
-            return true;
-        }
-        let Some(o) = n.vim.key(key, &text, cur) else { return false };
-        if key == "y" || key == "d" {
-            let y = n.vim.yank.0.clone();
-            if !y.is_empty() && n.vim.mode == Mode::Normal && (o.to.is_some() && key == "y") {
-                cx.write_to_clipboard(ClipboardItem::new_string(y));
-            }
-        }
-        if o.undo || o.redo {
-            window.dispatch_action(if o.undo { Box::new(Undo) } else { Box::new(Redo) }, cx);
-            return true;
-        }
-        if o.find {
-            ed.update(cx, |e, cx| e.open_search(false, cx));
-            return true;
-        }
-        if let Some(e) = o.edit {
-            ed.update(cx, |x, cx| x.replace_ranges([e], window, cx));
-        }
-        if let Some(to) = o.to {
-            let text = ed.read(cx).value().to_string();
-            let at = text.floor_char_boundary(n.vim.head(to.start));
-            n.at = at;
-            let show = n.vim.show(&text, at);
-            ed.update(cx, |e, cx| e.set_selected_range(show, cx));
-        }
-        self.block(cx);
+        let ed = n.ed.clone();
+        let used = pen::press(&mut n.vim, &mut n.at, &ed, key, window, cx);
         cx.notify();
-        true
-    }
-
-    /// Enter in a list. True if it was dealt with here.
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(n) = &self.n.note else { return false };
-        let (text, r) = (n.ed.read(cx).value().to_string(), n.ed.read(cx).selected_range());
-        let b = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
-        let line = &text[b..r.start];
-        let lead = vim::lead(line);
-        if lead.trim().is_empty() || !r.is_empty() {
-            return false;
-        }
-        // Only the bullet and nothing after it.
-        let bare = line.trim_start().trim_end().trim_start_matches(['-', '*', '+', '>', '[', ']', 'x', ' ', '.', ')']).trim_start_matches(|c: char| c.is_ascii_digit()).trim_matches(['.', ' ']).is_empty();
-        let (r, s) = if bare { (b..r.start, String::new()) } else { (r.clone(), format!("\n{lead}")) };
-        n.ed.clone().update(cx, |e, cx| {
-            let to = r.start + s.len();
-            e.replace_ranges([(r, s)], window, cx);
-            e.set_selected_range(to..to, cx);
-        });
-        true
+        used
     }
 
     fn look_for_link(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -1305,6 +1213,7 @@ impl Tdx {
         } else if n.reading {
             let md = n.md.get_or_insert_with(|| vault::to_markdown(files, &n.ed.read(cx).value())).clone();
             let path = n.path.clone();
+            let side = pen::side(self.lay.aligned.get(&path).copied().unwrap_or(0));
             // With the outline open each heading starts a piece of its own, so it can be found.
             let mut cuts = vec![0];
             if mapped {
@@ -1315,7 +1224,7 @@ impl Tdx {
             let pieces: Vec<_> = cuts.windows(2).enumerate().map(|(i, w)| {
                 let (part, before) = (md[w[0]..w[1]].to_string(), boxes(&md[..w[0]]).len());
                 let id = if mapped { format!("note-{path}-{i}") } else { format!("note-{path}") };
-                div().w_full().child(div().mx_auto().max_w(px(760.)).px_6().pt(px(if i == 0 { 20. } else { 8. })).when(i == last, |d| d.pb(px(120.))).text_size(px(15.)).line_height(px(24.)).child(docview::view(SharedString::from(id), &part, k).on_task_toggle({
+                div().w_full().child(div().mx_auto().max_w(px(760.)).px_6().pt(px(if i == 0 { 20. } else { 8. })).when(i == last, |d| d.pb(px(120.))).text_size(px(15.)).line_height(px(24.)).text_align(side).child(docview::view(SharedString::from(id), &part, k).on_task_toggle({
                     let part = part.clone();
                     move |e, w, cx| w.dispatch_action(run(format!("tick:{}", before + boxes(&part).iter().take_while(|b| b.end <= e.marker_range().start).count())), cx)
                 })))
@@ -1331,6 +1240,10 @@ impl Tdx {
         } else {
             let ed = n.ed.clone();
             let private = n.path.starts_with(SEALED);
+            let side = pen::side(self.lay.aligned.get(&n.path).copied().unwrap_or(0));
+            let normal = self.lay.vim && n.vim.mode == Mode::Normal;
+            ed.update(cx, |e, _| e.no_caret = normal);
+            let caret = normal.then(|| pen::caret(&ed, k.go, true));
             let paste = me.clone();
             div()
                 .size_full()
@@ -1348,10 +1261,11 @@ impl Tdx {
                 .bg(k.desk)
                 .child(
                     // A sheet of paper on the desk. What is private is prose, so it gets a prose letter.
-                    div().w_full().max_w(px(820.)).h_full().flex().flex_col().bg(k.sheet).border_x_1().border_color(k.edge).child(crate::compose::ruler(k, 28.)).child(
+                    div().relative().w_full().max_w(px(820.)).h_full().flex().flex_col().bg(k.sheet).border_x_1().border_color(k.edge).child(crate::compose::ruler(k, 28.)).child(
                         div().flex_1().min_h_0().px_4().pt_2().line_height(px(23.)).child(
-                            Editor::new(&ed).font_family(if private { ".SystemUIFont" } else { "Menlo" }).text_size(px(if private { 15.5 } else { 14.5 })).appearance(false).bordered(false).h(relative(1.)).on_paste(move |c, w, cx| paste.update(cx, |t, cx| t.note_paste(c, w, cx)).unwrap_or(false)),
-                        ),
+                            Editor::new(&ed).text_align(side).font_family(if private { ".SystemUIFont" } else { "Menlo" }).text_size(px(if private { 15.5 } else { 14.5 })).appearance(false).bordered(false).h(relative(1.)).on_paste(move |c, w, cx| paste.update(cx, |t, cx| t.note_paste(c, w, cx)).unwrap_or(false)),
+                        )
+                        .children(caret),
                     ),
                 )
                 .into_any_element()

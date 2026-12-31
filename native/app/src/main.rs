@@ -25,6 +25,7 @@ mod tabs;
 mod tree;
 mod theme;
 mod views;
+mod pen;
 mod vim;
 
 use gpui_kit::*;
@@ -50,6 +51,7 @@ fn main() {
             }
         });
         menus(&lists::bar(&layout::Layout::load().bar), cx);
+        compose::watch_front();
         open(cx);
         if std::env::var_os("GPUI_KIT_DRIVER").is_none() || std::env::var_os("BEDROQ_FRONT").is_some() {
             cx.activate(true);

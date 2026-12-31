@@ -36,7 +36,7 @@ impl Tdx {
             let share = if n == 2 && !across { if i == 0 { self.lay.split } else { 1. - self.lay.split } } else { 1. };
             let body = match p {
                 Panel::Inbox => self.inbox(k, cx).into_any_element(),
-                Panel::Pad => div().flex_1().min_h_0().px_2().py_1().child(Textarea::new(&self.pad).appearance(false).bordered(false).h(relative(1.))).into_any_element(),
+                Panel::Pad => div().flex_1().min_h_0().px_2().py_1().relative().child(Textarea::new(&self.pad).appearance(false).bordered(false).h(relative(1.))).children(self.pen_caret(&self.pad, k.go)).into_any_element(),
                 Panel::Lists => self.lists(across, k, cx).into_any_element(),
             };
             let (p, p2) = (*p, *p);

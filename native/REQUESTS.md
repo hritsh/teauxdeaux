@@ -97,3 +97,5 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 63 | ⌥⇧N: a little window in the current space, pinned like a sticky note, see-through | built | opened, put away, brought back, pinned, faded, kept over a restart in a test copy. Other spaces and full-screen apps need a human |
 | 64 | ⌘↵ sends it to notes, ⌘⇧↵ to the Vault | done | the note's file appeared; with the Vault locked, nothing readable was stored and it was there on opening |
 | 65 | Pebble animations for sending, archiving and deleting, very quick | done | every frame looked at slowed down; plays in 0.2 s |
+| 66 | In vim's normal mode the cursor is a block everywhere, thin only in insert mode | done | empty lines, line ends and letters in a note, the little window and the scratchpad. A task's notes and canvas cards use the same code, not tried by hand |
+| 67 | ⌘⇧{ ⌘⇧\| ⌘⇧} align all the text, as in TextEdit | done | left, centre and right in the little window; centre in a note, in edit and reading view |

@@ -262,6 +262,7 @@ pub struct Tdx {
     /// The open file on the shelf, ready to draw. `None` while it is locked.
     pub leaf: Option<(String, Option<String>)>,
     /// The last little window deleted, for ⌘Z in the next one. In memory only.
+    pub pen: crate::pen::Pen,
     pub shredded: std::rc::Rc<std::cell::RefCell<Option<String>>>,
     pub v: crate::locker::Locker,
     /// The little windows open now.
@@ -445,7 +446,7 @@ impl Tdx {
             scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, bump: Default::default(), own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
-            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), stickies: vec![], shredded: Default::default(), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
+            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), stickies: vec![], pen: Default::default(), shredded: Default::default(), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
@@ -512,7 +513,7 @@ impl Tdx {
 
     fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
-        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
+        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (self.pen_key(k, window, cx) || bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
     }
 
     /// Ask the search for what is typed in the palette.

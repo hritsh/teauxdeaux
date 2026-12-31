@@ -74,6 +74,11 @@ pub fn button(id: impl Into<ElementId>, s: impl Into<SharedString>, k: Ink) -> S
 }
 
 impl Locker {
+    /// What is being added to a post.
+    pub fn writing(&self) -> Option<Entity<TextareaState>> {
+        self.draft.as_ref().map(|d| d.ed.clone())
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Tdx>) -> Self {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         let pass = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Password"));
@@ -979,7 +984,7 @@ impl Tdx {
         later.sort_by_key(|l| l.0);
         let old = self.v.old.contains(&e.id);
         let olds: Vec<AnyElement> = if old { e.old.iter().rev().enumerate().map(|(n, (at, t))| block("slate", format!("Until {}", date_of(*at))).child(docview::view(SharedString::from(format!("old-{n}-{}", e.id)), t, k)).into_any_element()).collect() } else { vec![] };
-        let draft = self.v.draft.as_ref().filter(|d| d.post == e.id).map(|d| div().mt_3().border_2().border_color(k.go).p_1().child(Textarea::new(&d.ed).appearance(false).bordered(false)));
+        let draft = self.v.draft.as_ref().filter(|d| d.post == e.id).map(|d| div().mt_3().border_2().border_color(k.go).p_1().relative().child(Textarea::new(&d.ed).appearance(false).bordered(false)).children(self.pen_caret(&d.ed, k.go)));
         let (a, b, c, url) = (id.clone(), id.clone(), id.clone(), e.url.clone());
         div()
             .w_full()

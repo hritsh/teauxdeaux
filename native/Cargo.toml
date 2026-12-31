@@ -1,10 +1,15 @@
 [workspace]
 resolver = "2"
 members = ["core", "cli", "app"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+
+# Two small changes; see vendor/README.md.
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
 
 [profile.release]
 lto = "thin"

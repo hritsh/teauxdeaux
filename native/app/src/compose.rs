@@ -3,7 +3,7 @@
 //! app forward, so the app you were in stays the one in front. Pinned, it lies on top of
 //! everything in every space; ⌘↵ files it as a note.
 
-use crate::{app::{Tdx, View}, notes::styles, pix::pix, theme::*, vim::Mode};
+use crate::{app::{Tdx, View}, notes::styles, pix::pix, theme::*, pen::{self, Pen}, vim::Mode};
 use gpui_kit::{component::{input::{Editor, EditorState, InputEvent, TextDecorationCollection}, tooltip::Tooltip}, prelude::FluentBuilder, *};
 use serde::{Deserialize, Serialize};
 use std::{cell::{Cell, RefCell}, ops::Range, rc::Rc, time::{Duration, Instant}};
@@ -12,7 +12,7 @@ use tdx_core::{reader, safe::{self, Entry}, store::{data_dir, new_id}, vault::{s
 // ---- formatting ----------------------------------------------------------------------------
 
 /// Name, what the button says, what it does, and its key in the little window.
-const BAR: [(&str, &str, &str, &str); 11] = [
+const BAR: [(&str, &str, &str, &str); 14] = [
     ("title", "Title", "Title", ""),
     ("heading", "Heading", "Heading", ""),
     ("body", "Body", "Plain text", ""),
@@ -24,6 +24,9 @@ const BAR: [(&str, &str, &str, &str); 11] = [
     ("number", "1.", "Numbered list", ""),
     ("check", "[ ]", "Checklist", ""),
     ("quote", "“", "Quote", ""),
+    ("0", "", "All of it to the left", "⇧{"),
+    ("1", "", "All of it centred", "⇧|"),
+    ("2", "", "All of it to the right", "⇧}"),
 ];
 
 /// What a line starts with, past its indent: `## `, `- [ ] `, `3. `, `> `.
@@ -148,7 +151,7 @@ pub fn bar(k: Ink, keys: bool, press: impl Fn(&'static str, &mut Window, &mut Ap
     let group = |r: Range<usize>| {
         div().flex().flex_none().border_1().border_color(k.ink).children(BAR[r].iter().enumerate().map(|(i, (id, label, tip, key))| {
             let press = press.clone();
-            let tip = if keys && !key.is_empty() { format!("{tip}  ⌘{}", key.to_uppercase()) } else { tip.to_string() };
+            let tip = if !key.is_empty() && (keys || key.starts_with('⇧')) { format!("{tip}  ⌘{}", key.to_uppercase()) } else { tip.to_string() };
             div()
                 .id(*id)
                 .h(px(22.))
@@ -167,6 +170,8 @@ pub fn bar(k: Ink, keys: bool, press: impl Fn(&'static str, &mut Window, &mut Ap
                     "italic" => div().italic().child(*label),
                     "strike" => div().line_through().child(*label),
                     "mark" => div().px(px(4.)).bg(k.today).text_color(black()).child(*label),
+                    // Four lines of text, long and short.
+                    "0" | "1" | "2" => div().w(px(13.)).flex().flex_col().gap(px(2.)).when(*id == "1", |d| d.items_center()).when(*id == "2", |d| d.items_end()).children([13., 8., 13., 6.].map(|w| div().w(px(w)).h(px(1.)).bg(k.ink))),
                     _ => chicago(*label),
                 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
@@ -178,7 +183,7 @@ pub fn bar(k: Ink, keys: bool, press: impl Fn(&'static str, &mut Window, &mut Ap
                 })
         }))
     };
-    let row = div().px_2().py(px(5.)).flex().flex_wrap().gap_2().items_center().text_size(px(13.)).child(group(0..3)).child(group(3..7)).child(group(7..11));
+    let row = div().px_2().py(px(5.)).flex().flex_wrap().gap_2().items_center().text_size(px(13.)).child(group(0..3)).child(group(3..7)).child(group(7..11)).child(group(11..14));
     div().flex_none().flex().flex_col().bg(k.head).border_b_1().border_color(k.ink).child(row)
 }
 
@@ -207,6 +212,9 @@ pub fn ruler(k: Ink, left: f32) -> Div {
 impl Tdx {
     /// A button above the note in front.
     pub fn format(&mut self, what: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(a) = what.parse() {
+            return self.align(a, cx);
+        }
         let Some((ed, sel)) = self.format_at(cx) else { return };
         apply(&ed, sel, what, window, cx);
         cx.notify();
@@ -230,7 +238,7 @@ impl Tdx {
             }
         }
         // What was put away unfinished comes back; otherwise a clean one.
-        let d = drafts().into_iter().find(|d| !d.pin && !self.stickies.iter().any(|s| s.0 == d.id && s.2.upgrade().is_some_and(|x| !x.read(cx).gone))).unwrap_or_else(|| Draft { id: new_id(), size: [430., 320.], alpha: 1., ..Default::default() });
+        let d = drafts().into_iter().find(|d| !d.pin && !self.stickies.iter().any(|s| s.0 == d.id && s.2.upgrade().is_some_and(|x| !x.read(cx).gone))).unwrap_or_else(|| Draft { id: new_id(), size: [500., 340.], alpha: 1., ..Default::default() });
         self.open_sticky(d, true, cx);
     }
 
@@ -242,7 +250,8 @@ impl Tdx {
     }
 
     pub fn open_sticky(&mut self, d: Draft, focus: bool, cx: &mut Context<Self>) {
-        let (me, shredded) = (cx.weak_entity(), self.shredded.clone());
+        wake();
+        let (me, shredded, vim) = (cx.weak_entity(), self.shredded.clone(), self.lay.vim);
         let id = d.id.clone();
         let [w, h] = d.size.map(|x| px(x.clamp(220., 1600.)));
         // On the screen the pointer is on, unless it has a place already.
@@ -263,7 +272,7 @@ impl Tdx {
             focus,
             ..Default::default()
         };
-        let t = gpui_kit::open_window(o, cx, move |window, cx| cx.new(|cx| Sticky::new(d, me, shredded, window, cx)));
+        let t = gpui_kit::open_window(o, cx, move |window, cx| cx.new(|cx| Sticky::new(d, me, shredded, vim, window, cx)));
         cx.spawn(async move |me, cx| {
             let Ok((w, s)) = t.await else { return };
             me.update(cx, |t, _| {
@@ -312,6 +321,8 @@ pub struct Draft {
     pub text: String,
     pub pin: bool,
     pub alpha: f32,
+    /// 1 is centred, 2 on the right.
+    pub side: u8,
     pub at: Option<[f32; 2]>,
     pub size: [f32; 2],
 }
@@ -347,6 +358,7 @@ fn native(window: &Window) -> Option<*mut objc2::runtime::AnyObject> {
 /// full-screen apps too. Either way it stays when the app itself is hidden with ⌥E.
 fn place(window: &Window, pin: bool) {
     use objc2::{msg_send, runtime::AnyObject};
+    wake();
     let Some(w) = native(window) else { return };
     // SAFETY: `native` gives a live window, and this is the main thread.
     unsafe {
@@ -365,9 +377,61 @@ fn place(window: &Window, pin: bool) {
     }
 }
 
+thread_local! {
+    /// Windows put aside by `wake`, to come back when bedroq itself is brought forward.
+    static ASIDE: RefCell<Vec<*mut objc2::runtime::AnyObject>> = const { RefCell::new(vec![]) };
+}
+
+/// While bedroq is hidden with ⌥E, macOS shows no new window of it. So stop being hidden, but
+/// with the main window put aside, and without coming to the front.
+fn wake() {
+    use objc2::{class, msg_send, runtime::{AnyObject, Bool}};
+    // SAFETY: ordinary AppKit calls on the main thread; the windows put aside are never closed.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let hidden: Bool = msg_send![app, isHidden];
+        if !hidden.as_bool() {
+            return;
+        }
+        let all: *mut AnyObject = msg_send![app, windows];
+        let n: usize = msg_send![all, count];
+        for i in 0..n {
+            let w: *mut AnyObject = msg_send![all, objectAtIndex: i];
+            let (main, can): (Bool, Bool) = (msg_send![w, canBecomeMainWindow], msg_send![w, canHide]);
+            if main.as_bool() && can.as_bool() {
+                let _: () = msg_send![w, orderOut: std::ptr::null_mut::<AnyObject>()];
+                ASIDE.with_borrow_mut(|a| if !a.contains(&w) { a.push(w) });
+            }
+        }
+        let _: () = msg_send![app, unhideWithoutActivation];
+    }
+}
+
+/// Bring back what `wake` put aside, whenever bedroq becomes the app in front. Once is enough.
+pub fn watch_front() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    let name = c"NSApplicationDidBecomeActiveNotification";
+    let back = block2::RcBlock::new(|_: *mut AnyObject| {
+        for w in ASIDE.take() {
+            // SAFETY: as in `wake`.
+            unsafe {
+                let _: () = msg_send![w, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
+            }
+        }
+    });
+    // SAFETY: the block is copied by the notification center and runs on the main thread.
+    unsafe {
+        let name: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
+        let nc: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        let nil = std::ptr::null_mut::<AnyObject>();
+        let _: *mut AnyObject = msg_send![nc, addObserverForName: name, object: nil, queue: nil, usingBlock: &*back];
+    }
+}
+
 /// Stop being the window that is typed in, but stay in sight.
 fn let_go(window: &Window) {
     use objc2::{msg_send, runtime::AnyObject};
+    wake();
     let Some(w) = native(window) else { return };
     // SAFETY: as in `place`.
     unsafe {
@@ -499,6 +563,8 @@ pub struct Sticky {
     main: WeakEntity<Tdx>,
     /// The last one deleted, in memory only.
     shredded: Rc<RefCell<Option<String>>>,
+    /// Vim's state, if vim keys are on.
+    pen: Option<Pen>,
     /// Where the see-through slider is.
     track: Rc<Cell<Bounds<Pixels>>>,
     sliding: bool,
@@ -511,7 +577,7 @@ pub struct Sticky {
 }
 
 impl Sticky {
-    fn new(d: Draft, main: WeakEntity<Tdx>, shredded: Rc<RefCell<Option<String>>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(d: Draft, main: WeakEntity<Tdx>, shredded: Rc<RefCell<Option<String>>>, vim: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ed = cx.new(|cx| EditorState::new(window, cx).soft_wrap(true).line_number(false).folding(false).placeholder("Write").default_value(d.text.clone()));
         cx.subscribe_in(&ed, window, |t: &mut Self, _, e: &InputEvent, w, cx| if let InputEvent::Change = e { t.changed(w, cx) }).detach();
         let k = Self::ink(cx);
@@ -539,7 +605,7 @@ impl Sticky {
         // Once it is on screen, or it would be put back where gpui wants it.
         let pin = d.pin;
         window.defer(cx, move |w, _| place(w, pin));
-        Self { d, ed, marks, main, shredded, track: Rc::default(), sliding: false, dirty: false, gone: false, note: String::new(), exit: None, _keys: keys }
+        Self { d, ed, marks, main, shredded, pen: vim.then(Pen::default), track: Rc::default(), sliding: false, dirty: false, gone: false, note: String::new(), exit: None, _keys: keys }
     }
 
     fn ink(cx: &App) -> Ink {
@@ -592,9 +658,15 @@ impl Sticky {
         if text.trim().is_empty() {
             return self.shut(window, cx);
         }
+        let side = self.d.side;
         let done = self.main.update(cx, |t, cx| {
             let r = match how {
-                Exit::Notes => t.file_note(&text, cx).map(|_| ()),
+                Exit::Notes => t.file_note(&text, cx).map(|p| {
+                    if side != 0 {
+                        t.lay.aligned.insert(p, side);
+                        t.lay.save();
+                    }
+                }),
                 Exit::Vault => t.archive(&text, cx),
                 Exit::Shred => {
                     *t.shredded.borrow_mut() = Some(text.clone());
@@ -626,6 +698,18 @@ impl Sticky {
         }
     }
 
+    /// A button. In vim's normal mode the letter under the cursor is not a selection.
+    fn apply(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut sel = self.ed.read(cx).selected_range();
+        if let Some(p) = &mut self.pen {
+            if p.vim.mode == Mode::Normal && p.normal(self.ed.entity_id()) {
+                sel = sel.start..sel.start;
+            }
+            p.vim.mode = Mode::Insert;
+        }
+        apply(&self.ed, sel, what, window, cx);
+    }
+
     fn pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.d.pin = !self.d.pin;
         place(window, self.d.pin);
@@ -650,6 +734,21 @@ impl Sticky {
         if m.platform && m.shift && !m.control && !m.alt && ["enter", "backspace"].contains(&k.key.as_str()) {
             self.leave(if k.key == "enter" { Exit::Vault } else { Exit::Shred }, window, cx);
             return true;
+        }
+        if let Some(a) = pen::align_key(k) {
+            self.d.side = a;
+            self.soon(cx);
+            cx.notify();
+            return true;
+        }
+        // Vim first: Escape leaves insert mode, and only then the window.
+        if let Some(p) = &mut self.pen {
+            if p.key(&self.ed, k, window, cx) {
+                cx.notify();
+                return true;
+            }
+        } else if k.key == "enter" && !m.modified() {
+            return pen::enter(&self.ed, window, cx);
         }
         if k.key == "escape" && !m.modified() {
             // A pinned one is meant to stay; Esc only gives the keys back.
@@ -678,8 +777,7 @@ impl Sticky {
             }
             key => {
                 let Some(b) = BAR.iter().find(|b| b.3 == key) else { return false };
-                let sel = self.ed.read(cx).selected_range();
-                apply(&self.ed, sel, b.0, window, cx);
+                self.apply(b.0, window, cx);
             }
         }
         true
@@ -701,6 +799,10 @@ impl Render for Sticky {
             return show(how, ms, window.viewport_size(), k);
         }
         let (pin, alpha) = (self.d.pin, self.d.alpha);
+        let side = pen::side(self.d.side);
+        let normal = self.pen.as_ref().is_some_and(|p| p.normal(self.ed.entity_id()));
+        self.ed.update(cx, |e, _| e.no_caret = normal);
+        let caret = normal.then(|| pen::caret(&self.ed, k.go, false));
         let title = self.d.text.lines().find(|l| !l.trim().is_empty()).map_or("New note".into(), |l| l.trim_start_matches(['#', ' ', '-', '>', '*', '=', '~']).trim_end_matches(['*', '=', '~']).chars().take(60).collect::<String>());
         // The strip across the top is ruled, and whatever lies on it has paper of its own.
         let faint = alpha.max(0.35);
@@ -748,8 +850,12 @@ impl Render for Sticky {
         let bar = (!pin).then(|| {
             bar(k, true, move |what, w, cx| {
                 me.update(cx, |t, cx| {
-                    let sel = t.ed.read(cx).selected_range();
-                    apply(&t.ed, sel, what, w, cx)
+                    if let Ok(a) = what.parse() {
+                        t.d.side = a;
+                        t.soon(cx);
+                        return cx.notify();
+                    }
+                    t.apply(what, w, cx)
                 })
                 .ok();
             })
@@ -795,7 +901,7 @@ impl Render for Sticky {
             .child(head)
             .children(bar)
             .when(!pin, |d| d.child(ruler(k, 20.).opacity(alpha.max(0.6))))
-            .child(div().flex_1().min_h_0().px_2().pt_1().child(Editor::new(&self.ed).text_size(px(15.)).line_height(px(22.)).font_family("Helvetica").appearance(false).bordered(false).h(relative(1.))))
+            .child(div().relative().flex_1().min_h_0().px_2().pt_1().child(Editor::new(&self.ed).text_align(side).text_size(px(15.)).line_height(px(22.)).font_family("Helvetica").appearance(false).bordered(false).h(relative(1.))).children(caret))
             .when(!pin || !self.note.is_empty(), |d| d.child(foot))
     }
 }

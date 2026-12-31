@@ -10,6 +10,9 @@
 - The pin, or ⌘P, keeps it on top of everything in every space, like a sticky note. The slider beside it makes the paper see-through; the words stay solid. Pinned ones come back after a restart.
 - Saving, locking away and deleting each have a short Pebble animation: it flies off, drops into a strongbox, or goes through a shredder. A fifth of a second.
 - **Writing a note in bedroq has the same buttons and ruler**: title, bold, lists, checkboxes and so on. A new note starts empty with the cursor in it, and its first line becomes its name.
+- **⌘⇧{ ⌘⇧| ⌘⇧}** put all of a note's text left, centred or right, as in TextEdit. There are buttons for it too. bedroq remembers it for each note; the file itself is not changed. While you are typing in a note these keys no longer switch tabs.
+- **Vim: a block in normal mode, always.** On an empty line and at the end of a line it was a thin one. Thin now means insert mode.
+- With vim keys on, the little window, the scratchpad, a task's notes and canvas cards have vim too. They start in insert mode; Esc is normal mode, and Esc again leaves.
 
 ### How it felt, over the years
 ![The Mood page, with made-up chats](docs/shots/mood.webp)

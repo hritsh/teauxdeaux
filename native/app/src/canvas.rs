@@ -930,7 +930,7 @@ impl Tdx {
         let edge = if on { k.go } else { col.map_or(if n.kind == "group" { k.faint } else { k.ink }, |x| k.solid(x).0) };
         let ink = n.kind == "file" && n.text.contains("/ink-") && n.text.ends_with(".svg");
         let inside: AnyElement = if let Some((_, ed)) = c.edit.as_ref().filter(|e| e.0 == n.id) {
-            div().size_full().p(px(4.)).text_size(px(14. * z.max(0.7))).child(Textarea::new(ed).appearance(false).bordered(false).h(relative(1.))).into_any_element()
+            div().size_full().p(px(4.)).text_size(px(14. * z.max(0.7))).relative().child(Textarea::new(ed).appearance(false).bordered(false).h(relative(1.))).children(self.pen_caret(ed, k.go)).into_any_element()
         } else {
             match n.kind.as_str() {
                 "group" => div().absolute().top(px(-24. * z.max(0.6))).left_0().child(div().px_2().bg(edge).text_color(col.map_or(k.paper, |x| k.solid(x).1)).child(chicago(n.text.clone()).text_size(px(13. * z.max(0.6))))).into_any_element(),
@@ -979,6 +979,11 @@ fn along(c: &[(f32, f32); 4], t: f32) -> (f32, f32) {
 }
 
 impl Canvas {
+    /// The card being written on.
+    pub fn editing(&self) -> Option<Entity<TextareaState>> {
+        self.edit.as_ref().map(|e| e.1.clone())
+    }
+
     fn spot(&self, p: Point<Pixels>) -> (f32, f32) {
         let d = p - self.space.get().origin;
         (self.at.0 + f32::from(d.x) / self.z, self.at.1 + f32::from(d.y) / self.z)
