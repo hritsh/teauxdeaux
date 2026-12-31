@@ -76,6 +76,12 @@ impl Helper {
         Ok(serde_json::from_value(v["v"].clone())?)
     }
 
+    /// One word on something private: whether it is "personal", or its "mood". Empty if the
+    /// model would not say.
+    pub fn feel(&mut self, what: &str, text: &str) -> Result<String> {
+        Ok(self.ask(json!({"op": "feel", "what": what, "text": text}))?["word"].as_str().unwrap_or("").into())
+    }
+
     /// Events between two days, from the Mac's own Calendar. Asks for permission once.
     pub fn events(&mut self, from: &str, to: &str) -> Result<(Vec<Event>, Vec<Cal>)> {
         let v = self.ask(json!({"op": "events", "from": from, "to": to}))?;

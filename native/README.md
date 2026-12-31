@@ -71,6 +71,8 @@ Some free models keep what they are sent. The panel warns when one is picked.
 
 - **Blog**: `tdx tumblr <blog>` asks for the app's key, and for a private blog the secret. Posts are copied in when the Vault opens. Bedroq never posts.
 - **Chats**: ChatGPT, Settings, Data controls, Export. Pick the zip under Chats and choose which conversations to keep, forks included. Delete the zip afterwards.
+- **Filling in the blog**: "Fill in from ChatGPT" lists the personal things you told it and never posted. The ones you tick become posts on the day you wrote them, here only, to edit or copy.
+- **Mood**: a graph of how your posts and chats felt, month by month. Apple's model on this Mac judges each one (`core/src/mood.rs`, `helper/main.swift`); no text leaves the Mac and the results are encrypted too. A day counts once however much was written.
 - **Notes**: private notes. "Move this note into the Vault" encrypts an existing one and removes the readable copy.
 - Add to any post later; passages from chats that belong to a post are linked both ways.
 

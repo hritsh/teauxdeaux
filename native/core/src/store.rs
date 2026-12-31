@@ -28,6 +28,9 @@ pub const TABLES: &[(&str, &[&str])] = &[
     ("pref", &["value", "deleted_at"]),
 ];
 
+/// Bytes in one round of syncing, give or take the last row. The hub refuses 64 MB.
+const HEAVY: usize = 8 << 20;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Change {
     pub t: String,
@@ -335,12 +338,18 @@ impl Store {
             .collect::<Result<_, _>>()?;
         let mut cursor = since;
         let mut out = vec![];
+        let mut size = 0;
         for (seq, t, r, c, h, m) in rows {
+            // Years of conversations at once would be more than the hub takes.
+            if size > HEAVY {
+                break;
+            }
             cursor = seq;
             if (mine && !m) || skip.is_some_and(|n| h.ends_with(n)) {
                 continue;
             }
             let v = self.get(&t, &r, &c)?;
+            size += v.as_str().map_or(0, str::len);
             out.push(Change { t, r, c, h, v });
         }
         Ok((cursor, out))
@@ -394,6 +403,23 @@ mod tests {
         let (_, y) = b.changes(0, false, None, 9999).unwrap();
         b.apply(&x).unwrap();
         a.apply(&y).unwrap();
+    }
+
+    #[test]
+    fn a_heavy_import_syncs_in_rounds() {
+        let mut a = Store::memory().unwrap();
+        let big = "x".repeat(HEAVY / 2);
+        for n in 0..5 {
+            a.batch("", |s| s.write("pref", &format!("safe:{n}"), &[("value", json!(big))])).unwrap();
+        }
+        let (mut at, mut sizes) = (0, vec![]);
+        while at < a.seq().unwrap() {
+            let (to, c) = a.changes(at, true, None, 9999).unwrap();
+            assert!(to > at);
+            at = to;
+            sizes.push(c.len());
+        }
+        assert_eq!((sizes.len() > 1, sizes.iter().sum::<usize>()), (true, 5), "{sizes:?}");
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod lists;
 mod locker;
 mod month;
 mod motion;
+mod mood;
 mod notes;
 mod overlay;
 mod panes;

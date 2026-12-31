@@ -2,11 +2,11 @@
 //! and no search, opens by its shortcut and a fingerprint, and shuts when you leave it or
 //! the app has been in the background for a minute. What is shown is only ever in memory.
 
-use crate::{app::{*, View}, docview, notes::SEALED, pix::{pix, tile}, theme::*};
+use crate::{app::{*, View}, docview, mood::Mood, notes::SEALED, pix::{pix, tile}, theme::*};
 use chrono::{Datelike, NaiveDate};
 use gpui_kit::{component::{input::{Input, InputEvent, InputState, Textarea, TextareaState}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
 use std::{collections::{BTreeMap, HashSet}, sync::Arc, time::{Duration, Instant}};
-use tdx_core::{chats::{self, Convo}, helper::Helper, reader, safe::{self, Entry, Safe, touch}, store::{Store, now_ms}, tumblr, vault};
+use tdx_core::{chats::{self, Convo}, helper::Helper, mood::{self, TOLD}, reader, safe::{self, Entry, Safe, touch}, store::{Store, now_ms}, tumblr, vault};
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Part {
@@ -14,22 +14,25 @@ pub enum Part {
     Blog,
     Notes,
     Chats,
+    Mood,
 }
 
 /// Something being added to a post.
 struct Draft {
     post: String,
     ed: Entity<TextareaState>,
+    /// The post's own words are being changed, not added to.
+    own: bool,
 }
 
 pub struct Locker {
-    safe: Option<Safe>,
-    all: Vec<Entry>,
+    pub safe: Option<Safe>,
+    pub all: Vec<Entry>,
     pub part: Part,
-    /// The post, note or conversation chosen, one for each part.
-    at: [String; 3],
+    /// The post, note, conversation or month chosen, one for each part.
+    pub at: [String; 4],
     tag: String,
-    find: Entity<InputState>,
+    pub find: Entity<InputState>,
     pass: Entity<InputState>,
     again: Entity<InputState>,
     /// What the unlock page says: waiting, or what went wrong.
@@ -46,12 +49,13 @@ pub struct Locker {
     gone: Vec<Entry>,
     /// What the search and the tag leave, in order.
     order: Vec<String>,
-    feed: ListState,
-    talk: ListState,
+    pub feed: ListState,
+    pub talk: ListState,
     /// Posts whose earlier versions are unfolded.
     old: HashSet<String>,
     /// An export read, waiting for conversations to be ticked.
-    picks: Option<(Vec<Convo>, HashSet<String>)>,
+    pub picks: Option<(Vec<Convo>, HashSet<String>)>,
+    pub mood: Mood,
     /// A note to move in once it is open.
     pub take: Option<String>,
     back: View,
@@ -65,8 +69,8 @@ fn date_of(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&chrono::Local).format("%-d %b %Y").to_string()
 }
 
-fn button(id: impl Into<ElementId>, s: impl Into<SharedString>, k: Ink) -> Stateful<Div> {
-    div().id(id).px_2().h(px(24.)).flex().items_center().flex_none().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.bg(k.ink).text_color(k.paper)).child(chicago(s))
+pub fn button(id: impl Into<ElementId>, s: impl Into<SharedString>, k: Ink) -> Stateful<Div> {
+    div().id(id).px_2().h(px(24.)).flex().items_center().flex_none().border_1().border_color(k.ink).cursor_pointer().hover(|d| d.border_color(k.go)).child(chicago(s))
 }
 
 impl Locker {
@@ -89,7 +93,7 @@ impl Locker {
             .detach();
         }
         let list = || ListState::new(0, ListAlignment::Top, px(900.));
-        Self { safe: None, all: vec![], part: Part::Blog, at: Default::default(), tag: String::new(), find, pass, again, note: String::new(), busy: false, syncing: false, veil: false, away: None, turn: 0, draft: None, gone: vec![], order: vec![], feed: list(), talk: list(), old: HashSet::new(), picks: None, take: None, back: View::Board }
+        Self { safe: None, all: vec![], part: Part::Blog, at: Default::default(), tag: String::new(), find, pass, again, note: String::new(), busy: false, syncing: false, veil: false, away: None, turn: 0, draft: None, gone: vec![], order: vec![], feed: list(), talk: list(), old: HashSet::new(), picks: None, mood: Mood::default(), take: None, back: View::Board }
     }
 
     pub fn open(&self) -> bool {
@@ -232,10 +236,11 @@ impl Tdx {
         if now_ms() - tumblr::asked(&self.v.all) > 6 * 3_600_000 {
             self.posts(false, cx);
         }
+        self.read_moods(cx);
     }
 
     /// Read everything again, newest first.
-    fn reopen(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    pub fn reopen(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let Some(s) = &self.v.safe else { return Ok(()) };
         let mut all = s.all(&self.store)?;
         all.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
@@ -251,6 +256,12 @@ impl Tdx {
             Some(Arc::new(Image::from_bytes(f, b.to_vec())))
         });
         self.v.all = all;
+        let m = mood::marks(&self.v.all);
+        // While it is reading, what is in hand is newer than what was saved.
+        if self.v.mood.work.is_none() || self.v.mood.marks.is_empty() {
+            self.v.mood.marks = m;
+        }
+        self.remood(cx);
         self.refill(cx);
         Ok(())
     }
@@ -274,7 +285,8 @@ impl Tdx {
         v.safe = None;
         v.all.clear();
         v.gone.clear();
-        v.picks = None;
+        // An export being gone through is kept, unseen, so sorting it can finish.
+        v.mood = Mood { work: v.mood.work.take(), sort: v.mood.sort.take(), sorted: v.mood.sorted, from: v.mood.from, ..Default::default() };
         v.old.clear();
         v.tag.clear();
         v.at = Default::default();
@@ -321,7 +333,7 @@ impl Tdx {
     // ---- contents ------------------------------------------------------------------------------
 
     fn kind(&self) -> &'static str {
-        match self.v.part { Part::Blog => "post", Part::Notes => "note", Part::Chats => "chat" }
+        match self.v.part { Part::Blog => "post", Part::Notes => "note", Part::Chats => "chat", Part::Mood => "" }
     }
 
     /// What the list on the left shows.
@@ -337,18 +349,26 @@ impl Tdx {
             .collect()
     }
 
-    fn refill(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.shown(cx).iter().map(|e| e.id.clone()).collect();
+    /// What the arrow keys go through: the list on the left, or the months of the graph.
+    fn ids(&self, cx: &App) -> Vec<String> {
+        if self.v.part == Part::Mood { self.mood_months() } else { self.shown(cx).iter().map(|e| e.id.clone()).collect() }
+    }
+
+    pub fn refill(&mut self, cx: &mut Context<Self>) {
+        let ids = self.ids(cx);
         let at = &mut self.v.at[self.v.part as usize];
         if !ids.contains(at) {
-            *at = ids.first().cloned().unwrap_or_default();
+            *at = if self.v.part == Part::Mood { ids.last() } else { ids.first() }.cloned().unwrap_or_default();
         }
-        if self.v.part == Part::Blog {
+        if self.v.part == Part::Blog && self.v.mood.fill.is_none() {
             let top = self.v.feed.logical_scroll_top();
             self.v.feed.reset(ids.len());
             if top.item_ix < ids.len() {
                 self.v.feed.scroll_to(top);
             }
+        }
+        if self.v.mood.fill.is_some() {
+            self.restory(cx);
         }
         self.v.order = ids;
         self.fill_talk();
@@ -364,11 +384,11 @@ impl Tdx {
         }
     }
 
-    fn part(&mut self, p: Part, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn part(&mut self, p: Part, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.keep_note(cx);
+        self.shut_fill(cx);
         self.v.part = p;
-        self.v.picks = None;
         window.focus(&self.focus, cx);
         self.refill(cx);
         if p == Part::Notes {
@@ -377,10 +397,12 @@ impl Tdx {
         }
     }
 
-    fn pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.v.at[self.v.part as usize] = id.into();
         match self.v.part {
             Part::Blog => {
+                self.shut_fill(cx);
+                self.v.at[0] = id.into();
                 if let Some(i) = self.shown(cx).iter().position(|e| e.id == id) {
                     self.v.feed.scroll_to(ListOffset { item_ix: i, offset_in_item: px(0.) });
                 }
@@ -402,6 +424,7 @@ impl Tdx {
                 self.v.talk.reset(0);
                 self.fill_talk();
             }
+            Part::Mood => {}
         }
         cx.notify();
     }
@@ -524,6 +547,14 @@ impl Tdx {
 
     // ---- adding to a post ----------------------------------------------------------------------
 
+    /// Change a post that was made here. One from Tumblr is only ever changed there.
+    pub fn edit_post(&mut self, post: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_draft(post, text, window, cx);
+        if let Some(d) = &mut self.v.draft {
+            d.own = true;
+        }
+    }
+
     fn start_draft(&mut self, post: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         let ed = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 16).placeholder("What you left out, or what you think now. ⌘↵ saves.").default_value(text.to_string()));
@@ -536,7 +567,7 @@ impl Tdx {
         .detach();
         ed.update(cx, |e, cx| e.focus(window, cx));
         self.v.at[0] = post.into();
-        self.v.draft = Some(Draft { post: post.into(), ed });
+        self.v.draft = Some(Draft { post: post.into(), ed, own: false });
         self.remeasure();
         cx.notify();
     }
@@ -545,7 +576,16 @@ impl Tdx {
     fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.v.draft.take() else { return };
         let text = d.ed.read(cx).value().trim().to_string();
-        if !text.is_empty() {
+        if d.own {
+            if let Some(mut e) = self.v.entry(&d.post).filter(|e| !text.is_empty() && e.body != text).cloned() {
+                e.title = reader::title_of(&text);
+                e.body = text;
+                e.changed = now_ms();
+                self.put_entry(e, cx);
+                self.remood(cx);
+                self.read_moods(cx);
+            }
+        } else if !text.is_empty() {
             self.add_to(&d.post, text, "me", cx);
         }
         self.remeasure();
@@ -623,6 +663,7 @@ impl Tdx {
                 }
                 t.reopen(cx).ok();
                 t.sync();
+                t.read_moods(cx);
                 match r {
                     Ok(Some((n, e))) if now || n + e > 0 => t.say(format!("{n} new, {e} edited on Tumblr"), cx),
                     Ok(None) if now => t.say("No blog is connected. In a terminal: bedroq tumblr <blog>", cx),
@@ -668,6 +709,7 @@ impl Tdx {
         let on = v.iter().filter(|c| self.v.entry(&format!("chat-{}", c.id)).is_some()).map(|c| c.id.clone()).collect();
         self.v.part = Part::Chats;
         self.v.picks = Some((v, on));
+        self.v.mood.sorted = false;
         self.v.find.update(cx, |f, cx| {
             f.set_value("", window, cx);
             f.focus(window, cx)
@@ -678,8 +720,10 @@ impl Tdx {
     fn take_chats(&mut self, cx: &mut Context<Self>) {
         let (Some((v, on)), Some(s)) = (self.v.picks.take(), &self.v.safe) else { return };
         let r = chats::import(s, &mut self.store, v.into_iter().filter(|c| on.contains(&c.id)).collect());
+        self.stop_sort();
         self.reopen(cx).ok();
         self.sync();
+        self.read_moods(cx);
         match r {
             Ok(n) => {
                 let tied = self.v.all.iter().flat_map(|e| &e.talk).filter(|m| !m.post.is_empty()).count();
@@ -709,10 +753,10 @@ impl Tdx {
         if !self.v.open() {
             return true;
         }
-        let ids: Vec<String> = self.shown(cx).iter().map(|e| e.id.clone()).collect();
+        let ids = self.ids(cx);
         let at = ids.iter().position(|i| *i == self.v.at[self.v.part as usize]).unwrap_or(0);
         let step = |n: i64| ids.get((at as i64 + n).clamp(0, ids.len().max(1) as i64 - 1) as usize).cloned();
-        let turn = |p: Part, by: usize| [Part::Blog, Part::Notes, Part::Chats][(p as usize + by) % 3];
+        let turn = |p: Part, by: usize| [Part::Blog, Part::Notes, Part::Chats, Part::Mood][(p as usize + by) % 4];
         match cmd {
             "down" | "up" | "first" | "last" => {
                 let to = match cmd { "down" => step(1), "up" => step(-1), "first" => step(-1_000_000), _ => step(1_000_000) };
@@ -720,8 +764,14 @@ impl Tdx {
                     self.pick(&id, window, cx);
                 }
             }
+            // The graph runs sideways, so its months do too. Tab still changes the page.
+            "right" | "left" if self.v.part == Part::Mood => {
+                if let Some(id) = step(if cmd == "right" { 1 } else { -1 }) {
+                    self.pick(&id, window, cx);
+                }
+            }
             "right" | "region" => self.part(turn(self.v.part, 1), window, cx),
-            "left" => self.part(turn(self.v.part, 2), window, cx),
+            "left" => self.part(turn(self.v.part, 3), window, cx),
             "new" | "new-inbox" | "new-note" => self.new_sealed("Untitled", "", window, cx),
             "sub" if self.v.part == Part::Blog && !ids.is_empty() => self.start_draft(&ids[at].clone(), "", window, cx),
             "paste" => self.vault_paste(window, cx),
@@ -744,7 +794,9 @@ impl Tdx {
             return self.render_lock(k, cx);
         }
         let main = match self.v.part {
+            Part::Blog if self.v.mood.fill.is_some() => self.render_fill(k, cx),
             Part::Blog => self.render_feed(k, cx),
+            Part::Mood => self.render_mood(k, cx),
             Part::Notes if self.n.note.as_ref().is_some_and(|n| n.path.starts_with(SEALED)) => self.render_file(k, window, cx),
             Part::Notes => self.nothing("note", "Nothing private here yet", "⌘N starts a note. In Notes, right-click one to move it in.", k).into_any_element(),
             Part::Chats if self.v.picks.is_some() => self.render_picks(k, cx),
@@ -753,7 +805,7 @@ impl Tdx {
         div().size_full().flex().bg(k.paper).child(self.render_rail(k, cx)).child(div().flex_1().min_w_0().h_full().child(main)).into_any_element()
     }
 
-    fn nothing(&self, icon: &str, head: &'static str, more: &'static str, k: Ink) -> Div {
+    pub fn nothing(&self, icon: &str, head: &'static str, more: &'static str, k: Ink) -> Div {
         div().size_full().flex().flex_col().items_center().justify_center().gap_2().child(tile(icon, Some("purple"), 56., k)).child(chicago(head).text_size(px(17.))).child(div().max_w(px(420.)).text_center().text_color(k.soft).child(more))
     }
 
@@ -789,15 +841,14 @@ impl Tdx {
         let count = |kind: &str| self.v.all.iter().filter(|e| e.kind == kind).count();
         let tab = |p: Part, name: &'static str, n: usize| {
             let on = part == p;
-            div().id(name).flex_1().h(px(32.)).flex().gap_1().items_center().justify_center().cursor_pointer().when(on, |d| d.bg(k.go).text_color(k.on_go)).when(!on, |d| d.hover(|d| d.bg(k.hover))).child(chicago(name)).child(div().text_size(px(11.)).child(n.to_string())).on_click(cx.listener(move |t, _, w, cx| t.part(p, w, cx)))
+            div().id(name).flex_1().h(px(32.)).flex().gap_1().items_center().justify_center().cursor_pointer().when(on, |d| d.bg(k.go).text_color(k.on_go)).when(!on, |d| d.hover(|d| d.bg(k.hover))).child(chicago(name)).when(n > 0, |d| d.child(div().text_size(px(11.)).child(n.to_string()))).on_click(cx.listener(move |t, _, w, cx| t.part(p, w, cx)))
         };
-        let tabs = div().flex().flex_none().border_b_1().border_color(k.rule).child(tab(Part::Blog, "Blog", count("post"))).child(tab(Part::Notes, "Notes", count("note"))).child(tab(Part::Chats, "Chats", count("chat")));
+        let tabs = div().flex().flex_none().border_b_1().border_color(k.rule).child(tab(Part::Blog, "Blog", count("post"))).child(tab(Part::Notes, "Notes", count("note"))).child(tab(Part::Chats, "Chats", count("chat"))).child(tab(Part::Mood, "Mood", 0));
         let find = div().flex_none().px_2().py_1().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(pix("search", 16.)).child(div().flex_1().child(Input::new(&self.v.find).appearance(false).bordered(false).h(px(24.))));
         let rows: Vec<(String, String, String)> = self.v.order.iter().filter_map(|id| self.v.entry(id)).map(|e| (e.id.clone(), e.title.clone(), if part == Part::Notes { date_of(e.changed) } else { day(&e.day).map(|d| d.format("%-d %b %y").to_string()).unwrap_or_default() })).collect();
         let at = self.v.at[part as usize].clone();
-        let none = rows.is_empty();
         let ix = rows.iter().position(|r| r.0 == at);
-        let list: Vec<_> = rows
+        let mut list: Vec<_> = rows
             .into_iter()
             .map(|(id, title, when)| {
                 let on = id == at;
@@ -822,9 +873,14 @@ impl Tdx {
                     .on_mouse_down(MouseButton::Right, cx.listener(move |_, e: &MouseDownEvent, w, cx| NativeMenu::new().menu("Delete", crate::keys::run(format!("s-delete:{b}"))).show(e.position, w, cx)))
             })
             .collect();
+        if part == Part::Mood {
+            list = self.render_mood_rows(k, cx);
+        }
+        let none = list.is_empty();
         let foot = match part {
             Part::Blog => button("v-posts", if self.v.syncing { "Asking Tumblr…" } else { "Check Tumblr" }, k).on_click(cx.listener(|t, _, _, cx| t.posts(true, cx))),
             Part::Notes => button("v-new", "New private note", k).on_click(cx.listener(|t, _, w, cx| t.new_sealed("Untitled", "", w, cx))),
+            Part::Mood => button("v-to-chats", "Add ChatGPT chats", k).on_click(cx.listener(|t, _, w, cx| t.part(Part::Chats, w, cx))),
             Part::Chats => button("v-chats", "Bring in a ChatGPT export", k).on_click(cx.listener(|t, _, w, cx| t.pick_export(w, cx))),
         };
         div()
@@ -840,6 +896,7 @@ impl Tdx {
             .child(find)
             .when(part == Part::Blog, |d| d.child(self.render_months(k, cx)))
             .child(div().id("v-list").track_scroll(&self.track(&format!("vault:{}", part as usize), ix)).flex_1().min_h_0().overflow_y_scroll().when(none, |d| d.child(div().p_3().text_color(k.soft).child(if self.v.find.read(cx).value().is_empty() { "Nothing here yet" } else { "Nothing matches" }))).children(list))
+            .when(part == Part::Blog && count("chat") > 0 && self.v.mood.fill.is_none(), |d| d.child(div().flex_none().p_2().flex().border_t_1().border_color(k.rule).child(button("v-fill", "Fill in from ChatGPT", k).on_click(cx.listener(|t, _, _, cx| t.open_fill(cx))))))
             .child(div().flex_none().p_2().flex().border_t_1().border_color(k.rule).child(foot).child(div().flex_1()).child(button("v-lock", "Lock", k).tooltip(self.tip("vault")).on_click(cx.listener(|t, _, w, cx| t.vault_key(w, cx)))))
     }
 
@@ -937,7 +994,7 @@ impl Tdx {
                             cx.notify();
                         }
                     }))
-                    .child(div().px_4().py_2().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(tile("book", Some("purple"), 24., k)).child(chicago(when).flex_1()).children(today.map(|n| div().px_2().bg(k.today).text_color(black()).child(chicago(if n == 1 { "A year ago today".to_string() } else { format!("{n} years ago today") })))))
+                    .child(div().px_4().py_2().flex().gap_2().items_center().border_b_1().border_color(k.rule).child(tile("book", Some("purple"), 24., k)).child(chicago(when).flex_1()).when(e.id.starts_with(TOLD), |d| d.child(div().text_size(px(12.)).text_color(k.soft).child("told to ChatGPT"))).children(today.map(|n| div().px_2().bg(k.today).text_color(black()).child(chicago(if n == 1 { "A year ago today".to_string() } else { format!("{n} years ago today") })))))
                     .child(
                         div()
                             .px_4()
@@ -977,6 +1034,7 @@ impl Tdx {
                                     cx.notify()
                                 })))
                             })
+                            .when(e.id.starts_with(TOLD), |d| d.child(self.told_buttons(&e, k, cx)))
                             .when(url.starts_with("https://"), |d| d.child(button(SharedString::from(format!("u-{id}")), "On Tumblr", k).on_click(move |_, _, cx| cx.open_url(&url)))),
                     ),
             )
@@ -1038,29 +1096,38 @@ impl Tdx {
     fn render_picks(&mut self, k: Ink, cx: &mut Context<Self>) -> AnyElement {
         let q = self.v.find.read(cx).value().trim().to_lowercase();
         let Some((v, on)) = &self.v.picks else { return div().into_any_element() };
-        let rows: Vec<_> = v.iter().filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q)).take(200).map(|c| {
-            let (id, yes) = (c.id.clone(), on.contains(&c.id));
-            div().id(SharedString::from(format!("p-{id}"))).px_3().py(px(6.)).flex().gap_3().items_center().border_b_1().border_color(k.rule).cursor_pointer().hover(|d| d.bg(k.hover)).child(div().size(px(14.)).flex_none().border_2().border_color(k.ink).when(yes, |d| d.bg(k.go))).child(div().flex_1().min_w_0().truncate().child(c.title.clone())).child(div().text_color(k.soft).text_size(px(12.)).child(format!("{} message{}  ·  {}", c.said.len(), if c.said.len() == 1 { "" } else { "s" }, date_of(c.changed)))).on_click(cx.listener(move |t, _, _, cx| {
-                if let Some((_, on)) = &mut t.v.picks
-                    && !on.remove(&id)
-                {
-                    on.insert(id.clone());
-                }
-                cx.notify()
-            }))
-        }).collect();
+        let found: Vec<usize> = v.iter().enumerate().filter(|(_, c)| q.is_empty() || c.title.to_lowercase().contains(&q)).map(|c| c.0).collect();
+        let rows = uniform_list("picks", found.len(), cx.processor(move |t, r: std::ops::Range<usize>, _, cx| {
+            let Some((v, on)) = &t.v.picks else { return vec![] };
+            r.filter_map(|i| v.get(*found.get(i)?)).map(|c| {
+                let (id, yes) = (c.id.clone(), on.contains(&c.id));
+                div().id(SharedString::from(format!("p-{id}"))).w_full().px_3().py(px(6.)).flex().gap_3().items_center().border_b_1().border_color(k.rule).cursor_pointer().hover(|d| d.bg(k.hover)).child(div().size(px(14.)).flex_none().border_2().border_color(k.ink).when(yes, |d| d.bg(k.go))).child(div().flex_1().min_w_0().truncate().child(c.title.clone())).child(div().text_color(k.soft).text_size(px(12.)).child(format!("{} message{}  ·  {}", c.said.len(), if c.said.len() == 1 { "" } else { "s" }, date_of(c.changed)))).on_click(cx.listener(move |t, _, _, cx| {
+                    if let Some((_, on)) = &mut t.v.picks
+                        && !on.remove(&id)
+                    {
+                        on.insert(id.clone());
+                    }
+                    cx.notify()
+                }))
+            }).collect()
+        }));
         let n = on.len();
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(
-                div().flex_none().p_3().flex().gap_3().items_center().border_b_2().border_color(k.ink).bg(k.sheet).child(div().flex_1().child(format!("{} conversations in this export. Tick what belongs in the Vault; type in Find to narrow it down.", v.len()))).when(n > 0, |d| d.child(button("take", format!("Bring in {n}"), k).on_click(cx.listener(|t, _, _, cx| t.take_chats(cx))))).child(button("no-take", "Cancel", k).on_click(cx.listener(|t, _, _, cx| {
+                div().flex_none().p_3().flex().gap_3().items_center().border_b_2().border_color(k.ink).bg(k.sheet).child(div().flex_1().min_w_0().child(format!("{} conversations in this export. {}", v.len(), match &self.v.mood.sort {
+                    Some(w) => format!("Read {} of {}, {} left. It carries on if you leave.", w.done, w.total, w.left()),
+                    None if self.v.mood.sorted => "The ones about your own life are ticked; look them over.".into(),
+                    None => "Tick what belongs in the Vault, or let this Mac find the ones about your life. Type in Find to narrow it down.".into(),
+                }))).when(self.v.mood.sort.is_some(), |d| d.child(button("sort-stop", "Stop", k).on_click(cx.listener(|t, _, _, _| t.stop_sort())))).when(self.v.mood.sort.is_none() && !self.v.mood.sorted, |d| d.child(button("sort", "Tick the personal ones", k).on_click(cx.listener(|t, _, _, cx| t.sort_export(cx))))).when(n > 0 && self.v.mood.sort.is_none(), |d| d.child(button("take", format!("Bring in {n}"), k).on_click(cx.listener(|t, _, _, cx| t.take_chats(cx))))).child(button("no-take", "Cancel", k).on_click(cx.listener(|t, _, _, cx| {
+                    t.stop_sort();
                     t.v.picks = None;
                     cx.notify()
                 }))),
             )
-            .child(div().id("picks").flex_1().min_h_0().overflow_y_scroll().children(rows))
+            .child(rows.flex_1().min_h_0())
             .into_any_element()
     }
 }

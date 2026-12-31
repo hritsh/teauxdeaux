@@ -115,7 +115,7 @@ pub fn added(post: &str, text: &str) -> String {
 /// Bring conversations in, or bring ones already here up to date.
 pub fn import(safe: &Safe, s: &mut Store, mut convos: Vec<Convo>) -> Result<usize> {
     let all = safe.all(s)?;
-    let posts: Vec<(String, HashSet<u64>)> = all.iter().filter(|e| e.kind == "post").map(|e| (e.id.clone(), runs(&e.body))).collect();
+    let posts: Vec<(String, HashSet<u64>)> = all.iter().filter(|e| e.kind == "post" && e.from != "ChatGPT").map(|e| (e.id.clone(), runs(&e.body))).collect();
     // Who said each thing first, so a branch does not repeat what it began with.
     let mut first: HashMap<(bool, i64, String), (String, String)> = HashMap::new();
     let coming: HashSet<String> = convos.iter().map(|c| format!("chat-{}", c.id)).collect();
