@@ -25,7 +25,7 @@ pub struct Note {
     pub reading: bool,
     pub private: bool,
     pub links: Vec<String>,
-    vim: Vim,
+    pub vim: Vim,
     /// Where a visual selection's moving end is.
     at: usize,
     /// The reading view's Markdown, made when it is needed.
@@ -63,9 +63,11 @@ pub struct Files {
     /// Waiting for Touch ID to open this.
     pub want: Option<String>,
     pub pop: Option<Pop>,
+    /// Made just now and not named yet.
+    pub nameless: Option<String>,
 }
 
-fn styles(text: &str, k: Ink) -> Vec<TextDecoration> {
+pub fn styles(text: &str, k: Ink) -> Vec<TextDecoration> {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?P<code>`[^`\n]+`)|(?P<link>!?\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\([^)\n]+\)|https?://[^\s<>)\]]+)|(?P<bold>\*\*[^*\n]+\*\*|__[^_\n]+__)|(?P<mark>==[^=\n]+==)|(?P<strike>~~[^~\n]+~~)|(?P<it>\*[^*\s][^*\n]*\*|\b_[^_\s][^_\n]*_\b)|(?P<tag>(?:^|\s)#[A-Za-z][\w/-]*)").unwrap()
     });
@@ -265,7 +267,8 @@ impl Tdx {
             InputEvent::Change => t.note_changed(ed.clone(), window, cx),
             InputEvent::Blur => {
                 t.n.pop = None;
-                t.save_note(window, cx)
+                t.save_note(window, cx);
+                t.name_it(true, window, cx)
             }
             _ => {}
         })
@@ -434,7 +437,11 @@ impl Tdx {
         if self.n.note.as_ref().is_some_and(|n| n.dirty) && !was {
             cx.spawn_in(window, async move |t, cx| {
                 cx.background_executor().timer(Duration::from_millis(800)).await;
-                t.update_in(cx, |t, w, cx| t.save_tabs(w, cx)).ok();
+                t.update_in(cx, |t, w, cx| {
+                    t.save_tabs(w, cx);
+                    t.name_it(false, w, cx)
+                })
+                .ok();
             })
             .detach();
         }
@@ -484,7 +491,11 @@ impl Tdx {
                     } else {
                         cx.spawn_in(window, async move |t, cx| {
                             cx.background_executor().timer(Duration::from_millis(800)).await;
-                            t.update_in(cx, |t, w, cx| t.save_tabs(w, cx)).ok();
+                            t.update_in(cx, |t, w, cx| {
+                    t.save_tabs(w, cx);
+                    t.name_it(false, w, cx)
+                })
+                .ok();
                         })
                         .detach();
                     }
@@ -570,15 +581,32 @@ impl Tdx {
             Ok(_) => {
                 self.added(&p);
                 self.open_file(&p, window, cx);
-                if let Some(n) = &mut self.n.note {
-                    n.vim.mode = Mode::Insert;
-                }
+                // Straight to the page; its first line becomes its name.
                 if name.is_empty() || name == "Untitled" {
-                    self.begin(Edit::File(p), "", window, cx);
+                    self.n.nameless = Some(p);
                 }
+                if let Some(n) = &mut self.n.note {
+                    n.reading = false;
+                }
+                self.start_typing(window, cx);
             }
             Err(e) => self.say(e.to_string(), cx),
         }
+    }
+
+    /// Name a new note after its first line, once that is written. `whole`: it is as written
+    /// as it will be for now.
+    fn name_it(&mut self, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.n.nameless.clone() else { return };
+        // Being named by hand, or gone from in front: hands off.
+        if self.edit.is_some() || self.n.note.as_ref().is_none_or(|n| n.path != p || n.unsaved()) {
+            return;
+        }
+        let text = self.n.note.as_ref().map(|n| n.ed.read(cx).value().to_string()).unwrap_or_default();
+        let (Some(name), Some(v)) = (crate::compose::first_line(&text, whole), self.vault.clone()) else { return };
+        self.n.nameless = None;
+        let to = v.fresh(p.rsplit_once('/').map_or("", |d| d.0), &name, "md");
+        self.put_file(&p, &to, window, cx);
     }
 
     /// Known at once, without waiting for the vault to be read again.
@@ -1302,6 +1330,7 @@ impl Tdx {
                 .into_any_element()
         } else {
             let ed = n.ed.clone();
+            let private = n.path.starts_with(SEALED);
             let paste = me.clone();
             div()
                 .size_full()
@@ -1316,9 +1345,13 @@ impl Tdx {
                         t.block(cx);
                     }
                 }))
+                .bg(k.desk)
                 .child(
-                    div().w_full().max_w(px(820.)).h_full().px_4().pt_2().text_size(px(14.5)).line_height(px(23.)).font_family("Menlo").child(
-                        Editor::new(&ed).appearance(false).bordered(false).h(relative(1.)).on_paste(move |c, w, cx| paste.update(cx, |t, cx| t.note_paste(c, w, cx)).unwrap_or(false)),
+                    // A sheet of paper on the desk. What is private is prose, so it gets a prose letter.
+                    div().w_full().max_w(px(820.)).h_full().flex().flex_col().bg(k.sheet).border_x_1().border_color(k.edge).child(crate::compose::ruler(k, 28.)).child(
+                        div().flex_1().min_h_0().px_4().pt_2().line_height(px(23.)).child(
+                            Editor::new(&ed).font_family(if private { ".SystemUIFont" } else { "Menlo" }).text_size(px(if private { 15.5 } else { 14.5 })).appearance(false).bordered(false).h(relative(1.)).on_paste(move |c, w, cx| paste.update(cx, |t, cx| t.note_paste(c, w, cx)).unwrap_or(false)),
+                        ),
                     ),
                 )
                 .into_any_element()
@@ -1330,6 +1363,10 @@ impl Tdx {
                 div().id(("h", i)).pl(px(10. + (deep - 1) as f32 * 10.)).pr_2().py(px(3.)).text_size(px(12.5)).when(deep > 2, |d| d.text_color(k.soft)).cursor_pointer().hover(|d| d.bg(k.hover)).child(div().truncate().child(name)).on_click(cx.listener(move |t, _, w, cx| t.jump(i, at, w, cx)))
             }))
         });
+        let me = cx.weak_entity();
+        let bar = (!n.reading).then(|| crate::compose::bar(k, false, move |what, w, cx| {
+            me.update(cx, |t, cx| t.format(what, w, cx)).ok();
+        }));
         let foot = (!n.links.is_empty() && n.page.is_none()).then(|| {
             div().flex_none().px_4().py(px(6.)).flex().flex_wrap().gap_2().items_center().border_t_1().border_color(k.rule).bg(k.panel).child(pix("link", 16.)).child(chicago("Linked from")).children(n.links.iter().take(12).map(|l| {
                 let p = l.clone();
@@ -1355,7 +1392,7 @@ impl Tdx {
                 .child(b("mine", "Keep this one").on_click(cx.listener(|t, _, w, cx| t.settle_clash(true, w, cx))))
                 .child(b("theirs", "Take the other").on_click(cx.listener(|t, _, w, cx| t.settle_clash(false, w, cx))))
         });
-        div().size_full().flex().flex_col().bg(k.paper).child(head).children(clash).child(div().flex_1().min_h_0().w_full().flex().child(div().flex_1().min_w_0().h_full().child(body)).children(map)).children(foot).children(self.link_list(k, cx)).into_any_element()
+        div().size_full().flex().flex_col().bg(k.paper).child(head).children(clash).children(bar).child(div().flex_1().min_h_0().w_full().flex().child(div().flex_1().min_w_0().h_full().child(body)).children(map)).children(foot).children(self.link_list(k, cx)).into_any_element()
     }
 
     fn note_head(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {

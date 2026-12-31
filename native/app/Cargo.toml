@@ -22,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 regex = "1"
 image = { version = "0.25", default-features = false }
 objc2 = "0.6"
+raw-window-handle = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSHapticFeedback"] }
 
 [features]

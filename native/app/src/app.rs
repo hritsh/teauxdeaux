@@ -261,7 +261,11 @@ pub struct Tdx {
     pub seg: String,
     /// The open file on the shelf, ready to draw. `None` while it is locked.
     pub leaf: Option<(String, Option<String>)>,
+    /// The last little window deleted, for ⌘Z in the next one. In memory only.
+    pub shredded: std::rc::Rc<std::cell::RefCell<Option<String>>>,
     pub v: crate::locker::Locker,
+    /// The little windows open now.
+    pub stickies: Vec<(String, AnyWindowHandle, WeakEntity<crate::compose::Sticky>)>,
     pub doc_raw: Option<String>,
     pub pi: Pi,
     pub pi_input: Entity<TextareaState>,
@@ -330,9 +334,11 @@ impl Tdx {
 
         let (tx, rx) = async_channel::unbounded();
         let (pi_out, pi_rx) = async_channel::unbounded();
-        cx.spawn_in(window, async move |t, cx| {
+        // By name: gpui's idea of "its window" is whichever last drew something of it.
+        let home = window.window_handle();
+        cx.spawn(async move |t, cx| {
             while let Ok(m) = rx.recv().await {
-                if t.update_in(cx, |t, w, cx| t.message(m, w, cx)).is_err() {
+                if home.update(cx, |_, w, cx| t.update(cx, |t, cx| t.message(m, w, cx))).is_err() {
                     break;
                 }
             }
@@ -365,8 +371,12 @@ impl Tdx {
         cx.bind_keys(keys::bindings(&own, &Own::new()));
 
         // Before any shortcut: recording a new one, the sweep's letters, vim.
-        let me = cx.entity().downgrade();
+        let (me, mine) = (cx.entity().downgrade(), window.window_handle());
         cx.intercept_keystrokes(move |e, window, cx| {
+            // The little windows have keys of their own.
+            if window.window_handle() != mine {
+                return;
+            }
             let k = e.keystroke.clone();
             if me.update(cx, |t, cx| t.first_key(&k, window, cx)).unwrap_or(false) {
                 cx.stop_propagation();
@@ -435,7 +445,7 @@ impl Tdx {
             scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, bump: Default::default(), own,
             events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
-            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
+            body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), stickies: vec![], shredded: Default::default(), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
         t.cur.item = t.list(DAY, &t.today).first().cloned();
@@ -446,6 +456,7 @@ impl Tdx {
         t.look(cx);
         t.label();
         t.minute(cx);
+        t.old_stickies(cx);
         if t.lay.agent {
             t.wake_mind(cx);
         }
@@ -659,6 +670,7 @@ impl Tdx {
                 self.pull_pad(window, cx);
                 match m.split_once(' ').unwrap_or((&m, "")) {
                     ("sync", _) => self.sync(),
+                    ("sticky", _) => self.sticky(cx),
                     ("open", id) if self.b.items.contains_key(id) => {
                         cx.activate(true);
                         window.activate_window();

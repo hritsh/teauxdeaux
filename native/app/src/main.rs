@@ -3,6 +3,7 @@ mod app;
 mod board;
 mod brain;
 mod canvas;
+mod compose;
 mod docks;
 mod docview;
 mod keys;

@@ -48,6 +48,7 @@ To drive the window from a script, with made-up data:
 - **An item is not its position.** Where a task sits (day, list, free spot, span) is a separate row, so TickTick or a category never moves your layout.
 - **Sync** sends changed fields and the newest wins per field. The Mac holds one request open and the hub answers when something changes, so there is no polling. Deletes are flags, which is also how undo works.
 - The sidebar's tree of notes and its keys are in `app/src/tree.rs`. Notes keeps its own open or shut (`lay.side_notes`).
+- **The little window** (⌥⇧N, set in Raymarch, which runs `tdx sticky`) is `app/src/compose.rs`, with the buttons above every note. Unsent text waits in `stickies.json` in the data folder, readable by you only but not encrypted.
 - **Notes** open in tabs and split panes (`app/src/tabs.rs`). A canvas is a file like any other.
 - **Notes are never overwritten blindly.** If a file changed elsewhere, changes in different places are merged; in the same place, both are kept and you choose.
 - **Days are plain dates**, so nothing shifts between time zones.
@@ -73,7 +74,7 @@ Some free models keep what they are sent. The panel warns when one is picked.
 - **Chats**: ChatGPT, Settings, Data controls, Export. Pick the zip under Chats and choose which conversations to keep, forks included. Delete the zip afterwards.
 - **Filling in the blog**: "Fill in from ChatGPT" lists the personal things you told it and never posted. The ones you tick become posts on the day you wrote them, here only, to edit or copy.
 - **Mood**: a graph of how your posts and chats felt, month by month. Apple's model on this Mac judges each one (`core/src/mood.rs`, `helper/main.swift`); no text leaves the Mac and the results are encrypted too. A day counts once however much was written.
-- **Notes**: private notes. "Move this note into the Vault" encrypts an existing one and removes the readable copy.
+- **Notes**: private notes. ⌘⇧↵ in the little window puts one here even while it is locked: it is sealed with a public key and only opening the Vault can read it. "Move this note into the Vault" encrypts an existing one and removes the readable copy.
 - Add to any post later; passages from chats that belong to a post are linked both ways.
 
 ## Views made from Markdown

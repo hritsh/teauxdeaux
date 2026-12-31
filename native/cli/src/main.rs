@@ -15,6 +15,7 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
       --source <name> --id <retry-id> --pieces <json>
   now                        what to do now (and the running timer)
   go [task]                  bring the app up, on one item if named
+  sticky                     a little window for a new note, in the space you are in
   running                    just the title on the timer, or nothing
   list [today|tomorrow|week|late|inbox|important|doing|ideas|research|docs|all|<date>|<list>]
   find <words>               search task titles and notes
@@ -292,6 +293,18 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
                 }
                 if n == 0 {
                     std::process::Command::new("/usr/bin/open").args(["-b", "com.hritish.bedroq"]).status().ok();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            bail!("the app did not open")
+        }
+        "sticky" => {
+            for n in 0..40 {
+                if poke::tell_app("sticky") {
+                    return Ok(Value::Null);
+                }
+                if n == 0 {
+                    std::process::Command::new("/usr/bin/open").args(["-g", "-b", "com.hritish.bedroq"]).status().ok();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }

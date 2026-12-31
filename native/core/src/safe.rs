@@ -10,11 +10,16 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::{Aead, Payload}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 /// Rows in the `pref` table, which already syncs.
 const LOCK: &str = "safe-lock";
 const ROW: &str = "safe:";
+/// The letterbox: the key anyone may lock with, and what has been put through.
+const SLOT: &str = "safe-slot";
+const DROP: &str = "drop:";
 /// 64 MB and three passes: about a fifth of a second here, and dear for anyone guessing.
 const COST: (u32, u32) = (64 * 1024, 3);
 
@@ -150,6 +155,38 @@ impl Safe {
         s.batch("", |s| s.write("pref", &row, &[("value", json!(v)), ("deleted_at", Value::Null)]))
     }
 
+    /// The letterbox's own key comes out of the Vault's, so there is nothing more to keep.
+    fn inside(&self) -> StaticSecret {
+        StaticSecret::from(<[u8; 32]>::from(Sha256::new().chain_update(b"bedroq letterbox").chain_update(self.key.as_ref()).finalize()))
+    }
+
+    /// Cut the slot, so things can be put in while it is locked.
+    pub fn slot(&self, s: &mut Store) -> Result<()> {
+        let v = json!(B64.encode(PublicKey::from(&self.inside()).as_bytes()));
+        if s.get("pref", SLOT, "value")? != v {
+            s.batch("", |s| s.write("pref", SLOT, &[("value", v)]))?;
+        }
+        Ok(())
+    }
+
+    /// Take in what was put through the slot. Each is only cleared once it is safely inside.
+    pub fn collect(&self, s: &mut Store) -> Result<usize> {
+        let waiting: Vec<(String, String)> = s.conn.prepare("SELECT id,value FROM pref WHERE id>='drop:' AND id<'drop;' AND value IS NOT NULL AND deleted_at IS NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let mut n = 0;
+        for (row, v) in waiting {
+            // One that will not open is left alone rather than lost, and does not block the rest.
+            let Some(e) = v.split_once('.').and_then(|(p, b)| {
+                let p: [u8; 32] = B64.decode(p).ok()?.try_into().ok()?;
+                let k = shared(&self.inside(), &PublicKey::from(p), &p);
+                serde_json::from_slice::<Entry>(&unseal(&k, &row, b).ok()?).ok()
+            }) else { continue };
+            self.put(s, &e)?;
+            s.batch("", |s| s.write("pref", &row, &[("value", Value::Null), ("deleted_at", json!(now_ms()))]))?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
     /// Everything but the pictures.
     pub fn all(&self, s: &Store) -> Result<Vec<Entry>> {
         let mut v = vec![];
@@ -184,6 +221,22 @@ impl Safe {
         let row = format!("{ROW}{id}");
         unseal(&self.key, &row, s.get("pref", &row, "value")?.as_str().context("that picture is gone")?)
     }
+}
+
+fn shared(mine: &StaticSecret, theirs: &PublicKey, once: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(Sha256::new().chain_update(b"bedroq drop").chain_update(once).chain_update(mine.diffie_hellman(theirs).as_bytes()).finalize().into())
+}
+
+/// Put something in a locked Vault. Nobody can take it out again without the Vault's key, this
+/// app included.
+pub fn drop_in(s: &mut Store, e: &Entry) -> Result<()> {
+    let to = s.get("pref", SLOT, "value")?;
+    let to: [u8; 32] = to.as_str().and_then(|v| B64.decode(v).ok()?.try_into().ok()).context("open the Vault once first (⌘⇧V), so it can take things in while it is locked")?;
+    let mine = StaticSecret::from(dice::<32>()?);
+    let once = PublicKey::from(&mine).to_bytes();
+    let row = format!("{DROP}{}", e.id);
+    let v = format!("{}.{}", B64.encode(once), seal(&shared(&mine, &PublicKey::from(to), &once), &row, &Zeroizing::new(serde_json::to_vec(e)?))?);
+    s.batch("", |s| s.write("pref", &row, &[("value", json!(v))]))
 }
 
 fn rows(s: &Store) -> Result<Vec<(String, String)>> {
@@ -244,6 +297,24 @@ mod tests {
         assert!(Safe::with_password(&s, "correct horse").is_err() && Safe::with_password(&s, "a new password").is_ok());
         a.delete(&mut s, &e.id).unwrap();
         assert!(a.all(&s).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_locked_vault_takes_things_in_and_gives_nothing_out() {
+        let mut s = Store::memory().unwrap();
+        let e = Entry { body: "written in the dark".into(), ..Entry::new("note") };
+        assert!(drop_in(&mut s, &e).unwrap_err().to_string().contains("once first"));
+        let a = Safe::create(&mut s, "correct horse").unwrap();
+        a.slot(&mut s).unwrap();
+        drop_in(&mut s, &e).unwrap();
+        s.batch("", |s| s.write("pref", "drop:junk", &[("value", json!("not.a box"))])).unwrap();
+        let raw: Vec<String> = s.conn.prepare("SELECT coalesce(value,'') FROM pref").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(!raw.concat().contains("dark"));
+        // A new password is still the same Vault.
+        a.set_password(&mut s, "a new password").unwrap();
+        let b = Safe::with_password(&s, "a new password").unwrap();
+        assert_eq!((b.collect(&mut s).unwrap(), b.collect(&mut s).unwrap()), (1, 0));
+        assert_eq!(b.all(&s).unwrap(), [e]);
     }
 
     #[test]

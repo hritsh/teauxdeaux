@@ -85,3 +85,15 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 55 | In Notes, the notes come first in the sidebar, easy to move to and from | done | sidebar opens with notes on top; moved, opened, folded, trashed and made notes by keys, in a folder of 45; light and dark |
 | 56 | Fuzzy search for notes on ⌘K | done | initials, swapped letters and words inside notes all found; ⌘K again searches everything |
 | 57 | Resize any card on the board, comically, like Samsung's Good Lock | done | corners pulled in the board, inbox and over several days, by keys and undone; sizes seen in Kanban; random pulling. Not felt with a real trackpad |
+
+## 31 Dec 2026
+| # | Asked | State | Checked by |
+|---|---|---|---|
+| 58 | Bring in the real ChatGPT export | partly | its shape was checked by counting (890 chats, nothing read), and a made-up export as big went all the way through. The real one needs a finger on the sensor |
+| 59 | How do I get to Tumblr | done | ⌘⇧V. 186 posts are already in |
+| 60 | Fill in the blog from what was told to ChatGPT | done | ticked, added on the right days, edited, opened the chat; made-up data. Stays in the Vault: posting to Tumblr itself was not built, it is a separate yes |
+| 61 | A mood graph over the years | done | 28 of 30 made-up passages judged sensibly; drawn from a made-up export of 890 chats. Not seen with the real words |
+| 62 | A TextEdit-like place to write a new note, Pebble themed, like the retro TextEdit window | done | ruled title bar, buttons and ruler seen in the little window, in Notes and in the Vault; light and dark |
+| 63 | ⌥⇧N: a little window in the current space, pinned like a sticky note, see-through | built | opened, put away, brought back, pinned, faded, kept over a restart in a test copy. Other spaces and full-screen apps need a human |
+| 64 | ⌘↵ sends it to notes, ⌘⇧↵ to the Vault | done | the note's file appeared; with the Vault locked, nothing readable was stored and it was there on opening |
+| 65 | Pebble animations for sending, archiving and deleting, very quick | done | every frame looked at slowed down; plays in 0.2 s |

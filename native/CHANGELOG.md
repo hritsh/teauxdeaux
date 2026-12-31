@@ -1,5 +1,27 @@
 # What changed
 
+## 3.5, 31 December 2026
+
+### A little window for writing, wherever you are
+![The little window, and one pinned; made-up notes](docs/shots/sticky.webp)
+
+- **⌥⇧N opens a small TextEdit-like window in the space you are in.** The app you were in stays in front. ⌥⇧N again, or Esc, puts it away, and what you wrote is there next time.
+- ⌘↵ saves it to your notes, named by its first line. **⌘⇧↵ locks it in the Vault**, under Notes, even while the Vault is shut. Open the Vault once in this version first. ⌘⇧⌫ deletes it; ⌘Z in an empty one brings it back until bedroq quits.
+- The pin, or ⌘P, keeps it on top of everything in every space, like a sticky note. The slider beside it makes the paper see-through; the words stay solid. Pinned ones come back after a restart.
+- Saving, locking away and deleting each have a short Pebble animation: it flies off, drops into a strongbox, or goes through a shredder. A fifth of a second.
+- **Writing a note in bedroq has the same buttons and ruler**: title, bold, lists, checkboxes and so on. A new note starts empty with the cursor in it, and its first line becomes its name.
+
+### How it felt, over the years
+![The Mood page, with made-up chats](docs/shots/mood.webp)
+
+- **The Vault has a Mood page.** Every post, and everything personal you told ChatGPT, is read by the model built into this Mac and drawn month by month. Nothing is sent anywhere. Click a month for its days and what you wrote, and click one of those to read it.
+- Blog and ChatGPT can be looked at apart, which matters: people write differently in each.
+- **Bringing in a ChatGPT export: "Tick the personal ones"** goes through all of it and ticks the chats about your own life, so you don't have to. It carries on if you leave the Vault.
+- **Fill in the blog from ChatGPT.** Under Blog, it lists what you told ChatGPT and never posted. Tick some and they become posts on the day you wrote them. Edit them, copy them, or jump to the chat they came from. Nothing goes to Tumblr.
+- Fixed: the Cancel button ran off the edge in the list of conversations.
+- Fixed: a very big import could have been too much for one sync. It goes up in pieces now.
+- Fixed: buttons in the Vault could go blank under a still mouse.
+
 ## 3.4, 30 December 2026
 
 ### Cards as big as you like

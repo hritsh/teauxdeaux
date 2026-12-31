@@ -217,6 +217,11 @@ impl Tdx {
     }
 
     fn opened(&mut self, s: Safe, cx: &mut Context<Self>) {
+        // What was dropped in while it was locked, and the slot for next time.
+        let came = s.slot(&mut self.store).and_then(|_| s.collect(&mut self.store)).unwrap_or(0);
+        if came > 0 {
+            self.say(format!("{came} waiting outside {} now in Notes", if came == 1 { "is" } else { "are" }), cx);
+        }
         self.v.safe = Some(s);
         self.v.note.clear();
         self.v.veil = false;
@@ -268,7 +273,8 @@ impl Tdx {
 
     /// Other Macs' changes arrive with the ordinary sync.
     pub fn vault_synced(&mut self, cx: &mut Context<Self>) {
-        if self.v.open() {
+        if let Some(s) = &self.v.safe {
+            s.collect(&mut self.store).ok();
             self.reopen(cx).ok();
         }
     }
