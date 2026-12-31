@@ -374,6 +374,43 @@ fn place(window: &Window, pin: bool) {
             }
         }
         let _: () = msg_send![w, orderFrontRegardless];
+        if !pin && !stay_here(w) {
+            // In every space is better than in the wrong one.
+            let _: () = msg_send![w, setCollectionBehavior: 257usize];
+        }
+    }
+}
+
+/// Put a window in the space on screen. An app assigned to a desktop in the Dock has all its
+/// windows sent there, and AppKit has no way around it; the window server does. False if the
+/// window is not in that space afterwards.
+///
+/// # Safety
+/// `w` is a live NSWindow, on the main thread.
+unsafe fn stay_here(w: *mut objc2::runtime::AnyObject) -> bool {
+    use objc2::{class, msg_send, runtime::{AnyObject, Bool}};
+    use std::ffi::{c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn dlsym(from: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    // SAFETY: looked up by name, so a macOS without them only means false. -2 is RTLD_DEFAULT.
+    unsafe {
+        let find = |n: &std::ffi::CStr| Some(dlsym(-2isize as *mut c_void, n.as_ptr())).filter(|p| !p.is_null());
+        let (Some(cid), Some(now), Some(put), Some(which)) = (find(c"CGSMainConnectionID"), find(c"CGSGetActiveSpace"), find(c"CGSMoveWindowsToManagedSpace"), find(c"CGSCopySpacesForWindows")) else { return false };
+        let cid = std::mem::transmute::<*mut c_void, extern "C" fn() -> c_int>(cid)();
+        let space = std::mem::transmute::<*mut c_void, extern "C" fn(c_int) -> u64>(now)(cid);
+        let id: isize = msg_send![w, windowNumber];
+        let id: *mut AnyObject = msg_send![class!(NSNumber), numberWithInteger: id];
+        let ids: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: id];
+        std::mem::transmute::<*mut c_void, extern "C" fn(c_int, *mut AnyObject, u64)>(put)(cid, ids, space);
+        let got = std::mem::transmute::<*mut c_void, extern "C" fn(c_int, c_int, *mut AnyObject) -> *mut AnyObject>(which)(cid, 7, ids);
+        if got.is_null() {
+            return false;
+        }
+        let space: *mut AnyObject = msg_send![class!(NSNumber), numberWithUnsignedLongLong: space];
+        let there: Bool = msg_send![got, containsObject: space];
+        let _: () = msg_send![got, release];
+        there.as_bool()
     }
 }
 
@@ -436,6 +473,8 @@ fn let_go(window: &Window) {
     // SAFETY: as in `place`.
     unsafe {
         let _: () = msg_send![w, setIgnoresMouseEvents: true];
+        // Or it would play out in another space.
+        let _: () = msg_send![w, setCollectionBehavior: 257usize];
         let _: () = msg_send![w, orderOut: std::ptr::null_mut::<AnyObject>()];
         let _: () = msg_send![w, orderFrontRegardless];
     }

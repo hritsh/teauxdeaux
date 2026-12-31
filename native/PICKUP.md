@@ -7,7 +7,7 @@ Rows marked `partly` or `built` in `REQUESTS.md`. Most need a hand on the Mac: â
 
 **Traps**
 - The mood model is asked for words, never numbers: asked for 1 to 9 it gave the darkest passages a 9. Change `asks` in `helper/main.swift` only with a fresh test on made-up passages.
-- A second window must never read `Tdx` while drawing (`app/src/compose.rs`): gpui then takes it for the main window, and closing it leaves the app deaf.
+- A second window must never read `Tdx` while drawing (`app/src/compose.rs`): gpui then takes it for the main window, and closing it leaves the app deaf. bedroq is assigned to a desktop in the Dock, which drags every window there: `stay_here` moves the note back.
 - A card's size is `item.size`, a height in points; `app/src/size.rs` fits what is in it. Floating cards use the placement's `w` and `h`.
 - A new scrolling list needs `track_scroll(&self.track(key, selected))`, or the selection walks out of sight.
 - `self.n` holds the tab in use; the others wait in `n.grid`. Change the grid only through `regrid` in `app/src/tabs.rs`.
