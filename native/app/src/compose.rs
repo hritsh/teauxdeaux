@@ -1,5 +1,5 @@
 //! Writing a note. The bar of buttons above every note being written, and the little window
-//! ⌥⇧N opens in whatever space you are in: a panel that takes the keys without bringing the
+//! ⌃⌥N opens in whatever space you are in: a panel that takes the keys without bringing the
 //! app forward, so the app you were in stays the one in front. Pinned, it lies on top of
 //! everything in every space; ⌘↵ files it as a note.
 
@@ -222,7 +222,7 @@ impl Tdx {
 
     // ---- the little window ---------------------------------------------------------------------
 
-    /// ⌥⇧N. Shows it here, or puts it away if it is what you are typing in.
+    /// ⌃⌥N. Shows it here, or puts it away if it is what you are typing in.
     pub fn sticky(&mut self, cx: &mut Context<Self>) {
         self.stickies.retain(|s| s.2.upgrade().is_some_and(|s| !s.read(cx).gone) && s.1.update(cx, |_, _, _| ()).is_ok());
         let loose = self.stickies.iter().find(|s| s.2.upgrade().is_some_and(|s| !s.read(cx).d.pin)).cloned();

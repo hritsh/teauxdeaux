@@ -5,7 +5,7 @@
 ### A little window for writing, wherever you are
 ![The little window, and one pinned; made-up notes](docs/shots/sticky.webp)
 
-- **⌥⇧N opens a small TextEdit-like window in the space you are in.** The app you were in stays in front. ⌥⇧N again, or Esc, puts it away, and what you wrote is there next time.
+- **⌃⌥N opens a small TextEdit-like window in the space you are in.** The app you were in stays in front. ⌃⌥N again, or Esc, puts it away, and what you wrote is there next time.
 - ⌘↵ saves it to your notes, named by its first line. **⌘⇧↵ locks it in the Vault**, under Notes, even while the Vault is shut. Open the Vault once in this version first. ⌘⇧⌫ deletes it; ⌘Z in an empty one brings it back until bedroq quits.
 - The pin, or ⌘P, keeps it on top of everything in every space, like a sticky note. The slider beside it makes the paper see-through; the words stay solid. Pinned ones come back after a restart.
 - Saving, locking away and deleting each have a short Pebble animation: it flies off, drops into a strongbox, or goes through a shredder. A fifth of a second.
