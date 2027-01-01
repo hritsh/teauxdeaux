@@ -19,7 +19,8 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
   go [task]                  bring the app up, on one item if named
   sticky                     a little window for a new note, in the space you are in
   running                    just the title on the timer, or nothing
-  list [today|tomorrow|week|late|inbox|important|doing|ideas|research|docs|all|<date>|<list>]
+  list [today|tomorrow|week|late|soon|space|inbox|important|doing|ideas|research|docs|all|
+        <date>|<list>]       soon is what the Space calls due soon
   find <words>               search task titles and notes
   search <words>             search tasks and the whole vault, by words and meaning
   read <note>                print a note from the vault, by path or name
@@ -32,7 +33,9 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
   flag <task> <urgent|important|both|none>
   tag <task> <list>
   rename <task> <title>      note <task> <text to append>
-  sub <task> <title>         add a subtask
+  sub <task> <title>         add a subtask, with a day if it says one
+  into <task> <other>        snap a task into another as its subtask; out <task> pulls it out
+  space <task> [off]         put a task on the Space, or take it off; list space shows it
   delete <task>
   pad [text]                 print the scratchpad, or append a line
   import <file.md|-|clip>    save a document to read later
@@ -130,8 +133,19 @@ fn row(b: &Board, i: &Item) -> Value {
         "deadline": i.deadline, "urgent": i.urgent, "important": i.important, "stage": b.stage(i, &today()),
         "lists": b.tags(&i.id).iter().map(|l| l.name.clone()).collect::<Vec<_>>(), "late_since": i.overdue_since,
         "focus_minutes": b.focus_ms(&i.id) / 60_000, "has_notes": !i.body.is_empty(),
-        "subtasks": b.children.get(&i.id).map(|k| k.iter().map(|c| json!({"id": c, "title": b.items[c].title, "status": b.items[c].status})).collect::<Vec<_>>()),
+        "heat": hot(i), "space": b.placed(&i.id, SPACE).is_some(), "parent": i.parent_id.as_ref().and_then(|p| b.item(p)).map(|p| p.title.clone()),
+        "subtasks": b.children.get(&i.id).map(|k| k.iter().filter_map(|c| b.item(c)).map(|c| json!({"id": c.id, "kind": c.kind, "title": c.title, "status": c.status, "date": c.due_date, "time": c.due_time, "late_since": c.overdue_since, "heat": hot(c)})).collect::<Vec<_>>()),
     })
+}
+
+/// How pressing it is, in the words the watch and Hermes get: the colours of the Space.
+fn hot(i: &Item) -> &'static str {
+    match heat(i, now_local()).0 { Heat::Late => "late", Heat::Soon => "soon", Heat::Today => "today", Heat::Tomorrow => "tomorrow", Heat::Week => "week", Heat::Far => "later", Heat::None => "none" }
+}
+
+/// A line, and its subtasks under it.
+fn block(b: &Board, i: &Item) -> String {
+    std::iter::once(line(b, i)).chain(b.children.get(&i.id).into_iter().flatten().filter_map(|c| b.item(c)).map(|c| format!("    {}", line(b, c)))).collect::<Vec<_>>().join("\n")
 }
 
 fn line(b: &Board, i: &Item) -> String {
@@ -177,6 +191,17 @@ fn view<'a>(b: &'a Board, what: &str) -> Result<Vec<&'a Item>> {
         "inbox" => on(TRAY, INBOX),
         "important" => on(IMPORTANT, ""),
         "doing" | "next" | "waiting" | "later" => b.column(what, &t),
+        "space" => {
+            let mut v: Vec<&Placement> = b.places.iter().filter(|p| p.ctype == SPACE && b.items[&p.item_id].open()).collect();
+            v.sort_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x)));
+            v.into_iter().map(|p| &b.items[&p.item_id]).collect()
+        }
+        "soon" => {
+            let now = now_local();
+            let mut v: Vec<(Heat, &Item)> = b.items.values().filter(|i| i.is_task() && i.open()).map(|i| (heat(i, now).0, i)).filter(|x| x.0 <= Heat::Tomorrow).collect();
+            v.sort_by_key(|(h, i)| (*h, i.due_date.clone(), i.minute(), i.created_at));
+            v.into_iter().map(|x| x.1).collect()
+        }
         "ideas" => kind("idea"),
         "research" => kind("research"),
         "docs" => kind("doc"),
@@ -354,7 +379,7 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             }
             let b = load(s)?;
             let v = if cmd == "find" { search(&b, &words) } else { view(&b, words.trim())? };
-            if a.json { json!(v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()) } else if v.is_empty() { json!("nothing here") } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+            if a.json { json!(v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()) } else if v.is_empty() { json!("nothing here") } else { json!(v.iter().map(|i| if cmd == "list" { block(&b, i) } else { line(&b, i) }).collect::<Vec<_>>().join("\n")) }
         }
         "search" => {
             if words.trim().is_empty() {
@@ -503,7 +528,24 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
         }
         "sub" => {
             let (id, t) = two(s)?;
-            s.add_child(&id, t.trim())?;
+            s.add_sub(&id, &t)?;
+            show(s, &id)?
+        }
+        "into" => {
+            let (id, t) = two(s)?;
+            let to = resolve(&load(s)?, &t)?;
+            s.nest(&id, &to, usize::MAX)?;
+            show(s, &to)?
+        }
+        "out" => {
+            let id = one(s)?;
+            s.pull_out(&id)?;
+            show(s, &id)?
+        }
+        "space" => {
+            let (q, off) = match words.strip_suffix(" off") { Some(q) => (q.to_string(), true), None => (words.clone(), false) };
+            let id = resolve(&load(s)?, &q)?;
+            if off { s.space_out(&id)? } else { s.space_add(&id)? }
             show(s, &id)?
         }
         "pad" => {

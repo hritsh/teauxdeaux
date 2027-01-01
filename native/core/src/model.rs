@@ -1041,6 +1041,39 @@ impl Store {
         })
     }
 
+    /// A subtask from a line of text: "draft tomorrow" has a day, as it would anywhere else.
+    pub fn add_sub(&mut self, parent: &str, line: &str) -> Result<String> {
+        let p = parse::parse(line, now_local());
+        let title = if p.title.is_empty() { line.trim() } else { p.title.as_str() };
+        if title.is_empty() {
+            bail!("a subtask needs a title");
+        }
+        self.batch("add subtask", |s| {
+            let id = s.add_child(parent, title)?;
+            if let Some(d) = p.date.filter(|_| !p.title.is_empty()) {
+                s.schedule(&id, Some(&d.to_string()), p.time.as_deref(), p.daypart.as_deref())?;
+            }
+            Ok(id)
+        })
+    }
+
+    /// Put something on the Space from outside the app: in the first gap, reading from the top
+    /// left card. Heights are only known while drawing, so they are guessed, a little high.
+    pub fn space_add(&mut self, item: &str) -> Result<()> {
+        let b = Board::load(self)?;
+        if b.placed(item, SPACE).is_some() {
+            return Ok(());
+        }
+        let tall = |id: &str| 76. + b.children.get(id).map_or(0, Vec::len) as f64 * 38.;
+        let taken: Vec<[f64; 4]> = b.places.iter().filter(|p| p.ctype == SPACE).map(|p| [p.x, p.y, p.w, tall(&p.item_id) * p.h]).collect();
+        let (x0, y0) = taken.iter().fold((f64::MAX, f64::MAX), |m, t| (m.0.min(t[0]), m.1.min(t[1])));
+        let (x0, y0) = if taken.is_empty() { (40., 40.) } else { (x0, y0) };
+        let (w, h) = (230., tall(item));
+        let clear = |x: f64, y: f64| taken.iter().all(|t| x + w + 12. <= t[0] || t[0] + t[2] + 12. <= x || y + h + 12. <= t[1] || t[1] + t[3] + 12. <= y);
+        let at = (0..200).flat_map(|r| (0..4).map(move |c| (x0 + c as f64 * 246., y0 + r as f64 * 40.))).find(|p| clear(p.0, p.1)).unwrap_or((x0, y0));
+        self.space_put(item, false, (at.0, at.1, w, 1.))
+    }
+
     /// Snap a task into another as its subtask, at place `at` of them. It leaves the page and the
     /// inbox, since it is inside now; its day and lists it keeps. Its own subtasks come along
     /// right after it: they stay one level deep.
@@ -1268,6 +1301,23 @@ mod tests {
     fn at(s: &Store, c: &str, id: &str) -> Vec<String> {
         let b = Board::load(s).unwrap();
         b.cards(c, id).iter().map(|p| b.items[&p.item_id].title.clone()).collect()
+    }
+
+    #[test]
+    fn the_space_from_outside() {
+        let mut s = s();
+        let (a, b) = (s.quick_add("one").unwrap(), s.quick_add("two").unwrap());
+        s.space_add(&a).unwrap();
+        s.space_add(&b).unwrap();
+        s.space_add(&b).unwrap();
+        let bd = Board::load(&s).unwrap();
+        let (p, q) = (bd.placed(&a, SPACE).unwrap(), bd.placed(&b, SPACE).unwrap());
+        assert!((p.x, p.y) != (q.x, q.y), "not on top of each other");
+        let k = s.add_sub(&a, "draft tomorrow 5pm").unwrap();
+        let bd = Board::load(&s).unwrap();
+        let k = bd.item(&k).unwrap();
+        assert_eq!((k.title.as_str(), k.due_time.as_deref(), k.parent_id.as_deref()), ("draft", Some("17:00"), Some(a.as_str())));
+        assert!(k.due_date.is_some());
     }
 
     #[test]
