@@ -14,20 +14,22 @@ pub const BOARD: &str = "Moodboard.canvas";
 const FOLDER: &str = "Reels";
 const META: &str = "reels";
 
-/// Save a reel, or change and move one saved before. `to` is inbox, moodboard, note or gone.
+/// Save a reel, or change and move one saved before. `to` is inbox, moodboard, both of
+/// those at once, note or gone.
 pub fn keep(s: &mut Store, id: &str, v: &Value, source: &str, when: Parsed) -> Result<()> {
     if !id.starts_with("reel-") {
         bail!("the id starts with reel-");
     }
-    let to = v["to"].as_str().context("to is inbox, moodboard, note or gone")?;
-    if !["inbox", "moodboard", "note", "gone"].contains(&to) {
-        bail!("to is inbox, moodboard, note or gone");
+    let to = v["to"].as_str().context("to is inbox, moodboard, both, note or gone")?;
+    if !["inbox", "moodboard", "both", "note", "gone"].contains(&to) {
+        bail!("to is inbox, moodboard, both, note or gone");
     }
     s.batch("save reel", |s| {
         if to == "gone" {
             return if s.exists("item", id)? { s.delete(id) } else { Ok(()) };
         }
-        let kind = if to == "inbox" { "task" } else { "note" };
+        let todo = ["inbox", "both"].contains(&to);
+        let kind = if todo { "task" } else { "note" };
         let mut cols = vec![("kind", json!(kind)), ("deleted_at", Value::Null)];
         for (k, f) in [("title", "title"), ("body", "body"), ("url", "source_url"), ("image", "image")] {
             if let Some(t) = v[k].as_str().map(str::trim).filter(|t| !t.is_empty()) {
@@ -41,13 +43,15 @@ pub fn keep(s: &mut Store, id: &str, v: &Value, source: &str, when: Parsed) -> R
         }
         s.edit(id, "", &cols)?;
         let list = match to {
-            "moodboard" => Some(MOOD),
+            "moodboard" | "both" => Some(MOOD),
             "note" => Some(NOTES),
             _ => None,
         };
         // Into the new place first: an item with none falls back into the inbox by itself.
         if let Some(l) = list {
             s.tag(id, l)?;
+        }
+        if !todo {
             s.unplace(id, TRAY, INBOX)?;
             if when.date.is_none() {
                 for p in Board::load(s)?.places.iter().filter(|p| p.item_id == id && p.ctype == DAY) {
@@ -208,6 +212,15 @@ mod tests {
         put(&mut s, "reel-a", "note");
         assert_eq!(places(&s, "reel-a"), [LIST]);
         assert_eq!(Board::load(&s).unwrap().tags("reel-a")[0].name, NOTES);
+        put(&mut s, "reel-a", "both");
+        let mut p = places(&s, "reel-a");
+        p.sort();
+        assert_eq!(p, [LIST, TRAY]);
+        let b = Board::load(&s).unwrap();
+        assert!(b.item("reel-a").unwrap().is_task() && b.tags("reel-a").len() == 1 && b.tags("reel-a")[0].name == MOOD);
+        put(&mut s, "reel-a", "moodboard");
+        assert_eq!(places(&s, "reel-a"), [LIST]);
+        put(&mut s, "reel-a", "both");
         put(&mut s, "reel-a", "gone");
         assert!(Board::load(&s).unwrap().item("reel-a").is_none());
         put(&mut s, "reel-a", "inbox");

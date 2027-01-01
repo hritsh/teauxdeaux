@@ -3,6 +3,7 @@
 ## 3.6, 1 January 2027
 
 - **Reels you send to goysleoop on Instagram end up here.** Things to try, buy or read go to the inbox with the link. Ones to keep become notes in `Reels`. Inspiration goes on a canvas called Moodboard, picture and all. Memes go nowhere.
+- **Hauls go to both**: a task in the inbox to find the sellers, and the pictures on the Moodboard. Ticking off the task leaves the pictures.
 - Move one in bedroq or by answering in the DM, and its note or card follows. A note you have edited is never taken away, and a card you delete stays deleted.
 - On a canvas, a card that is only a named link shows the name. Double-click opens it; rename still edits it.
 - `tdx keep` saves or moves a reel from the terminal.

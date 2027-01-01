@@ -12,7 +12,7 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
   add <text>                 one task: \"call mum tm 4pm #personal !imp\"
   capture [text|-]           split a ramble into tasks, notes and ideas
   keep <reel-id>             save or move a reel: JSON on stdin with to (inbox, moodboard,
-                             note, gone), title, body, url, when, picture (a file)
+                             both, note, gone), title, body, url, when, picture (a file)
   resplit <capture> --pieces J   replace an untouched capture's pieces
       --source <name> --id <retry-id> --pieces <json>
   now                        what to do now (and the running timer)
