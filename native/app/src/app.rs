@@ -466,6 +466,7 @@ impl Tdx {
         if let Some(v) = &t.vault {
             t.n.grid = crate::tabs::Grid::from(&t.lay.tabs, t.lay.tab_at, |p| v.at(p).is_ok_and(|p| p.exists()));
         }
+        t.load_art();
         t.sync();
         t.look(cx);
         t.label();

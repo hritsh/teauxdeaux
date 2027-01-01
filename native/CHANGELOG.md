@@ -1,5 +1,24 @@
 # What changed
 
+## 3.8, 1 January 2027
+
+### The Space: draw, snap, find your way
+![The Space with a group of tasks, an arrow, a ring and the map, all made up](docs/shots/space.webp)
+
+- **Draw.** The bar at the bottom has a pen, lines, arrows, boxes, ovals, words and an eraser, in eight colours and three thicknesses. P takes out the pen; then A, B, T and E are arrow, box, words and eraser, and esc puts it away. An arrow started or ended on a card follows it when it moves.
+- **Snap tasks together**, like Scratch blocks. Drop one card under another and it clicks in as a step; drag it out again to free it. Steps can have their own dates and colours.
+- **A map** in the corner. Click or drag on it to move. M hides it.
+- **Zoom buttons** beside the map: minus, plus, the percentage (click it for 100%), to the middle of everything (.) and see everything (⌘9).
+
+### ⌘+ and ⌘− on one panel
+- They now make only the panel under the pointer bigger or smaller: the inbox, scratchpad, agent, notes, categories or a whole tab. ⌘0 puts it back. On the board they still change the width of a day, and on the Space the page.
+
+### Faster and safer
+- Kanban and Matrix take about half the work with a very long list, the Space a third. Doing nothing still costs nothing.
+- A slow TickTick can no longer hold up syncing.
+- Links in canvases and on the Space only open web, mail and Obsidian addresses, and the data folder can only be read by you.
+- `tdx` knows the Space: `tdx list space`, `tdx list soon`, `tdx space`, `tdx into`, `tdx out`. Hermes and the watch use the same.
+
 ## 3.7.3, 1 January 2027
 
 - **Put a card back from the Space.** Drag it to the right edge, or to the inbox, or point at it and press the arrow in its corner. What is due goes back to the side, the rest to the inbox. ⌘Z undoes it.

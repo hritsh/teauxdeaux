@@ -113,10 +113,10 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 79 | Inbox: newest first, with sort and group by | done | newest, A to Z and category groups seen; the other orders by test. The menu itself was not clicked |
 | 80 | Put cards from the Space back at the side or in the inbox | done | dragged to the edge and to the inbox, the arrow pressed, and undone |
 | 81 | Hide and reorder tabs in Settings, the Vault included | done | hidden, shown, dragged, a hidden one opened from ⌘K, the Vault tab clicked and locked as it should be. The right-click menu and the fingerprint were not tried |
-| 82 | Space: a minimap, jump to the centre, back to the original size, zoom buttons on the page | open | |
-| 83 | Space: cards snap together in groups, like blocks in Scratch | open | |
-| 84 | Space: draw with shapes, lines and colours, like tldraw, with Pebble animations | open | |
-| 85 | ⌘+ and ⌘− on one panel at a time | open | |
-| 86 | Audit: speed, efficiency and security | open | |
+| 82 | Space: a minimap, jump to the centre, back to the original size, zoom buttons on the page | done | map dragged, buttons and keys used |
+| 83 | Space: cards snap together in groups, like blocks in Scratch | done | snapped, reordered, pulled out, undone, also in the three sections |
+| 84 | Space: draw with shapes, lines and colours, like tldraw, with Pebble animations | done | every tool used; still there after a restart |
+| 85 | ⌘+ and ⌘− on one panel at a time | done | inbox, scratchpad, side lists, agent and every tab |
+| 86 | Audit: speed, efficiency and security | done | timed with 35 and 1,519 tasks; what was found is fixed, see 3.8 in the changelog |
 | 87 | Check the connection to Hermes | open | |
 | 88 | bedroq on the watch: works with the Space and the new ways, tidied | open | |
