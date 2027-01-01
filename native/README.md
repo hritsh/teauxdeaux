@@ -2,7 +2,9 @@
 
 Tasks, notes, canvases, calendar, and two agents, in one Mac window. Rust and GPUI, no web view, nothing running when nothing happens. A small hub on the Air syncs it and connects Hermes, the watch and TickTick.
 
-![The board](docs/shots/board.webp)
+![The Space: tasks, notes and pictures anywhere, coloured by how close they are](docs/shots/space.webp)
+
+![The board](docs/shots/parts.webp)
 
 (Every picture here is made-up data.)
 

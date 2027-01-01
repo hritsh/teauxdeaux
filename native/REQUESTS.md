@@ -103,3 +103,9 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 69 | Talk back to it, and get a confirmation in the chat | done | "rename it, set it for next Saturday, and drop the other one" was done and answered |
 | 70 | Put a reel in goysleoop's posting queue, stretched | partly | one is in the drafts as a stretched video. Queueing and a real post were not tried, they are public |
 | 71 | Hauls: the links to the sellers, and the pictures too | done | two real haul reels are in the inbox with their sellers and on the Moodboard; one was sent again and went to both by itself |
+| 72 | A canvas tab, free and messy, for dragging tasks and notes onto | done | the Space, ⌘1. Dragged in from the inbox and the edge, moved, undone |
+| 73 | Cards change colour by due date or time | done | all five seen, in light and dark |
+| 74 | A switch that splits it in three, with cards still free inside | done | a card moved to Doing started its timer, one moved to Done was ticked |
+| 75 | Paste pictures, resize cards in proportion, double-click for a task or note | done | a picture pasted from a test file, not from the real clipboard; dropping a file was not tried |
+| 76 | What is due peeks in from the side; inbox and categories at the side | done | hovered, dragged in, and a card dragged back to the inbox |
+| 77 | Afternoon, evening and night for each day on the board; free cards attach to them | done | cards placed freely, in the list and by keys; lines dragged; also with the parts off |

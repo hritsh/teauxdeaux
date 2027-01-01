@@ -1,5 +1,27 @@
 # What changed
 
+## 3.7, 1 January 2027
+
+### The Space: put things anywhere
+![The Space, with made-up tasks](docs/shots/space.webp)
+
+- **A new first tab, ⌘1: one endless page for tasks, notes and pictures.** The other tabs moved up by one. You can still drag them into another order.
+- **The colour says how close it is**: red is late, orange is within hours, yellow is today, green tomorrow, blue this week. It changes by itself as time passes, and the card says it in words too.
+- **Double-click to write.** ⇥ switches between a task and a note, ↵ saves. "Ring the plumber tomorrow 3pm" still understands the date.
+- **Paste** a picture, a link or text, or drop files on it. One line of text becomes a task, several become a note.
+- **Pull a corner** and the whole card grows, words and all. The right edge only makes it wider.
+- **What is due peeks in from the right.** Point at one to read it, drag it in to work on it. The inbox, what is due and every category are at the left, to drag from and back to.
+- **“To do, Doing, Done” (`V`) splits the page in three.** Cards lie anywhere inside each part, and moving one across really starts or finishes it. They keep their places on the free page.
+- Scroll or drag the paper to move, ⌘scroll or pinch to zoom, ⌘0 to see everything. `v` puts a task on the Space from any tab and takes it off again.
+- They are the same tasks as everywhere else: tick one here and it is ticked on the board.
+
+### Afternoon, evening and night on the board
+![The board with its days in parts](docs/shots/parts.webp)
+
+- **Every day has its own afternoon, evening and night.** Put a card in one, in the list or floating freely, and it belongs to it. Tasks with a time go to the right one by themselves.
+- Drag a line to give a part more room. `K` and `J` carry a task from one part into the next. Settings, General, “Parts of the day” brings whole days back.
+- Moving a task with a set time into another part of the day takes the time off.
+
 ## 3.6, 1 January 2027
 
 - **Reels you send to goysleoop on Instagram end up here.** Things to try, buy or read go to the inbox with the link. Ones to keep become notes in `Reels`. Inspiration goes on a canvas called Moodboard, picture and all. Memes go nowhere.
