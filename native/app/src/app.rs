@@ -1665,7 +1665,18 @@ impl Tdx {
                 self.act(cx, |s| s.edit(id, "rename", &[("title", json!(v))]));
             }
             Edit::Sub(p) => {
-                self.act(cx, |s| s.add_child(p, &v));
+                // "draft tomorrow" has a day, as it would anywhere else.
+                let d = parse::parse(&v, now_local());
+                let title = if d.title.is_empty() { &v } else { &d.title };
+                self.act(cx, |s| {
+                    s.batch("add subtask", |s| {
+                        let id = s.add_child(p, title)?;
+                        if let Some(day) = d.date.filter(|_| !d.title.is_empty()) {
+                            s.schedule(&id, Some(&day.to_string()), d.time.as_deref(), d.daypart.as_deref())?;
+                        }
+                        Ok(())
+                    })
+                });
                 again = Some(e.clone());
             }
             Edit::Add { ctype, cid } => {

@@ -757,7 +757,16 @@ impl Tdx {
                 self.motion.borrow_mut().put(&format!("kid|{}", c.item), o + point(px((at.0 - s.x) * z), px((at.1 - s.y) * z)));
             }
             let was = self.b.children.get(&card).and_then(|v| v.iter().position(|x| *x == c.item));
-            self.act(cx, |s| s.nest(&c.item, &card, n + was.is_some_and(|w| w < n) as usize));
+            // Snapped onto a card in To do, it is not what is being done any more.
+            let rest = self.lay.space_split && [&c.item, &card].map(|i| self.b.item(i).map(|i| self.section(i))) == [Some(1), Some(0)];
+            self.act(cx, |s| {
+                s.batch("snap together", |s| {
+                    if rest {
+                        s.set_stage(&c.item, "next", None)?;
+                    }
+                    s.nest(&c.item, &card, n + was.is_some_and(|w| w < n) as usize)
+                })
+            });
             self.tap(Tap::Land);
             return self.select(SUB, &card, Some(c.item.clone()), cx);
         }
