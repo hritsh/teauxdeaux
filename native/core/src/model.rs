@@ -322,7 +322,7 @@ impl Board {
             kids.sort_by(|x, y| (items[x].created_at, x).cmp(&(items[y].created_at, y)));
         }
         b.places = c
-            .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL ORDER BY ord, id")?
+            .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL ORDER BY ord, CASE WHEN ctype IN ('space','split') THEN created_at END, id")?
             .query_map([], place_row)?
             .collect::<Result<_, _>>()?;
         b.places.retain(|p| items.contains_key(&p.item_id));

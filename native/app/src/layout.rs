@@ -93,6 +93,8 @@ pub struct Layout {
     pub aligned: std::collections::BTreeMap<String, u8>,
     /// The tabs at the top, in order, by name.
     pub bar: Vec<String>,
+    /// The ones without a tab. The Vault has none until asked for.
+    pub bar_off: Vec<String>,
     /// How the inbox is ordered (`order::SORTS`) and what it is grouped by (`order::GROUPS`).
     pub inbox_sort: String,
     pub inbox_group: String,
@@ -145,6 +147,7 @@ impl Default for Layout {
             outline: false,
             aligned: Default::default(),
             bar: vec![],
+            bar_off: vec!["Vault".into()],
             inbox_sort: "new".into(),
             inbox_group: String::new(),
             space: [-40., -40., 1.],

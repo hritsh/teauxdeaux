@@ -113,21 +113,21 @@ impl Tdx {
         }
     }
 
+    /// Bottom card first: the one put down last lies on top.
     fn spots(&self) -> Vec<Spot> {
-        let on = |p: &&Placement| p.ctype == SPACE;
         if !self.lay.space_split {
-            return self.b.places.iter().filter(on).map(|p| Spot { id: p.item_id.clone(), x: p.x as f32, y: p.y as f32, w: p.w as f32, s: p.h as f32 }).collect();
+            return self.b.places.iter().filter(|p| p.ctype == SPACE).map(|p| Spot { id: p.item_id.clone(), x: p.x as f32, y: p.y as f32, w: p.w as f32, s: p.h as f32 }).collect();
         }
         let sec = self.section_w();
         self.b
             .places
             .iter()
-            .filter(on)
-            .filter_map(|p| {
-                let (i, q) = (self.b.item(&p.item_id)?, self.b.placed(&p.item_id, SPLIT)?);
+            .filter(|q| q.ctype == SPLIT && self.b.placed(&q.item_id, SPACE).is_some())
+            .filter_map(|q| {
+                let i = self.b.item(&q.item_id)?;
                 let n = self.section(i) as f32;
                 let w = (q.w as f32).min(sec - 16.);
-                Some(Spot { id: p.item_id.clone(), x: n * sec + (q.x.fract() as f32 * sec).clamp(8., (sec - w - 8.).max(8.)), y: q.y as f32, w, s: q.h as f32 })
+                Some(Spot { id: q.item_id.clone(), x: n * sec + (q.x.fract() as f32 * sec).clamp(8., (sec - w - 8.).max(8.)), y: q.y as f32, w, s: q.h as f32 })
             })
             .collect()
     }
@@ -250,6 +250,30 @@ impl Tdx {
         self.act(cx, |t| t.space_put(id, false, (at.0 as f64, at.1 as f64, w as f64, s as f64)));
     }
 
+    /// Off the page and back where it came from: the side if it is due, else the inbox or its day.
+    fn pop_off(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(i) = self.b.item(id).cloned() else { return };
+        self.act(cx, |s| s.space_out(id));
+        let side = self.lay.space_peek && i.is_task() && i.open() && heat(&i, now_local()).0 <= Heat::Tomorrow;
+        let said = match &i.due_date {
+            _ if side => "Back at the side".to_string(),
+            _ if self.b.placed(id, TRAY).is_some() => "Back in the inbox".into(),
+            Some(d) if i.open() => format!("Off the Space. Still on for {}", short_date(d, &self.today)),
+            _ => "Off the Space".into(),
+        };
+        self.say(said, cx);
+        if self.cur.ctype == SPACE && self.cur.item.as_deref() == Some(id) {
+            self.cur.item = None;
+        }
+        self.tap(Tap::Land);
+    }
+
+    /// The place at the right edge that takes a card back, while one is in the hand.
+    fn back_box(&self) -> Bounds<Pixels> {
+        let f = self.sp.frame.get();
+        Bounds::new(point(f.right() - px(138.), f.top() + px(14.)), size(px(138.), (f.size.height * 0.6).min(px(390.))))
+    }
+
     pub fn space_zoom(&mut self, by: f32, about: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         if self.lay.space_split {
             return;
@@ -313,11 +337,7 @@ impl Tdx {
         if cmd == "space-in" || cmd == "space-out" {
             let Some(id) = self.aimed() else { return true };
             if self.b.placed(&id, SPACE).is_some() {
-                self.act(cx, |s| s.space_out(&id));
-                self.say(if self.b.placed(&id, TRAY).is_some() { "Back in the inbox" } else { "Off the Space" }, cx);
-                if self.cur.ctype == SPACE {
-                    self.cur.item = None;
-                }
+                self.pop_off(&id, cx);
             } else if cmd == "space-in" {
                 self.bring(&id, cx);
                 if self.view != View::Space {
@@ -574,7 +594,7 @@ impl Tdx {
     }
 
     fn hover_space(&mut self, c: &Card, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let over = self.sp.frame.get().contains(&at);
+        let over = self.sp.frame.get().contains(&at) && !(c.ctype == SPACE && self.back_box().contains(&at));
         self.over.set(over);
         if self.drag.is_none() {
             self.drag = Some(Drag { card: c.clone(), land: None });
@@ -595,6 +615,10 @@ impl Tdx {
 
     fn drop_space(&mut self, c: &Card, window: &mut Window, cx: &mut Context<Self>) {
         self.hover_space(c, window.mouse_position(), cx);
+        if c.ctype == SPACE && self.back_box().contains(&window.mouse_position()) {
+            self.drag = None;
+            return self.pop_off(&c.item, cx);
+        }
         let Some(at) = self.sp.hand.take() else { return };
         let (w, s) = self.carried(c);
         let (_, z) = self.lens();
@@ -669,9 +693,10 @@ impl Tdx {
         let now = now_local();
         let held = self.drag.as_ref().map(|d| d.card.clone());
         let mut spots = self.spots();
-        // Smaller ones lie on top, so a huge card buries nothing; the selected one above all.
+        // The last one put down lies on top, but pictures stay under words; the selected one above all.
         let cur = self.cur.item.clone().filter(|_| self.cur.ctype == SPACE);
-        spots.sort_by(|a, b| (Some(&a.id) == cur.as_ref()).cmp(&(Some(&b.id) == cur.as_ref())).then((b.w * b.s).total_cmp(&(a.w * a.s))).then(a.id.cmp(&b.id)));
+        let pic = |s: &Spot| self.b.item(&s.id).is_some_and(|i| i.kind == "image");
+        spots.sort_by(|a, b| (Some(&a.id) == cur.as_ref()).cmp(&(Some(&b.id) == cur.as_ref())).then(pic(b).cmp(&pic(a))));
         let count = |n: usize| spots.iter().filter(|s| self.b.item(&s.id).is_some_and(|i| self.section(i) == n)).count();
         let counts = [count(0), count(1), count(2)];
         let finished = spots.iter().filter(|s| self.b.item(&s.id).is_some_and(|i| !i.open())).count();
@@ -681,7 +706,7 @@ impl Tdx {
             .iter()
             .filter(|s| s.x < at.0 + vw && s.x + s.w > at.0 && s.y < at.1 + vh && s.y + self.tall_at(&s.id, s.w, s.s) * 1.6 + 200. > at.1)
             .filter_map(|s| {
-                let gone = held.as_ref().is_some_and(|h| h.item == s.id) && self.sp.hand.is_some();
+                let gone = held.as_ref().is_some_and(|h| h.item == s.id);
                 if gone { None } else { Some(self.space_card(s, at, z, false, now, k, cx)) }
             })
             .collect();
@@ -751,7 +776,7 @@ impl Tdx {
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
                 t.sp.mouse.set(e.position);
                 let Some((from, was)) = t.sp.pan else { return };
-                if e.pressed_button != Some(MouseButton::Left) {
+                if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
                     t.sp.pan = None;
                     return;
                 }
@@ -766,6 +791,7 @@ impl Tdx {
                 cx.notify();
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, _| t.sp.pan = None))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, _| t.sp.pan = None))
             .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(18.));
                 if e.modifiers.platform {
@@ -799,6 +825,12 @@ impl Tdx {
                 d.child(div().absolute().size_full().flex().flex_col().items_center().justify_center().gap_2().text_color(k.soft).child(pix("space", 48.)).child(chicago("Nothing here yet").text_size(px(15.)).text_color(k.ink)).child("Double-click to write a task or a note.").child("Drag tasks in from the sides. Paste pictures."))
             })
             .children(self.render_peeks(fw, fh, k, cx))
+            .when(held.as_ref().is_some_and(|c| c.ctype == SPACE), |d| {
+                let b = self.back_box();
+                let on = b.contains(&window.mouse_position());
+                // What peeks in under it takes the pointer, so it catches the drop itself.
+                d.child(div().occlude().on_drop(cx.listener(|t, c: &Card, window, cx| t.drop_space(c, window, cx))).absolute().right_0().top(px(14.)).w(b.size.width).h(b.size.height).border_2().border_dashed().border_color(k.go).bg(if on { k.go } else { k.panel.opacity(0.92) }).text_color(if on { k.on_go } else { k.ink }).flex().flex_col().gap_2().items_center().justify_center().child(pix("inbox", 32.)).child(chicago("Put it back")))
+            })
             .children(hand);
 
         let heads = split.then(|| {
@@ -948,7 +980,7 @@ impl Tdx {
                     .top(px(14. + r as f32 * (high + 6.)))
                     .w(px(wide))
                     .h(px(high))
-                    .occlude()
+                    .when(!cx.has_active_drag(), |d| d.occlude())
                     .px(px(8.))
                     .flex()
                     .flex_col()
@@ -1074,6 +1106,12 @@ impl Tdx {
                 cx.notify()
             }))
         };
+        let id3 = i.id.clone();
+        // Shown under the pointer: takes it off without dragging it anywhere.
+        let pop = div().id("pop").absolute().top(px(-2.)).right(px(6.)).size(px(20.)).flex().items_center().justify_center().border_2().border_color(k.ink).bg(k.sheet).text_color(k.ink).cursor_pointer().invisible().group_hover("card", |d| d.visible()).hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(13.)).line_height(px(14.)).child("→")).tooltip(self.tip("space-out")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |t, _, _, cx| {
+            cx.stop_propagation();
+            t.pop_off(&id3, cx)
+        }));
         let grips = [
             pull(true, div().id("w").right_0().top_0().bottom(px(18.)).w(px(6.)).cursor_ew_resize().hover(|d| d.bg(k.ink.opacity(0.5))), cx),
             pull(false, div().id("z").right_0().bottom_0().size(px(18.)).cursor_nwse_resize().child(div().absolute().right(px(3.)).bottom(px(3.)).size(px(9.)).border_r_2().border_b_2().border_color(ink).when(!here, |d| d.invisible().group_hover("card", |d| d.visible()))), cx),
@@ -1082,7 +1120,8 @@ impl Tdx {
             .id(SharedString::from(format!("sp-{}", i.id)))
             .group("card")
             // The one in the hand lets the page under it take the drop.
-            .when(!lifted, |d| d.occlude())
+            // With something in the hand the paper has to feel the drop, even on top of a card.
+            .when(!lifted && !cx.has_active_drag(), |d| d.occlude())
             .absolute()
             .left(px((s.x - at.0) * z))
             .top(px((s.y - at.1) * z))
@@ -1115,7 +1154,7 @@ impl Tdx {
             return d.into_any_element();
         }
         let card = Card { item: i.id.clone(), ctype: SPACE.into(), cid: String::new(), title: i.title.clone(), w: 0.94, h: 60. };
-        let d = self.draggable(d, &i, card).children(grips);
+        let d = self.draggable(d, &i, card).children(grips).child(pop);
         if held { d.into_any_element() } else { slide(format!("sp|{}", i.id), &self.motion, point(px(at.0 * z), px(at.1 * z)), self.born.contains(&i.id), d).into_any_element() }
     }
 

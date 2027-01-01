@@ -9,14 +9,16 @@ use tdx_core::{store::data_dir, vault};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     General,
+    Tabs,
     Shortcuts,
     Private,
     Connections,
     Changelog,
 }
 
-const PAGES: [(Page, &str, &str); 5] = [
+const PAGES: [(Page, &str, &str); 6] = [
     (Page::General, "General", "settings"),
+    (Page::Tabs, "Tabs", "board"),
     (Page::Shortcuts, "Shortcuts", "key"),
     (Page::Private, "Private", "lock"),
     (Page::Connections, "Connections", "link"),
@@ -203,6 +205,7 @@ impl Tdx {
                 .child(div().text_color(k.soft).child("One note or folder a line. Search on this Mac still finds them, but they open with Touch ID and are left out of everything Pi and Hermes can read. A note with “private: true” at the top counts too, and so does any task you mark private."))
                 .child(div().flex_1().min_h_0().border_1().border_color(k.rule).bg(k.sheet).child(Textarea::new(&s.private).appearance(false).bordered(false).h(relative(1.))))
                 .into_any_element(),
+            Page::Tabs => self.page_tabs(k, cx),
             Page::Connections => div()
                 .p_5()
                 .child(chicago("Connections").text_size(px(17.)).pb_3())
@@ -312,7 +315,7 @@ impl Tdx {
 
     fn page_keys(&self, s: &Settings, k: Ink, cx: &mut Context<Self>) -> AnyElement {
         let mut groups: Vec<(&str, Vec<AnyElement>)> = vec![];
-        for (cmd, _, _, group) in KEYS.iter().filter(|x| !x.2.is_empty()) {
+        for (cmd, _, _, group) in KEYS.iter().filter(|x| !x.2.is_empty() && !self.called(x.0).is_empty()) {
             let (cmd, name) = (*cmd, self.called(cmd));
             let now = keys::of(cmd, &self.own);
             let mine = self.own.contains_key(cmd);

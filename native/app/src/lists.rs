@@ -157,28 +157,101 @@ impl Tdx {
 
     // ---- the tabs at the top -------------------------------------------------------------------
 
-    /// The views in the order they are shown, as places in VIEWS.
+    /// Every view that can be gone to, as places in VIEWS: those with a tab, then the others.
+    /// The Vault is among them only if it has a tab.
     pub fn order(&self) -> Vec<usize> {
-        bar(&self.lay.bar)
+        bar(&self.lay.bar, &self.lay.bar_off).0
     }
 
-    pub fn bar_move(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        let mut v = self.order();
-        if from >= v.len() || to >= v.len() {
-            return;
-        }
-        let one = v.remove(from);
-        v.insert(to, one);
+    /// The ones with a tab.
+    pub fn shown_tabs(&self) -> Vec<usize> {
+        let (mut v, n) = bar(&self.lay.bar, &self.lay.bar_off);
+        v.truncate(n);
+        v
+    }
+
+    /// Put one tab where another is.
+    pub fn bar_move(&mut self, one: usize, to: usize, cx: &mut Context<Self>) {
+        let mut v = all_tabs(&self.lay.bar);
+        let (Some(from), Some(at)) = (v.iter().position(|i| *i == one), v.iter().position(|i| *i == to)) else { return };
+        v.remove(from);
+        v.insert(at, one);
         self.lay.bar = v.iter().map(|i| VIEWS[*i].name.to_string()).collect();
+        self.tabs_changed(cx);
+    }
+
+    /// Give a view a tab, or take it away. The last one stays.
+    pub fn tab_flip(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
+        let left = self.shown_tabs().into_iter().filter(|i| VIEWS[*i].name != name && VIEWS[*i].view != View::Vault).count();
+        if !on && left == 0 {
+            return self.say("One tab has to stay", cx);
+        }
+        // Keep the order it has now, whatever it was hidden from.
+        self.lay.bar = all_tabs(&self.lay.bar).iter().map(|i| VIEWS[*i].name.to_string()).collect();
+        self.lay.bar_off.retain(|n| n != name);
+        if !on {
+            self.lay.bar_off.push(name.into());
+            let how = if name == "Vault" { format!("{} still opens the Vault", self.key("vault")) } else { format!("⌘K still opens {name}. Settings, Tabs brings it back") };
+            self.say(how, cx);
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn tabs_changed(&mut self, cx: &mut Context<Self>) {
         self.lay.save();
-        crate::menus(&v, cx);
+        crate::menus(&self.order(), cx);
         cx.notify();
+    }
+
+    /// The Tabs page in Settings.
+    pub fn page_tabs(&self, k: Ink, cx: &mut Context<Self>) -> AnyElement {
+        let all = all_tabs(&self.lay.bar);
+        let order = self.order();
+        let button = |id: String, name: &'static str, on: bool| div().id(SharedString::from(id)).px_3().py(px(4.)).border_1().border_color(k.ink).cursor_pointer().when(on, |d| d.bg(k.ink).text_color(k.paper)).when(!on, |d| d.hover(|d| d.bg(k.hover))).child(chicago(name));
+        let rows: Vec<_> = all
+            .iter()
+            .enumerate()
+            .map(|(n, v)| {
+                let (v, t) = (*v, &VIEWS[*v]);
+                let on = !self.lay.bar_off.iter().any(|o| o == t.name);
+                let key = if on { order.iter().position(|o| *o == v).map_or(String::new(), |i| self.key(&format!("view-{i}"))) } else { String::new() };
+                let (up, down) = (n.checked_sub(1).map(|i| all[i]), all.get(n + 1).copied());
+                let step = |id: &str, name, to: Option<usize>, cx: &mut Context<Self>| button(format!("{id}-{}", t.name), name, false).when(to.is_none(), |d| d.opacity(0.3)).when_some(to, |d, to| d.on_click(cx.listener(move |t, _, _, cx| t.bar_move(v, to, cx))));
+                div()
+                    .id(SharedString::from(format!("row-{}", t.name)))
+                    .py_2()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(k.rule)
+                    .cursor_grab()
+                    .hover(|d| d.bg(k.hover))
+                    .child(div().when(!on, |d| d.opacity(0.35)).child(pix(t.icon, 24.)))
+                    .child(div().flex_1().child(div().font_weight(FontWeight::MEDIUM).when(!on, |d| d.text_color(k.faint)).child(t.name)).when(t.view == View::Vault, |d| d.child(div().text_color(k.soft).child("It still asks for your fingerprint or password each time"))))
+                    .child(div().text_color(k.soft).child(key))
+                    .child(div().flex().gap_1().child(step("up", "▲", up, cx)).child(step("down", "▼", down, cx)))
+                    .child(div().flex().gap_1().child(button(format!("on-{}", t.name), "Shown", on).on_click(cx.listener(move |t, _, _, cx| t.tab_flip(VIEWS[v].name, true, cx)))).child(button(format!("off-{}", t.name), "Hidden", !on).on_click(cx.listener(move |t, _, _, cx| t.tab_flip(VIEWS[v].name, false, cx)))))
+                    .on_drag(BarDrag(n, v), |d, _, _, cx| {
+                        let t = &VIEWS[d.1];
+                        cx.new(|_| Word(t.name.into(), t.icon))
+                    })
+                    .drag_over::<BarDrag>(move |d, b, _, _| if b.0 > n { d.border_t_4().border_color(k.go) } else if b.0 < n { d.border_b_4().border_color(k.go) } else { d })
+                    .on_drop(cx.listener(move |t, d: &BarDrag, _, cx| t.bar_move(d.1, v, cx)))
+            })
+            .collect();
+        div().p_5().max_w(px(760.)).child(chicago("Tabs").text_size(px(17.)).pb_1()).child(div().pb_3().text_color(k.soft).child("Drag them, here or in the bar itself. bedroq opens on the first one. ⌘K finds a hidden one, except the Vault.")).children(rows).into_any_element()
     }
 
     /// What a command is called. The tabs' keys go by place, so their names move with them.
     pub fn called(&self, cmd: &str) -> &'static str {
-        let own = cmd.strip_prefix("view-").and_then(|n| n.parse::<usize>().ok()).and_then(|i| self.order().get(i).copied()).map(|i| format!("view-{i}"));
-        let cmd = own.as_deref().unwrap_or(cmd);
+        let own = match cmd.strip_prefix("view-").and_then(|n| n.parse::<usize>().ok()) {
+            // Nothing at that place, so nothing to call it.
+            Some(i) => match self.order().get(i) { Some(i) => format!("view-{i}"), None => return "" },
+            None => cmd.to_string(),
+        };
+        let cmd = own.as_str();
         crate::keys::KEYS.iter().find(|k| k.0 == cmd).map_or("", |k| k.2)
     }
 
@@ -191,7 +264,7 @@ impl Tdx {
             let d = d.bg(rgb(0x3a3d46)).border_color(white());
             if b.0 > i { d.border_l_4() } else if b.0 < i { d.border_r_4() } else { d }
         })
-        .on_drop(cx.listener(move |t, d: &BarDrag, _, cx| t.bar_move(d.0, i, cx)))
+        .on_drop(cx.listener(move |t, d: &BarDrag, _, cx| t.bar_move(d.1, view, cx)))
     }
 
     // ---- going back ----------------------------------------------------------------------------
@@ -223,7 +296,7 @@ impl Tdx {
         let open = self.open_paths();
         let here = self.place();
         let mut v: Vec<Place> = vec![];
-        let all = self.recent.iter().cloned().chain(open.iter().cloned().map(Place::Note)).chain(self.order().into_iter().map(|i| Place::View(VIEWS[i].view)));
+        let all = self.recent.iter().cloned().chain(open.iter().cloned().map(Place::Note)).chain(self.order().into_iter().filter(|i| VIEWS[*i].view != View::Vault).map(|i| Place::View(VIEWS[i].view)));
         for p in all {
             let there = match &p {
                 Place::Note(p) => open.contains(p),
@@ -343,14 +416,22 @@ impl Tdx {
 }
 
 /// The saved order, with whatever it does not mention after it.
-pub fn bar(was: &[String]) -> Vec<usize> {
+fn all_tabs(was: &[String]) -> Vec<usize> {
     let mut v: Vec<usize> = vec![];
-    for i in was.iter().filter_map(|n| VIEWS[..BAR].iter().position(|t| t.name == n)).chain(0..BAR) {
+    for i in was.iter().filter_map(|n| VIEWS.iter().position(|t| t.name == n)).chain(0..VIEWS.len()) {
         if !v.contains(&i) {
             v.push(i);
         }
     }
     v
+}
+
+/// Those with a tab and how many they are, followed by the hidden ones. A hidden Vault is left
+/// out altogether: only its shortcut opens it.
+pub fn bar(was: &[String], off: &[String]) -> (Vec<usize>, usize) {
+    let (on, hid): (Vec<usize>, Vec<usize>) = all_tabs(was).into_iter().partition(|i| !off.iter().any(|o| o == VIEWS[*i].name));
+    let n = on.len();
+    (on.into_iter().chain(hid.into_iter().filter(|i| VIEWS[*i].view != View::Vault)).collect(), n)
 }
 
 #[cfg(test)]
@@ -360,7 +441,10 @@ mod tests {
 
     #[test]
     fn tabs_keep_their_order_and_none_goes_missing() {
-        assert_eq!(bar(&[]), [0, 1, 2, 3, 4, 5, 6]);
-        assert_eq!(bar(&["Notes".into(), "Gone".into(), "Notes".into(), "Board".into()]), [4, 1, 0, 2, 3, 5, 6]);
+        assert_eq!(all_tabs(&[]), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(all_tabs(&["Notes".into(), "Gone".into(), "Notes".into(), "Board".into()]), [4, 1, 0, 2, 3, 5, 6, 7]);
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(bar(&[], &names(&["Vault"])), (vec![0, 1, 2, 3, 4, 5, 6], 7), "no way to a hidden Vault but its key");
+        assert_eq!(bar(&names(&["Vault"]), &names(&["Kanban", "Shelf"])), (vec![7, 0, 1, 3, 4, 5, 2, 6], 6));
     }
 }

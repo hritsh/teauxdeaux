@@ -24,7 +24,7 @@ pub enum View {
     Notes,
     Matrix,
     Shelf,
-    /// In no menu; see `locker`.
+    /// Has a tab only if asked for in Settings; see `locker`.
     Vault,
 }
 
@@ -38,8 +38,6 @@ pub struct Tab {
 const fn tab(view: View, name: &'static str, icon: &'static str, go: (u32, u32, u32)) -> Tab {
     Tab { view, name, icon, go }
 }
-/// How many of them are in the bar.
-pub const BAR: usize = 7;
 pub const VIEWS: [Tab; 8] = [
     tab(View::Space, "Space", "space", (0x00708a, 0x3cc7e8, 0xffffff)),
     tab(View::Board, "Board", "board", (0x0066cc, 0x4da3ff, 0xffffff)),
@@ -458,8 +456,8 @@ impl Tdx {
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), stickies: vec![], pen: Default::default(), shredded: Default::default(), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
-        // It opens on whichever tab is first.
-        t.view = VIEWS[t.order()[0]].view;
+        // It opens on whichever tab is first. Not the Vault: that is for when it is asked for.
+        t.view = t.order().into_iter().map(|i| VIEWS[i].view).find(|v| *v != View::Vault).unwrap_or(View::Space);
         if t.view != View::Space {
             let v = std::mem::replace(&mut t.view, View::Space);
             t.set_view(v, cx);
@@ -1128,7 +1126,7 @@ impl Tdx {
             self.park();
         }
         let order = self.order();
-        let i = |v: View| order.iter().position(|i| VIEWS[*i].view == v).unwrap_or(BAR) as f32;
+        let i = |v: View| order.iter().position(|i| VIEWS[*i].view == v).unwrap_or(VIEWS.len()) as f32;
         self.slide = Some((Instant::now(), if i(v) > i(self.view) { 40. } else { -40. }));
         self.view = v;
         self.motion.borrow_mut().clear();
@@ -1177,7 +1175,7 @@ impl Tdx {
         }
         // Settings cover everything: a letter must not act on a task nobody can see, and
         // going somewhere closes them.
-        if self.settings.is_some() && !["settings", "help", "changelog", "reset-layout", "sync"].contains(&cmd) {
+        if self.settings.is_some() && !["settings", "tabs", "help", "changelog", "reset-layout", "sync"].contains(&cmd) {
             let group = keys::KEYS.iter().find(|k| k.0 == cmd).map_or("", |k| k.3);
             if matches!(group, "Task" | "Move") || ["down", "up", "left", "right", "first", "last", "region", "undo", "redo", "paste"].contains(&cmd) {
                 return;
@@ -1259,12 +1257,20 @@ impl Tdx {
                 return cx.notify();
             }
             "view-next" | "view-prev" => {
-                let v = self.order();
-                let (i, n) = (v.iter().position(|i| VIEWS[*i].view == self.view).unwrap_or(0), v.len());
+                // Stepping along never opens the Vault.
+                let v: Vec<usize> = self.shown_tabs().into_iter().filter(|i| VIEWS[*i].view != View::Vault).collect();
+                let (i, n) = (v.iter().position(|i| VIEWS[*i].view == self.view).unwrap_or(0), v.len().max(1));
+                if v.is_empty() {
+                    return;
+                }
                 return self.set_view(VIEWS[v[if cmd == "view-next" { (i + 1) % n } else { (i + n - 1) % n }]].view, cx);
             }
             v if v.starts_with("view-") => {
                 if let Some(t) = v[5..].parse::<usize>().ok().and_then(|i| self.order().get(i).map(|i| &VIEWS[*i])) {
+                    if t.view == View::Vault {
+                        // The same door as the shortcut, fingerprint and all.
+                        return if self.view == View::Vault { self.close_settings(cx); } else { self.vault_key(window, cx) };
+                    }
                     window.focus(&self.focus, cx);
                     self.set_view(t.view, cx);
                 }
@@ -1346,6 +1352,7 @@ impl Tdx {
                 return self.say(if self.has_hub() { "Syncing" } else { "No hub is set up yet (tdx hub)" }, cx);
             }
             "help" => return self.open_settings(crate::settings::Page::Shortcuts, window, cx),
+            "tabs" => return self.open_settings(crate::settings::Page::Tabs, window, cx),
             "settings" => return self.open_settings(crate::settings::Page::General, window, cx),
             "changelog" => return self.open_settings(crate::settings::Page::Changelog, window, cx),
             "sweep" => return self.start_sweep(window, cx),

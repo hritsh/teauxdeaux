@@ -96,6 +96,7 @@ impl Tdx {
                     .iter()
                     .filter(|k| !k.2.is_empty() && !matches!(k.0, "vault" | "palette" | "commands"))
                     .map(|k| (k.0, self.called(k.0)))
+                    .filter(|k| !k.1.is_empty())
                     .filter_map(|(c, name)| Some((if q.is_empty() { 0 } else { score(name, &q)? + 10 }, row(name.to_string(), self.key(c), Act::Cmd(c)))))
                     .collect();
                 if q.is_empty() {

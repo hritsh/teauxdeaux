@@ -1,5 +1,12 @@
 # What changed
 
+## 3.7.3, 1 January 2027
+
+- **Put a card back from the Space.** Drag it to the right edge, or to the inbox, or point at it and press the arrow in its corner. What is due goes back to the side, the rest to the inbox. ⌘Z undoes it.
+- **Hide and reorder the tabs** in Settings, Tabs, or right-click a tab. ⌘K still opens a hidden one.
+- **The Vault can be a tab.** It is hidden until you show it there, and asks for your fingerprint or password either way.
+- A card can now be dropped on top of another, and the last one put down stays on top. Pictures stay under words.
+
 ## 3.7.2, 1 January 2027
 
 - **The inbox shows the newest first**, and a new task is written at the top.

@@ -111,3 +111,5 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 77 | Afternoon, evening and night for each day on the board; free cards attach to them | done | cards placed freely, in the list and by keys; lines dragged; also with the parts off |
 | 78 | The inbox and scratchpad at the right of the Space, like the board | done | a task dragged in from the inbox and back to it, a line typed in the scratchpad |
 | 79 | Inbox: newest first, with sort and group by | done | newest, A to Z and category groups seen; the other orders by test. The menu itself was not clicked |
+| 80 | Put cards from the Space back at the side or in the inbox | done | dragged to the edge and to the inbox, the arrow pressed, and undone |
+| 81 | Hide and reorder tabs in Settings, the Vault included | done | hidden, shown, dragged, a hidden one opened from ⌘K, the Vault tab clicked and locked as it should be. The right-click menu and the fingerprint were not tried |

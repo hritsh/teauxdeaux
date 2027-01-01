@@ -52,7 +52,10 @@ fn main() {
                 w.update(cx, |_, w, _| w.minimize_window()).ok();
             }
         });
-        menus(&lists::bar(&layout::Layout::load().bar), cx);
+        {
+            let l = layout::Layout::load();
+            menus(&lists::bar(&l.bar, &l.bar_off).0, cx);
+        }
         compose::watch_front();
         open(cx);
         if std::env::var_os("GPUI_KIT_DRIVER").is_none() || std::env::var_os("BEDROQ_FRONT").is_some() {

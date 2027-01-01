@@ -277,9 +277,18 @@ impl Tdx {
                 .child(self.cap(&format!("view-{i}"), t.icon, k))
                 .when(on || wide, |d| d.child(chicago(t.name)))
                 .on_click(cx.listener(move |t, _, window, cx| t.run(&format!("view-{i}"), window, cx)));
-            self.bar_drag(d, i, v, cx)
+            self.bar_drag(d, i, v, cx).on_mouse_down(MouseButton::Right, cx.listener(move |_, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                NativeMenu::new().menu(format!("Hide {}", VIEWS[v].name), run(format!("tab-hide:{}", VIEWS[v].name))).separator().menu("Tabs…", run("tabs")).show(e.position, window, cx)
+            }))
         };
-        let tabs: Vec<_> = self.order().into_iter().enumerate().map(tab).collect();
+        // One without a tab has one for as long as it is open. The Vault does not show itself.
+        let mut shown = self.shown_tabs();
+        if let Some(i) = self.order().into_iter().find(|i| VIEWS[*i].view == self.view && self.view != View::Vault && !shown.contains(i)) {
+            shown.push(i);
+        }
+        let order = self.order();
+        let tabs: Vec<_> = shown.into_iter().filter_map(|v| Some((order.iter().position(|x| *x == v)?, v))).map(tab).collect();
         // The bar holds things that are dragged themselves, so only its empty parts move the window.
         let grip = |d: Div| {
             d.h_full().on_mouse_down(MouseButton::Left, |e, w, _| if e.click_count == 2 { w.titlebar_double_click() } else { w.start_window_move() })
@@ -611,6 +620,7 @@ impl Tdx {
                 self.lay.save();
             }
             "nothing" => {}
+            "tab-hide" => self.tab_flip(arg, false, cx),
             "insort" | "ingroup" => {
                 let at = if verb == "insort" { &mut self.lay.inbox_sort } else { &mut self.lay.inbox_group };
                 *at = arg.into();

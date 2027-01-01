@@ -758,7 +758,7 @@ impl Tdx {
             self.sealed_delete(id, cx);
             return true;
         }
-        if cmd.starts_with("view-") || cmd.starts_with("goto:") || ["vault", "note-save", "help", "settings", "changelog", "sync", "zoom-in", "zoom-out", "zoom-fit"].contains(&cmd) {
+        if cmd.starts_with("view-") || cmd.starts_with("goto:") || cmd.starts_with("tab-hide:") || ["vault", "tabs", "note-save", "help", "settings", "changelog", "sync", "zoom-in", "zoom-out", "zoom-fit"].contains(&cmd) {
             return false;
         }
         if !self.v.open() {
