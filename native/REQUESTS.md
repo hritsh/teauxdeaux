@@ -119,4 +119,4 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 85 | ⌘+ and ⌘− on one panel at a time | done | inbox, scratchpad, side lists, agent and every tab |
 | 86 | Audit: speed, efficiency and security | done | timed with 35 and 1,519 tasks; what was found is fixed, see 3.8 in the changelog |
 | 87 | Check the connection to Hermes | done | asked from the same path the app uses: Hermes ran `tdx list space` and answered in 10 s; the bridge answers over the internet and refuses without its token |
-| 88 | bedroq on the watch: works with the Space and the new ways, tidied | needs you | 0.10.0 seen in both emulators with a made-up list. Not on the watch: the phone's Wireless debugging is off |
+| 88 | bedroq on the watch: works with the Space and the new ways, tidied | built | 0.10.0 is on the watch and starts cleanly. The new lists were seen in both emulators with a made-up list, not yet by hand on the watch |
