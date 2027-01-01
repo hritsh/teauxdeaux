@@ -6,6 +6,8 @@ mod canvas;
 mod compose;
 mod docks;
 mod docview;
+mod draw;
+mod hud;
 mod keys;
 mod layout;
 mod lists;

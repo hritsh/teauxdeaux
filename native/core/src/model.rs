@@ -85,6 +85,8 @@ pub struct Item {
     pub auto: bool,
     /// Height in points of a card pulled bigger than it needs to be. None is ordinary.
     pub size: Option<f64>,
+    /// Its place among the subtasks it is with, once somebody has put them in order.
+    pub sub_ord: Option<String>,
     pub read_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -283,6 +285,7 @@ fn item_row(r: &Row) -> rusqlite::Result<Item> {
         icon: r.get("icon")?,
         auto: flag(r, "auto")?,
         size: r.get("size")?,
+        sub_ord: r.get("sub_ord")?,
         read_at: r.get("read_at")?,
         created_at: r.get::<_, Option<i64>>("created_at")?.unwrap_or(0),
         updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),
@@ -319,7 +322,9 @@ impl Board {
         }
         let items = &b.items;
         for kids in b.children.values_mut() {
-            kids.sort_by(|x, y| (items[x].created_at, x).cmp(&(items[y].created_at, y)));
+            // A new one has no place yet and goes last.
+            let key = |i: &String| { let t = &items[i]; (t.sub_ord.clone().unwrap_or("~".into()), t.created_at, i.clone()) };
+            kids.sort_by_cached_key(key);
         }
         b.places = c
             .prepare_cached("SELECT * FROM placement WHERE deleted_at IS NULL ORDER BY ord, CASE WHEN ctype IN ('space','split') THEN created_at END, id")?
@@ -735,6 +740,10 @@ impl Store {
         }
         let t = if split { SPLIT } else { SPACE };
         self.batch("move", |s| {
+            // On the page by itself, so not inside another card any more.
+            if s.str("item", item, "parent_id")?.is_some() {
+                s.touch(item, &[("parent_id", Value::Null), ("sub_ord", Value::Null)])?;
+            }
             s.write("placement", &place_id(item, t, ""), &[
                 ("item_id", json!(item)), ("ctype", json!(t)), ("cid", json!("")), ("ord", json!("")), ("free", json!(1)), ("created_at", json!(now_ms())), ("deleted_at", Value::Null),
                 ("fx", json!(at.0)), ("y", json!(at.1)), ("fw", json!(at.2.clamp(40., 4000.))), ("h", json!(at.3.clamp(0.3, 12.))),
@@ -1017,6 +1026,48 @@ impl Store {
             let now = now_ms();
             s.write("item", &id, &[("kind", json!("task")), ("title", json!(title)), ("status", json!("open")), ("parent_id", json!(parent)), ("created_at", json!(now)), ("updated_at", json!(now))])?;
             Ok(id)
+        })
+    }
+
+    /// Snap a task into another as its subtask, at place `at` of them. It leaves the page and the
+    /// inbox, since it is inside now; its day and lists it keeps. Its own subtasks come along
+    /// right after it: they stay one level deep.
+    pub fn nest(&mut self, item: &str, parent: &str, at: usize) -> Result<()> {
+        if item == parent {
+            return Ok(());
+        }
+        self.batch("snap together", |s| {
+            if s.str("item", parent, "parent_id")?.is_some() {
+                bail!("subtasks stay one level deep");
+            }
+            let b = Board::load(s)?;
+            if !b.item(item).is_some_and(|i| i.is_task()) || b.item(parent).is_none() {
+                bail!("only tasks snap together");
+            }
+            let kids = |p: &str| b.children.get(p).cloned().unwrap_or_default();
+            let old = kids(parent);
+            let gone = old.iter().take(at).filter(|k| *k == item).count();
+            let mut all: Vec<String> = old.into_iter().filter(|k| k != item).collect();
+            let at = (at - gone.min(at)).min(all.len());
+            all.splice(at..at, std::iter::once(item.to_string()).chain(kids(item)));
+            for p in s.of_item(item)?.into_iter().filter(|p| [SPACE, SPLIT, TRAY].contains(&p.ctype.as_str())) {
+                s.lift(&p.id)?;
+            }
+            for (n, k) in all.iter().enumerate() {
+                let ord = json!(format!("{n:04}"));
+                if s.get("item", k, "sub_ord")? != ord || s.str("item", k, "parent_id")?.as_deref() != Some(parent) {
+                    s.touch(k, &[("parent_id", json!(parent)), ("sub_ord", ord)])?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Pull a subtask out: a task of its own again, in the inbox unless it is put somewhere.
+    pub fn pull_out(&mut self, item: &str) -> Result<()> {
+        self.batch("pull apart", |s| {
+            s.touch(item, &[("parent_id", Value::Null), ("sub_ord", Value::Null)])?;
+            s.never_homeless(item)
         })
     }
 
@@ -1313,6 +1364,30 @@ mod tests {
         assert_eq!(s.get("item", &a, "due_date").unwrap(), json!("2030-01-12"));
         assert_eq!(s.rollover("2030-01-13").unwrap(), 0, "not late until its last day is over");
         assert_eq!(s.rollover("2030-01-14").unwrap(), 1);
+    }
+
+    #[test]
+    fn tasks_snap_together_and_come_apart() {
+        let mut s = s();
+        let [a, b, c, d] = ["trip", "pack", "tickets", "socks"].map(|t| add(&mut s, t));
+        s.space_put(&a, false, (0., 0., 230., 1.)).unwrap();
+        s.nest(&d, &b, 0).unwrap();
+        s.nest(&c, &a, 0).unwrap();
+        // Brings its own subtask along, in front of the one that was there.
+        s.nest(&b, &a, 0).unwrap();
+        let kids = |s: &Store| Board::load(s).unwrap().children.get(&a).cloned().unwrap_or_default();
+        assert_eq!(kids(&s), [b.clone(), d.clone(), c.clone()]);
+        assert!(s.of_item(&b).unwrap().is_empty(), "not in the inbox any more");
+        s.nest(&b, &a, 3).unwrap();
+        assert_eq!(kids(&s), [d.clone(), c.clone(), b.clone()]);
+        let new = s.add_child(&a, "map").unwrap();
+        assert_eq!(kids(&s).last(), Some(&new));
+        assert!(s.nest(&a, &b, 0).is_err() && s.nest(&a, &a, 0).is_ok());
+        s.pull_out(&d).unwrap();
+        assert_eq!(s.of_item(&d).unwrap()[0].ctype, TRAY);
+        assert_eq!(kids(&s).len(), 3);
+        s.undo().unwrap();
+        assert_eq!(kids(&s).len(), 4);
     }
 
     #[test]

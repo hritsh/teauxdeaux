@@ -527,7 +527,7 @@ impl Tdx {
 
     fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
-        self.catch_key(k, cx) || self.draft_key(k, window, cx) || self.pal.is_none() && self.settings.is_none() && (self.pen_key(k, window, cx) || bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
+        self.catch_key(k, cx) || self.art_key(k, window, cx) || self.draft_key(k, window, cx) || self.pal.is_none() && self.settings.is_none() && (self.pen_key(k, window, cx) || bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
     }
 
     /// Ask the search for what is typed in the palette.
@@ -613,6 +613,7 @@ impl Tdx {
         if self.cur.item.as_ref().is_some_and(|i| !self.b.items.contains_key(i)) {
             self.cur.item = None;
         }
+        self.load_art();
         self.label();
         self.sift(cx);
     }
@@ -962,6 +963,7 @@ impl Tdx {
             self.tray = cid.into();
         }
         self.cur = Cur { ctype: ctype.into(), cid: cid.into(), item };
+        self.sp.art.sel = None;
         self.tree = None;
         if ctype == DAY {
             if self.view == View::Month {
@@ -1538,6 +1540,28 @@ impl Tdx {
         }
         if ctype == TRAY && c.ctype == TRAY && c.cid == cid && self.sorted_inbox(cx) {
             return;
+        }
+        if c.ctype == crate::space::SUB {
+            // Out of the card it was in, and there, in one step.
+            let day = self.today.clone();
+            let done = match ctype {
+                TRAY => self.act(cx, |s| s.batch("move", |s| {
+                    s.pull_out(&c.item)?;
+                    s.place(&c.item, TRAY, cid, before)
+                })),
+                CAT if cid == crate::space::SOON => self.act(cx, |s| s.batch("move", |s| {
+                    s.pull_out(&c.item)?;
+                    s.schedule(&c.item, Some(&day), None, None)
+                })),
+                CAT => self.act(cx, |s| s.batch("category", |s| {
+                    s.pull_out(&c.item)?;
+                    s.set_category(&c.item, Some(cid).filter(|c| *c != "none"))
+                })),
+                _ => self.act(cx, |s| s.pull_out(&c.item)),
+            };
+            if done.is_none() || ctype == TRAY || ctype == CAT {
+                return;
+            }
         }
         match ctype {
             STAGE => {

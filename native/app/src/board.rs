@@ -99,7 +99,8 @@ impl Render for Tdx {
         (f32::from(v.width) as i32, f32::from(v.height) as i32, self.view as u8, self.side(), self.lay.agent).hash(&mut h);
         format!("{:?}{:?}{:?}", self.lay.left, self.lay.right, self.lay.bottom).hash(&mut h);
         // On the Space only the page under the cards moves, with the cards on it.
-        (std::mem::take(&mut self.sp.still), self.lay.space_split).hash(&mut h);
+        let still = std::mem::take(&mut self.sp.still);
+        self.lay.space_split.hash(&mut h);
         (self.lay.parts, self.lay.parts_at.map(|x| (x * 2000.) as i32)).hash(&mut h);
         for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
             (x as i32).hash(&mut h);
@@ -118,7 +119,7 @@ impl Render for Tdx {
         self.doors_at = Some(self.view);
         wide.map(|w| w as i32).hash(&mut h);
         let frame = h.finish();
-        self.motion.borrow_mut().snap = frame != self.frame;
+        self.motion.borrow_mut().snap = frame != self.frame || still;
         self.frame = frame;
         if !cx.has_active_drag() {
             self.drag = None;
@@ -223,7 +224,7 @@ impl Render for Tdx {
             .children(self.render_palette(k, window, cx))
             .children(self.render_switch(k, window, cx))
             .children(self.toast.clone().map(|(m, _)| {
-                div().absolute().bottom(px(if self.on_canvas() { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
+                div().absolute().bottom(px(if self.on_canvas() || self.view == View::Space { 64. } else { 18. } - rise)).left_0().right_0().flex().justify_center().child(div().max_w(px(620.)).px_3().py_2().bg(k.bar).border_1().border_color(k.faint).text_color(white()).child(m))
             }))
             // While something is being resized the pointer belongs to it, wherever it goes.
             .when(self.pull.is_some(), |d| {

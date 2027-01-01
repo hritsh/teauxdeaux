@@ -106,6 +106,9 @@ pub struct Layout {
     pub space_peek: bool,
     /// What one writes there is a note, not a task.
     pub space_note: bool,
+    pub space_map: bool,
+    /// What one draws with there: colour, thickness, and whether boxes are filled in.
+    pub pen: (String, f32, bool),
     /// Days on the board have an afternoon, an evening and a night, and where each begins.
     pub parts: bool,
     pub parts_at: [f32; 3],
@@ -155,6 +158,8 @@ impl Default for Layout {
             space_side: String::new(),
             space_peek: true,
             space_note: false,
+            space_map: true,
+            pen: ("red".into(), 4., false),
             parts: true,
             parts_at: [0.46, 0.64, 0.82],
         }

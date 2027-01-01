@@ -1,5 +1,6 @@
 pub mod canvas;
 pub mod chats;
+pub mod draw;
 pub mod frac;
 pub mod helper;
 pub mod hub;

@@ -1,6 +1,8 @@
 //! The Space: one endless page where tasks, notes and pictures lie anywhere. Every card is the
 //! real item, so ticking, dating and undoing here is doing it everywhere. Its colour is how
 //! close it is. Split in three, the same cards have a second spot each, in To do, Doing or Done.
+//! Tasks snap together like blocks: what is snapped into a card is its subtask. Drawing is in
+//! `draw.rs`, the map and the zoom in `hud.rs`.
 
 use crate::{app::{*, View}, canvas::mini, keys::run, motion::{Tap, slide}, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::{Input, InputEvent, Textarea, TextareaState}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
@@ -10,17 +12,28 @@ use tdx_core::{model::*, parse::{self, Parsed}, reader::{self, blob_dir}, store:
 
 /// The list of what is due, among the categories at the side.
 pub const SOON: &str = "soon";
+/// A subtask inside a card on the Space; the container is the card it is in.
+pub const SUB: &str = "sub";
 pub const SECTIONS: [(&str, &str); 3] = [("To do", "blue"), ("Doing", "red"), ("Done", "green")];
 const WIDE: f32 = 230.;
 const SIDE: f32 = 272.;
 
 #[derive(Default)]
 pub struct Space {
-    frame: Rc<Cell<Bounds<Pixels>>>,
+    pub frame: Rc<Cell<Bounds<Pixels>>>,
     mouse: Cell<Point<Pixels>>,
     pan: Option<(Point<Pixels>, (f32, f32))>,
     /// Where the card being dragged is, on the page.
-    hand: Option<(f32, f32)>,
+    pub hand: Option<(f32, f32)>,
+    /// The card it would snap into, and after how many of its subtasks.
+    snap: Option<(String, usize)>,
+    pub art: crate::draw::Art,
+    /// On the way from one view to another, since when.
+    pub fly: Option<([f32; 3], [f32; 3], std::time::Instant)>,
+    /// Where the map was drawn, and what it showed when the hand went down on it: it must not
+    /// change its scale under the hand.
+    pub map_at: Rc<Cell<Bounds<Pixels>>>,
+    pub map_held: Option<crate::hud::Sheet>,
     /// It has been well inside, so an edge now means going further and not just coming in.
     within: bool,
     pub draft: Option<Draft>,
@@ -36,7 +49,9 @@ pub struct Space {
 /// Something being written straight onto the page.
 pub struct Draft {
     at: (f32, f32),
-    ed: Entity<TextareaState>,
+    pub ed: Entity<TextareaState>,
+    /// The words of something drawn, not a card.
+    pub label: Option<tdx_core::draw::Shape>,
 }
 
 /// A card's place on the page as it is now: left, top, width, and how big it is drawn.
@@ -88,7 +103,7 @@ impl Tdx {
         if self.lay.space_split { ((0., self.sp.scroll), 1.) } else { ((x, y), z) }
     }
 
-    fn page_pt(&self, p: Point<Pixels>) -> (f32, f32) {
+    pub fn page_pt(&self, p: Point<Pixels>) -> (f32, f32) {
         let d = p - self.sp.frame.get().origin;
         let (at, z) = self.lens();
         (at.0 + f32::from(d.x) / z, at.1 + f32::from(d.y) / z)
@@ -116,7 +131,11 @@ impl Tdx {
     /// Bottom card first: the one put down last lies on top.
     fn spots(&self) -> Vec<Spot> {
         if !self.lay.space_split {
-            return self.b.places.iter().filter(|p| p.ctype == SPACE).map(|p| Spot { id: p.item_id.clone(), x: p.x as f32, y: p.y as f32, w: p.w as f32, s: p.h as f32 }).collect();
+            let a = &self.sp.art;
+            return self.b.places.iter().filter(|p| p.ctype == SPACE).map(|p| {
+                let (dx, dy) = if a.carry.contains(&p.item_id) { a.by } else { (0., 0.) };
+                Spot { id: p.item_id.clone(), x: p.x as f32 + dx, y: p.y as f32 + dy, w: p.w as f32, s: p.h as f32 }
+            }).collect();
         }
         let sec = self.section_w();
         self.b
@@ -133,7 +152,7 @@ impl Tdx {
     }
 
     /// Roughly how tall a card is, from when it was last drawn or else from its words.
-    fn tall_at(&self, id: &str, w: f32, s: f32) -> f32 {
+    pub fn tall_at(&self, id: &str, w: f32, s: f32) -> f32 {
         let Some(i) = self.b.item(id) else { return 60. };
         let pic = i.image.as_ref().map_or(0., |n| w * self.shape(n));
         if i.kind == "image" {
@@ -141,7 +160,7 @@ impl Tdx {
         }
         let lines = |t: &str, px: f32| (t.chars().count() as f32 * px * s / (w - 52. * s).max(40.)).ceil().max(1.);
         let body = if i.is_task() { 0. } else { i.body.lines().take(14).map(|l| lines(l, 6.6)).sum::<f32>() * 18. };
-        let kids = self.b.children.get(id).map_or(0, |k| k.len()) as f32 * 21.;
+        let kids = self.b.children.get(id).map_or(0., |k| k.iter().filter_map(|k| self.b.item(k)).map(|k| lines(&k.title, 7.4) * 17. + if k.due_date.is_some() { 30. } else { 14. }).sum::<f32>() + 8.);
         pic + (lines(&i.title, 7.6) * 19. + 34. + body + kids) * s
     }
 
@@ -150,7 +169,7 @@ impl Tdx {
         *self.sp.shapes.borrow_mut().entry(name.into()).or_insert_with(|| imagesize::size(blob_dir().join(name)).map_or(0.75, |s| s.height as f32 / s.width.max(1) as f32))
     }
 
-    fn taken(&self) -> Vec<(f32, f32, f32, f32)> {
+    pub fn taken(&self) -> Vec<(f32, f32, f32, f32)> {
         self.b.places.iter().filter(|p| p.ctype == SPACE).map(|p| (p.x as f32, p.y as f32, p.w as f32, self.tall_at(&p.item_id, p.w as f32, p.h as f32))).collect()
     }
 
@@ -169,7 +188,9 @@ impl Tdx {
             .b
             .items
             .values()
-            .filter(|i| i.is_task() && i.open() && i.parent_id.is_none() && !out.contains(i.id.as_str()))
+            .filter(|i| i.is_task() && i.open() && !out.contains(i.id.as_str()))
+            // A dated task inside another must not go quiet, unless that one is on the page already.
+            .filter(|i| i.parent_id.as_ref().is_none_or(|p| cat == SOON && i.due_date.is_some() && !out.contains(p.as_str())))
             .map(|i| (heat(i, now).0, i))
             .filter(|(h, i)| if cat == SOON { *h <= Heat::Tomorrow } else { self.b.cat(i).map_or("none", |c| c.0) == cat })
             .map(|(h, i)| (h, i.due_date.clone().unwrap_or("9".into()), i.minute(), -i.created_at, i.id.as_str()))
@@ -253,7 +274,7 @@ impl Tdx {
     /// Off the page and back where it came from: the side if it is due, else the inbox or its day.
     fn pop_off(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(i) = self.b.item(id).cloned() else { return };
-        self.act(cx, |s| s.space_out(id));
+        self.act(cx, |s| if i.parent_id.is_some() { s.pull_out(id) } else { s.space_out(id) });
         let side = self.lay.space_peek && i.is_task() && i.open() && heat(&i, now_local()).0 <= Heat::Tomorrow;
         let said = match &i.due_date {
             _ if side => "Back at the side".to_string(),
@@ -262,7 +283,7 @@ impl Tdx {
             _ => "Off the Space".into(),
         };
         self.say(said, cx);
-        if self.cur.ctype == SPACE && self.cur.item.as_deref() == Some(id) {
+        if [SPACE, SUB].contains(&self.cur.ctype.as_str()) && self.cur.item.as_deref() == Some(id) {
             self.cur.item = None;
         }
         self.tap(Tap::Land);
@@ -282,6 +303,7 @@ impl Tdx {
         let (x, y) = (f32::from(p.x), f32::from(p.y));
         let [ax, ay, z] = self.lay.space;
         let to = (z * by).clamp(0.15, 3.);
+        self.sp.fly = None;
         self.lay.space = [ax + x / z - x / to, ay + y / z - y / to, to];
         self.sp.still = true;
         cx.notify();
@@ -299,21 +321,17 @@ impl Tdx {
 
     fn space_fit(&mut self, cx: &mut Context<Self>) {
         self.sp.scroll = 0.;
-        let t = self.taken();
         let f = self.sp.frame.get().size;
         let (w, h) = (f32::from(f.width), f32::from(f.height));
-        let all = t.iter().map(|t| (t.0, t.1, t.0 + t.2, t.1 + t.3)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
-        self.lay.space = match all {
+        let to = match self.extent() {
             Some((l, t, r, b)) => {
                 // Room on the right for what peeks in.
-                let z = ((w - 230.) / (r - l)).min((h - 80.) / (b - t)).clamp(0.15, 1.);
-                [l - ((w - 150.) / z - (r - l)) / 2., t - (h / z - (b - t)) / 2., z]
+                let z = ((w - 230.) / (r - l)).min((h - 130.) / (b - t)).clamp(0.15, 1.);
+                [l - ((w - 150.) / z - (r - l)) / 2., t - ((h - 50.) / z - (b - t)) / 2., z]
             }
             None => [-40., -40., 1.],
         };
-        self.sp.still = true;
-        self.lay.save();
-        cx.notify();
+        self.fly(to, cx);
     }
 
     /// Bring the selected card into sight.
@@ -325,20 +343,30 @@ impl Tdx {
         let tall = self.tall_at(id, s.w, s.s);
         let go = |at: f32, room: f32, a: f32, b: f32| if a < at + 20. { a - 20. } else if b > at + room - 20. { (b - room + 20.).min(a - 20.) } else { at };
         let (x, y) = (go(at.0, w, s.x, s.x + s.w), go(at.1, h, s.y, s.y + tall));
-        if self.lay.space_split { self.sp.scroll = y.max(0.) } else { self.lay.space = [x, y, z] }
-        self.sp.still = true;
-        cx.notify();
+        if self.lay.space_split {
+            self.sp.scroll = y.max(0.);
+            self.sp.still = true;
+            cx.notify();
+        } else {
+            self.fly([x, y, z], cx);
+        }
     }
 
     // ---- commands --------------------------------------------------------------------------
 
     /// True if it was dealt with here. Everything else a card can do is the same everywhere.
     pub fn run_space(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.run_draw(cmd, window, cx) {
+            return true;
+        }
+        if self.view == View::Space && self.sp.art.sel.is_some() && matches!(cmd, "delete" | "space-out") {
+            return self.art_gone(cx);
+        }
         if cmd == "space-in" || cmd == "space-out" {
             let Some(id) = self.aimed() else { return true };
             if self.b.placed(&id, SPACE).is_some() {
                 self.pop_off(&id, cx);
-            } else if cmd == "space-in" {
+            } else if cmd == "space-in" || self.cur.ctype == SUB {
                 self.bring(&id, cx);
                 if self.view != View::Space {
                     self.say("It is on the Space", cx);
@@ -390,8 +418,54 @@ impl Tdx {
             "week-back" | "week-on" | "float" | "stretch" | "shrink" => {}
             "new-inbox" => self.space_draft(self.page_middle(), window, cx),
             "new" if on => self.space_draft(self.page_middle(), window, cx),
-            "zoom-in" | "zoom-out" => self.space_zoom(if cmd == "zoom-in" { 1.25 } else { 0.8 }, None, cx),
-            "zoom-fit" => self.space_fit(cx),
+            _ if self.lay.space_split && (cmd.starts_with("zoom-") || cmd == "space-home" || cmd == "space-all") => {
+                self.sp.scroll = 0.;
+                self.sp.still = true;
+            }
+            "zoom-in" | "zoom-out" => self.zoom_step(if cmd == "zoom-in" { 1.25 } else { 0.8 }, cx),
+            "zoom-fit" => self.zoom_to(1., cx),
+            "space-home" => self.go_home(cx),
+            "space-all" => self.space_fit(cx),
+            "space-map" => {
+                self.lay.space_map = !self.lay.space_map;
+                self.lay.save();
+            }
+            // In among the subtasks of a card, and out of it at either end.
+            "up" | "down" if self.cur.ctype == SUB || on && cmd == "down" && item.as_ref().is_some_and(|i| self.blocks_in(i).first().is_some()) => {
+                let (card, now) = if on { (item.clone().unwrap_or_default(), None) } else { (self.cur.cid.clone(), self.cur.item.clone()) };
+                let v = self.blocks_in(&card);
+                let n = now.and_then(|i| v.iter().position(|x| *x == i));
+                match (cmd, n) {
+                    ("up", Some(0) | None) => self.select(SPACE, "", Some(card), cx),
+                    ("up", Some(n)) => self.select(SUB, &card, Some(v[n - 1].clone()), cx),
+                    (_, n) => match v.get(n.map_or(0, |n| n + 1)) {
+                        Some(i) => self.select(SUB, &card, Some(i.clone()), cx),
+                        None => {
+                            // Past the last one: whatever lies below the card.
+                            self.cur = Cur { ctype: SPACE.into(), cid: String::new(), item: Some(card.clone()) };
+                            let all: Vec<(String, (f32, f32))> = self.spots().into_iter().map(|s| (s.id.clone(), (s.x + s.w / 2., s.y + self.tall_at(&s.id, s.w, s.s) / 2.))).collect();
+                            let here = all.iter().find(|a| a.0 == card).map_or((0., 0.), |a| a.1);
+                            if let Some(to) = toward(here, &all, 0., 1.) {
+                                self.select(SPACE, "", Some(to.clone()), cx);
+                                self.space_show(&to, cx);
+                            }
+                        }
+                    },
+                }
+            }
+            "left" | "right" if self.cur.ctype == SUB => {
+                let card = self.cur.cid.clone();
+                self.select(SPACE, "", Some(card), cx);
+                return self.run_space(cmd, window, cx);
+            }
+            // Up and down change its place in the card.
+            "move-up" | "move-down" if self.cur.ctype == SUB => {
+                let (card, Some(i)) = (self.cur.cid.clone(), self.cur.item.clone()) else { return true };
+                let n = self.b.children.get(&card).and_then(|v| v.iter().position(|x| *x == i)).unwrap_or(0);
+                let to = if cmd == "move-up" { n.saturating_sub(1) } else { n + 2 };
+                self.act(cx, |s| s.nest(&i, &card, to));
+                self.tap(Tap::Land);
+            }
             "left" | "right" | "up" | "down" if on => {
                 let all: Vec<(String, (f32, f32))> = self.spots().into_iter().map(|s| (s.id.clone(), (s.x + s.w / 2., s.y + self.tall_at(&s.id, s.w, s.s) / 2.))).collect();
                 let (dx, dy) = match cmd { "left" => (-1., 0.), "right" => (1., 0.), "up" => (0., -1.), _ => (0., 1.) };
@@ -427,7 +501,7 @@ impl Tdx {
 
     // ---- writing on it ---------------------------------------------------------------------
 
-    fn space_draft(&mut self, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+    pub fn space_draft(&mut self, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
         self.close_draft(true, window, cx);
         let ed = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 14).placeholder("Write…"));
         cx.subscribe_in(&ed, window, |t, ed, e: &InputEvent, window, cx| {
@@ -438,17 +512,21 @@ impl Tdx {
         .detach();
         ed.update(cx, |e, cx| e.focus(window, cx));
         self.edit = None;
-        self.sp.draft = Some(Draft { at, ed });
+        self.sp.draft = Some(Draft { at, ed, label: None });
         cx.notify();
     }
 
-    fn close_draft(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_draft(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.sp.draft.take() else { return };
         let text = d.ed.read(cx).value().to_string();
         if d.ed.read(cx).focus_handle(cx).is_focused(window) {
             window.focus(&self.focus, cx);
         }
-        if keep && !text.trim().is_empty() {
+        if let Some(s) = d.label {
+            if keep {
+                self.label_done(s, &text, cx);
+            }
+        } else if keep && !text.trim().is_empty() {
             self.write_down(&text, self.lay.space_note, d.at, cx);
         }
         cx.notify();
@@ -513,6 +591,7 @@ impl Tdx {
         match k.key.as_str() {
             "enter" if !k.modifiers.shift && !k.modifiers.alt => self.close_draft(true, window, cx),
             "escape" => self.close_draft(true, window, cx),
+            "tab" if d.label.is_some() => {}
             "tab" => {
                 self.lay.space_note = !self.lay.space_note;
                 self.lay.save();
@@ -593,8 +672,48 @@ impl Tdx {
         self.spots().into_iter().find(|s| s.id == c.item).map_or((WIDE, 1.), |s| (s.w, s.s))
     }
 
-    fn hover_space(&mut self, c: &Card, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let over = self.sp.frame.get().contains(&at) && !(c.ctype == SPACE && self.back_box().contains(&at));
+    /// The subtasks a card shows, top to bottom.
+    fn blocks_in(&self, card: &str) -> Vec<String> {
+        self.b.children.get(card).into_iter().flatten().filter(|c| self.b.item(c).is_some()).cloned().collect()
+    }
+
+    /// Where a card held at `hand` would click into another: near the line under its name, or
+    /// under one of its subtasks. Once it has hold it lets go less easily.
+    fn snap_at(&self, c: &Card, hand: (f32, f32)) -> Option<(String, usize)> {
+        if !self.b.item(&c.item).is_some_and(|i| i.is_task() && i.open()) {
+            return None;
+        }
+        let (at, z) = self.lens();
+        let o = self.sp.frame.get().origin;
+        let on = |x: f32, y: f32| (f32::from(o.x) + (x - at.0) * z, f32::from(o.y) + (y - at.1) * z);
+        let (hx, hy) = on(hand.0, hand.1);
+        let m = self.motion.borrow();
+        let mut best: Option<(f32, String, usize)> = None;
+        for s in self.spots().into_iter().filter(|s| s.id != c.item) {
+            if !self.b.item(&s.id).is_some_and(|i| i.is_task() && i.open()) {
+                continue;
+            }
+            let (Some(b), Some(head)) = (m.seen.get(format!("sp|{}", s.id).as_str()), m.seen.get(format!("head|{}", s.id).as_str())) else { continue };
+            // Drawn there just now, not before the page moved.
+            let (x, y) = on(s.x, s.y);
+            if (f32::from(b.origin.x) - x).abs() > 3. || (f32::from(b.origin.y) - y).abs() > 3. || hx < x - 40. || hx > x + s.w * z * 0.7 {
+                continue;
+            }
+            let kids = self.blocks_in(&s.id).into_iter().filter(|k| *k != c.item);
+            let lines = std::iter::once(Some(head.bottom())).chain(kids.map(|k| m.seen.get(format!("kid|{k}").as_str()).map(|b| b.bottom())));
+            for (n, l) in lines.enumerate().filter_map(|(n, l)| Some((n, f32::from(l?)))) {
+                let held = self.sp.snap.as_ref().is_some_and(|h| h.0 == s.id && h.1 == n);
+                let d = (hy - l).abs();
+                if d < if held { 26. } else { 15. } && best.as_ref().is_none_or(|b| d < b.0) {
+                    best = Some((d, s.id.clone(), n));
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
+    fn hover_space(&mut self, c: &Card, at: Point<Pixels>, free: bool, cx: &mut Context<Self>) {
+        let over = self.sp.frame.get().contains(&at) && !([SPACE, SUB].contains(&c.ctype.as_str()) && self.back_box().contains(&at));
         self.over.set(over);
         if self.drag.is_none() {
             self.drag = Some(Drag { card: c.clone(), land: None });
@@ -609,13 +728,19 @@ impl Tdx {
         let new = over.then(|| (p.0 - f32::from(g.x) / z, p.1 - f32::from(g.y) / z));
         if new != self.sp.hand {
             self.sp.hand = new;
+            let snap = new.filter(|_| !free).and_then(|h| self.snap_at(c, h));
+            if snap.is_some() && snap != self.sp.snap {
+                self.tap(Tap::Snap);
+            }
+            self.sp.snap = snap;
             cx.notify();
         }
     }
 
     fn drop_space(&mut self, c: &Card, window: &mut Window, cx: &mut Context<Self>) {
-        self.hover_space(c, window.mouse_position(), cx);
-        if c.ctype == SPACE && self.back_box().contains(&window.mouse_position()) {
+        self.hover_space(c, window.mouse_position(), window.modifiers().platform, cx);
+        let snap = self.sp.snap.take();
+        if [SPACE, SUB].contains(&c.ctype.as_str()) && self.back_box().contains(&window.mouse_position()) {
             self.drag = None;
             return self.pop_off(&c.item, cx);
         }
@@ -625,6 +750,16 @@ impl Tdx {
         let o = self.sp.frame.get().origin;
         self.drag = None;
         self.over.set(false);
+        if let Some((card, n)) = snap {
+            // It springs from the hand into its place among the others.
+            if let Some(s) = self.spots().into_iter().find(|s| s.id == card) {
+                self.motion.borrow_mut().put(&format!("kid|{}", c.item), o + point(px((at.0 - s.x) * z), px((at.1 - s.y) * z)));
+            }
+            let was = self.b.children.get(&card).and_then(|v| v.iter().position(|x| *x == c.item));
+            self.act(cx, |s| s.nest(&c.item, &card, n + was.is_some_and(|w| w < n) as usize));
+            self.tap(Tap::Land);
+            return self.select(SUB, &card, Some(c.item.clone()), cx);
+        }
         // It is where it belongs already, so it only settles.
         self.motion.borrow_mut().put(&format!("sp|{}", c.item), o + point(px(at.0 * z), px(at.1 * z - 7.)));
         self.lay_down(&c.item, at, w, s, cx);
@@ -658,8 +793,10 @@ impl Tdx {
     // ---- drawing ---------------------------------------------------------------------------
 
     pub fn render_space(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.flying(window, cx);
         if !cx.has_active_drag() {
             self.sp.hand = None;
+            self.sp.snap = None;
             self.sp.within = false;
         }
         let split = self.lay.space_split;
@@ -676,13 +813,14 @@ impl Tdx {
                     self.sp.scroll = (self.sp.scroll + y * 0.4).max(0.);
                 } else {
                     let z = self.lay.space[2];
+                    self.sp.fly = None;
                     self.lay.space[0] += x * 0.4 / z;
                     self.lay.space[1] += y * 0.4 / z;
                 }
                 self.sp.still = true;
                 window.request_animation_frame();
                 if let Some(c) = self.drag.as_ref().map(|d| d.card.clone()) {
-                    self.hover_space(&c, m, cx);
+                    self.hover_space(&c, m, window.modifiers().platform, cx);
                 }
             }
         }
@@ -700,8 +838,22 @@ impl Tdx {
         let count = |n: usize| spots.iter().filter(|s| self.b.item(&s.id).is_some_and(|i| self.section(i) == n)).count();
         let counts = [count(0), count(1), count(2)];
         let finished = spots.iter().filter(|s| self.b.item(&s.id).is_some_and(|i| !i.open())).count();
-        let empty = spots.is_empty() && self.sp.draft.is_none() && self.sp.hand.is_none();
+        let empty = spots.is_empty() && (split || self.sp.art.all.is_empty() && self.sp.art.live.is_none()) && self.sp.draft.is_none() && self.sp.hand.is_none();
         let (vw, vh) = (fw / z, fh / z);
+        let (under, over) = if split { (vec![], vec![]) } else { self.render_art(at, z, (vw, vh), k, window, cx) };
+        let hud = (!split).then(|| {
+            // Boxes first, so the cards in them show.
+            let art = &self.sp.art;
+            use tdx_core::draw::Kind as K;
+            let drawn = art.all.iter().filter(|s| !matches!(s.k, K::Line | K::Arrow)).map(|s| (s.bounds(), if matches!(s.k, K::Box | K::Oval) { k.rule } else { k.faint.opacity(0.3) }));
+            let cards = spots.iter().map(|s| {
+                let i = self.b.item(&s.id);
+                let c = i.filter(|i| i.open()).and_then(|i| paint(heat(i, now).0)).map_or(k.faint, |c| k.solid(c.0).0);
+                ((s.x, s.y, s.x + s.w, s.y + self.tall_at(&s.id, s.w, s.s)), c)
+            });
+            self.render_hud(drawn.chain(cards).collect(), k, cx)
+        });
+        let tools = (!split).then(|| self.render_tools(k, cx));
         let cards: Vec<AnyElement> = spots
             .iter()
             .filter(|s| s.x < at.0 + vw && s.x + s.w > at.0 && s.y < at.1 + vh && s.y + self.tall_at(&s.id, s.w, s.s) * 1.6 + 200. > at.1)
@@ -760,7 +912,13 @@ impl Tdx {
                 window.focus(&t.focus, cx);
                 t.close_draft(true, window, cx);
                 t.edit = None;
+                t.sp.fly = None;
+                let drawn = t.sp.art.sel.clone();
                 t.select(SPACE, "", None, cx);
+                t.sp.art.sel = drawn;
+                if t.art_down(e, window, cx) {
+                    return;
+                }
                 if e.click_count == 2 {
                     let p = t.page_pt(e.position);
                     t.space_draft((p.0 - 12., p.1 - 16.), window, cx);
@@ -771,10 +929,13 @@ impl Tdx {
             .on_mouse_down(MouseButton::Right, cx.listener(|t, e: &MouseDownEvent, window, cx| {
                 t.sp.mouse.set(e.position);
                 t.select(SPACE, "", None, cx);
-                NativeMenu::new().menu("Write here", run("space-write")).menu("Paste", run("paste")).separator().menu(if t.lay.space_split { "One free page" } else { "Split in three" }, run("space-split")).menu("See everything", run("zoom-fit")).menu("Clear finished", run("space-clear")).show(e.position, window, cx)
+                NativeMenu::new().menu("Write here", run("space-write")).menu("Paste", run("paste")).separator().menu(if t.lay.space_split { "One free page" } else { "Split in three" }, run("space-split")).menu("See everything", run("space-all")).menu("To the middle", run("space-home")).menu("Clear finished", run("space-clear")).show(e.position, window, cx)
             }))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
                 t.sp.mouse.set(e.position);
+                if t.art_move(e, cx) {
+                    return;
+                }
                 let Some((from, was)) = t.sp.pan else { return };
                 if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
                     t.sp.pan = None;
@@ -790,10 +951,11 @@ impl Tdx {
                 t.sp.still = true;
                 cx.notify();
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, _| t.sp.pan = None))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, _| t.sp.pan = None))
+            .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| { t.sp.pan = None; t.art_up(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| { t.sp.pan = None; t.art_up(cx) }))
             .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(18.));
+                t.sp.fly = None;
                 if e.modifiers.platform {
                     return t.space_zoom((f32::from(d.y) * 0.006).exp(), Some(e.position), cx);
                 }
@@ -810,7 +972,7 @@ impl Tdx {
             .on_pinch(cx.listener(|t, e: &PinchEvent, _, cx| t.space_zoom(1. + e.delta, Some(e.position), cx)))
             .on_drag_move(cx.listener(|t, e: &DragMoveEvent<Card>, _, cx| {
                 let c = e.drag(cx).clone();
-                t.hover_space(&c, e.event.position, cx)
+                t.hover_space(&c, e.event.position, e.event.modifiers.platform, cx)
             }))
             .on_drop(cx.listener(|t, c: &Card, window, cx| t.drop_space(c, window, cx)))
             .on_drop(cx.listener(|t, f: &ExternalPaths, window, cx| {
@@ -819,13 +981,30 @@ impl Tdx {
             }))
             .child(dots)
             .children(thirds)
+            .children(under)
             .children(cards)
+            .children(over)
             .children(self.render_draft(at, z, k, cx))
             .when(empty, |d| {
-                d.child(div().absolute().size_full().flex().flex_col().items_center().justify_center().gap_2().text_color(k.soft).child(pix("space", 48.)).child(chicago("Nothing here yet").text_size(px(15.)).text_color(k.ink)).child("Double-click to write a task or a note.").child("Drag tasks in from the sides. Paste pictures."))
+                d.child(div().absolute().size_full().flex().flex_col().items_center().justify_center().gap_2().text_color(k.soft).child(pix("space", 48.)).child(chicago("Nothing here yet").text_size(px(15.)).text_color(k.ink)).child("Double-click to write a task or a note.").child("Drag tasks in from the sides. Paste pictures. Draw with the tools below."))
             })
             .children(self.render_peeks(fw, fh, k, cx))
-            .when(held.as_ref().is_some_and(|c| c.ctype == SPACE), |d| {
+            // With a tool out the page is paper: cards and what peeks in do not get in the way.
+            .when(!split && self.sp.art.tool != crate::draw::Tool::Pick, |d| d.child(div().id("sheet").absolute().size_full().block_mouse_except_scroll().cursor_crosshair()
+                .on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    window.focus(&t.focus, cx);
+                    t.sp.fly = None;
+                    t.close_draft(true, window, cx);
+                    t.art_down(e, window, cx);
+                }))
+                .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| { t.art_move(e, cx); }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| t.art_up(cx)))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|t, _, _, cx| t.art_up(cx)))))
+            .children(hud)
+            .children(tools)
+            .when(held.as_ref().is_some_and(|c| [SPACE, SUB].contains(&c.ctype.as_str())), |d| {
                 let b = self.back_box();
                 let on = b.contains(&window.mouse_position());
                 // What peeks in under it takes the pointer, so it catches the drop itself.
@@ -839,7 +1018,7 @@ impl Tdx {
                 div().flex_1().h_full().px_3().flex().items_center().gap_2().bg(bg).text_color(ink).when(n > 0, |d| d.border_l_2().border_color(k.edge)).child(chicago(*name).text_size(px(13.))).child(chicago(counts[n].to_string()).text_size(px(12.)).opacity(0.85))
             }))
         });
-        div().size_full().flex().flex_col().child(self.space_bar(finished, z, k, cx)).child(
+        div().size_full().flex().flex_col().child(self.space_bar(finished, k, cx)).child(
             div()
                 .flex_1()
                 .min_h_0()
@@ -850,7 +1029,7 @@ impl Tdx {
         .into_any_element()
     }
 
-    fn space_bar(&self, finished: usize, z: f32, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn space_bar(&self, finished: usize, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let b = |id: &'static str, icon: Option<&'static str>, name: String, on: bool, tip: &'static str, cx: &mut Context<Self>| {
             let key = self.key(id);
             let tip = if key.is_empty() { tip.to_string() } else { format!("{tip}  {key}") };
@@ -889,7 +1068,6 @@ impl Tdx {
             .child(b("space-peek", Some("clock"), "Due soon".into(), self.lay.space_peek, "Let what is due peek in from the right", cx))
             .child(div().flex_1())
             .when(finished > 0, |d| d.child(b("space-clear", Some("sweep"), format!("Clear {finished} finished"), false, "Take finished cards off the page", cx)))
-            .when(!split, |d| d.child(b("zoom-fit", None, format!("{:.0}%", z * 100.), false, "See everything", cx)))
     }
 
     /// What is due, or one category, to drag from. The inbox is a panel, as everywhere.
@@ -1035,7 +1213,7 @@ impl Tdx {
                 .border_color(k.go)
                 .shadow_lg()
                 .child(div().px_1().py_1().text_size(px(14.)).child(Textarea::new(&d.ed).appearance(false).bordered(false)))
-                .child(div().h(px(26.)).px_1().flex().items_center().gap_1().border_t_1().border_color(k.rule).child(pick("d-task", "Task", !note, false, cx)).child(pick("d-note", "Note", note, true, cx)).child(div().flex_1()).child(div().text_size(px(11.)).text_color(k.soft).child("⇥ switch   ↵ save")))
+                .when(d.label.is_none(), |e| e.child(div().h(px(26.)).px_1().flex().items_center().gap_1().border_t_1().border_color(k.rule).child(pick("d-task", "Task", !note, false, cx)).child(pick("d-note", "Note", note, true, cx)).child(div().flex_1()).child(div().text_size(px(11.)).text_color(k.soft).child("⇥ switch   ↵ save"))))
                 .into_any_element(),
         )
     }
@@ -1061,7 +1239,8 @@ impl Tdx {
         let alone = i.kind == "image";
         let renaming = here && self.edit == Some(Edit::Rename(i.id.clone()));
         let (icon, colour) = self.face(&i);
-        let kids: Vec<Item> = self.b.children.get(&i.id).into_iter().flatten().filter_map(|c| self.b.item(c)).cloned().collect();
+        let held_id = self.drag.as_ref().map(|d| d.card.item.clone());
+        let kids: Vec<Item> = self.blocks_in(&i.id).iter().filter(|c| held_id.as_ref() != Some(c) && !shut).filter_map(|c| self.b.item(c)).cloned().collect();
         // What the colour says, in words, then what else there is to know.
         let mut small: Vec<String> = vec![];
         if !said.is_empty() {
@@ -1091,11 +1270,31 @@ impl Tdx {
                             div().font_weight(FontWeight::SEMIBOLD).when(shut, |d| d.line_through().font_weight(FontWeight::NORMAL)).child(if i.title.is_empty() { "Untitled".to_string() } else { i.title.clone() }).into_any_element()
                         })
                         .when(!small.is_empty(), |d| d.child(div().text_size(px(12. * u)).line_height(px(17. * u)).child(small.join("  ·  "))))
-                        .when(!i.is_task() && !i.body.is_empty(), |d| d.child(div().pt(px(3. * u)).child(mini(&i.body.lines().take(14).collect::<Vec<_>>().join("\n"), u * 0.9, k))))
-                        .children(kids.iter().filter(|_| !shut).map(|c| div().pt(px(3. * u)).flex().gap(px(6. * u)).text_size(px(12.5 * u)).child(self.check_at(c, 13. * u, ink, k, cx)).child(div().flex_1().min_w_0().when(!c.open(), |d| d.line_through().opacity(0.7)).child(c.title.clone())))),
+                        .when(!i.is_task() && !i.body.is_empty(), |d| d.child(div().pt(px(3. * u)).child(mini(&i.body.lines().take(14).collect::<Vec<_>>().join("\n"), u * 0.9, k)))),
                 )
                 .when(!shut && !i.badge().is_empty(), |d| d.child(div().flex_none().font_weight(FontWeight::BOLD).child(i.badge())))
         });
+        // Blocks in a block, like Scratch: the card is a clamp around its subtasks.
+        let back = point(px((at.0 - s.x) * z), px((at.1 - s.y) * z));
+        let slot = self.sp.snap.as_ref().filter(|n| n.0 == i.id && !lifted).map(|n| n.1);
+        let adding = !lifted && self.edit == Some(Edit::Sub(i.id.clone()));
+        let mut blocks: Vec<AnyElement> = vec![];
+        let mut above = bg;
+        for n in 0..=kids.len() {
+            if slot == Some(n) {
+                blocks.push(div().h(px(32. * u)).border_2().border_dashed().border_color(ink).bg(k.go.opacity(0.35)).into_any_element());
+            }
+            if let Some(c) = kids.get(n) {
+                let (d, own) = self.kid_block(c, &i.id, above, u, k, cx);
+                above = own;
+                blocks.push(slide(format!("kid|{}", c.id), &self.motion, back, self.born.contains(&c.id), d).into_any_element());
+            }
+        }
+        if adding {
+            blocks.push(div().bg(k.sheet).text_color(k.ink).text_size(px(13.)).child(Input::new(&self.input).appearance(false).bordered(false).h(px(24.))).into_any_element());
+        }
+        let clamp = (!blocks.is_empty()).then(|| div().pl(px(12. * u)).pb(px(8. * u)).flex().flex_col().gap(px(2.)).children(blocks));
+        let words = words.map(|w| slide(format!("head|{}", i.id), &self.motion, back, false, w));
         let (id1, id2) = (i.id.clone(), i.id.clone());
         let pull = |edge: bool, d: Stateful<Div>, cx: &mut Context<Self>| {
             let id = i.id.clone();
@@ -1136,6 +1335,7 @@ impl Tdx {
             .when(shut, |d| d.opacity(0.7))
             .children(pic.map(|(p, r)| img(p).w(px(w * z - 2.)).h(px(w * z * r)).object_fit(ObjectFit::Cover)))
             .children(words)
+            .children(clamp)
             .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
                 window.focus(&t.focus, cx);
                 t.close_draft(true, window, cx);
@@ -1156,6 +1356,58 @@ impl Tdx {
         let card = Card { item: i.id.clone(), ctype: SPACE.into(), cid: String::new(), title: i.title.clone(), w: 0.94, h: 60. };
         let d = self.draggable(d, &i, card).children(grips).child(pop);
         if held { d.into_any_element() } else { slide(format!("sp|{}", i.id), &self.motion, point(px(at.0 * z), px(at.1 * z)), self.born.contains(&i.id), d).into_any_element() }
+    }
+
+    /// One subtask as a block: its own colour, a notch that fits what is above it, and a life of
+    /// its own. Drag it out and it is a card again.
+    fn kid_block(&self, c: &Item, card: &str, above: Hsla, u: f32, k: Ink, cx: &mut Context<Self>) -> (Stateful<Div>, Hsla) {
+        let here = self.cur.ctype == SUB && self.cur.item.as_deref() == Some(&c.id);
+        let shut = !c.open();
+        let (h, said) = heat(c, now_local());
+        let (bg, ink) = match paint(h).filter(|_| !shut) {
+            Some((n, true)) => k.solid(n),
+            Some((n, false)) => (k.tint(n).unwrap_or(k.sheet), k.ink),
+            None if shut => (k.hover, k.faint),
+            None => (k.sheet, k.ink),
+        };
+        let renaming = here && self.edit == Some(Edit::Rename(c.id.clone()));
+        let (a, b, p1, p2) = (c.id.clone(), c.id.clone(), card.to_string(), card.to_string());
+        let d = div()
+            .id(SharedString::from(format!("kid-{}", c.id)))
+            .relative()
+            .bg(bg)
+            .text_color(ink)
+            .border_1()
+            .border_color(if here { k.go } else { ink.opacity(0.5) })
+            .when(here, |d| d.border_2())
+            .px(px(7. * u))
+            .pt(px(7. * u))
+            .pb(px(5. * u))
+            .text_size(px(12.5 * u))
+            .line_height(px(17. * u))
+            .cursor_grab()
+            .child(div().absolute().left(px(12. * u)).top(px(-2.)).w(px(18. * u)).h(px(5. * u)).bg(above).border_b_1().border_l_1().border_r_1().border_color(ink.opacity(0.5)))
+            .child(div().flex().gap(px(7. * u)).child(self.check_at(c, 14. * u, ink, k, cx)).child(div().flex_1().min_w_0().child(if renaming {
+                div().bg(k.sheet).text_color(k.ink).text_size(px(13.)).child(Input::new(&self.input).appearance(false).bordered(false).h(px(20.))).into_any_element()
+            } else {
+                div().when(shut, |d| d.line_through()).child(if c.title.is_empty() { "Untitled".to_string() } else { c.title.clone() }).into_any_element()
+            }).when(!said.is_empty() && !shut, |d| d.child(div().text_size(px(11. * u)).line_height(px(15. * u)).child(said)))))
+            .on_click(cx.listener(move |t, e: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&t.focus, cx);
+                t.close_draft(true, window, cx);
+                t.select(SUB, &p1, Some(a.clone()), cx);
+                if e.click_count() > 1 {
+                    t.open(&a, window, cx)
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                t.select(SUB, &p2, Some(b.clone()), cx);
+                t.item_menu(e.position, window, cx)
+            }));
+        let held = Card { item: c.id.clone(), ctype: SUB.into(), cid: card.into(), title: c.title.clone(), w: 0.94, h: 32. };
+        (self.draggable(d, c, held), bg)
     }
 
     /// "Write here" from the menu: where it was opened.
