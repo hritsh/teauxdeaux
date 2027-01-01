@@ -910,7 +910,11 @@ impl Tdx {
             // A day is a record, so it keeps what was finished. Lists are for what is left.
             _ => {
                 let recent = tdx_core::store::now_ms() - 12 * 3_600_000;
-                self.b.cards(ctype, cid).iter().filter(|p| self.b.items[&p.item_id].closed_at.is_none_or(|t| t > recent)).map(|p| p.item_id.clone()).collect()
+                let mut v: Vec<String> = self.b.cards(ctype, cid).iter().filter(|p| self.b.items[&p.item_id].closed_at.is_none_or(|t| t > recent)).map(|p| p.item_id.clone()).collect();
+                if ctype == TRAY {
+                    self.order_inbox(&mut v);
+                }
+                v
             }
         }
     }
@@ -1473,6 +1477,9 @@ impl Tdx {
                 }
             }
             "move-up" | "move-down" => {
+                if ct == TRAY && self.sorted_inbox(cx) {
+                    return;
+                }
                 let l = self.list(&ct, &cc);
                 let Some(i) = l.iter().position(|x| *x == id) else { return };
                 // At the edge of a part of the day it goes on into the next one.
@@ -1520,6 +1527,9 @@ impl Tdx {
     /// Every drop, by mouse or keyboard, ends up here.
     pub fn drop_card(&mut self, c: &Card, ctype: &str, cid: &str, before: Option<&str>, cx: &mut Context<Self>) {
         if before == Some(c.item.as_str()) {
+            return;
+        }
+        if ctype == TRAY && c.ctype == TRAY && c.cid == cid && self.sorted_inbox(cx) {
             return;
         }
         match ctype {

@@ -93,6 +93,9 @@ pub struct Layout {
     pub aligned: std::collections::BTreeMap<String, u8>,
     /// The tabs at the top, in order, by name.
     pub bar: Vec<String>,
+    /// How the inbox is ordered (`order::SORTS`) and what it is grouped by (`order::GROUPS`).
+    pub inbox_sort: String,
+    pub inbox_group: String,
     /// The Space: the page point in its corner and the zoom, whether it is split in three,
     /// what the list at its side shows (nothing is shut), and whether what is due peeks in.
     pub space: [f32; 3],
@@ -142,6 +145,8 @@ impl Default for Layout {
             outline: false,
             aligned: Default::default(),
             bar: vec![],
+            inbox_sort: "new".into(),
+            inbox_group: String::new(),
             space: [-40., -40., 1.],
             space_split: false,
             space_side: String::new(),

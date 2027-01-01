@@ -114,7 +114,23 @@ impl Tdx {
             .when(n > 0, |d| d.child(div().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
             .child(div().flex_1())
             .when(p == Panel::Inbox, |d| {
-                d.child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
+                let now = crate::order::SORTS.iter().find(|s| s.0 == self.lay.inbox_sort).unwrap_or(&crate::order::SORTS[0]);
+                d.child(
+                    div()
+                        .id("order")
+                        .h(px(20.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .border_1()
+                        .border_color(k.faint)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(k.go).text_color(k.on_go))
+                        .child(div().text_size(px(11.5)).child(format!("{} ▾", now.1)))
+                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Sort and group").build(w, cx))
+                        .on_click(cx.listener(|t, e: &ClickEvent, window, cx| t.order_menu().show(e.position(), window, cx))),
+                )
+                .child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
                     if matches!(t.view, View::Notes | View::Space) { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
                 })))
             })

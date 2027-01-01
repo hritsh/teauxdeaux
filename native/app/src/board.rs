@@ -611,6 +611,11 @@ impl Tdx {
                 self.lay.save();
             }
             "nothing" => {}
+            "insort" | "ingroup" => {
+                let at = if verb == "insort" { &mut self.lay.inbox_sort } else { &mut self.lay.inbox_group };
+                *at = arg.into();
+                self.lay.save();
+            }
             "prep" | "evlink" | "evcal" | "evcals" | "evall" | "evhide" => self.event_run(verb, arg, cx),
             "show" => {
                 self.toggle_cat(arg);
@@ -679,6 +684,7 @@ impl Tdx {
         let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
         let (mut rows, mut done): (Vec<AnyElement>, Vec<AnyElement>) = (vec![], vec![]);
         let (mut live, mut gone): (Vec<String>, Vec<String>) = (vec![], vec![]);
+        let mut group: Option<String> = None;
         let finished = if part.is_some() { 0 } else { self.done_in(ctype, cid) };
         let fold = format!("{ctype}:{cid}");
         let fold_key = part.map_or(fold.clone(), |p| format!("{fold}#{p}"));
@@ -704,6 +710,15 @@ impl Tdx {
             }
             unsure |= i.size.is_some() && self.width_of(&i, ctype, cid2(ctype, &c2)).is_none();
             let last = finished > 0 && !i.open();
+            if ctype == TRAY && !last {
+                let g = self.inbox_group(&i);
+                if !g.1.is_empty() && group.as_deref() != Some(g.1) {
+                    // A name over each group. It counts as a row, so scrolling to a card stays right.
+                    rows.push(div().flex_none().w_full().pt(px(if group.is_some() { 8. } else { 1. })).px(px(3.)).text_color(k.soft).child(chicago(g.1).text_size(px(11.))).into_any_element());
+                    live.push(String::new());
+                    group = Some(g.1.into());
+                }
+            }
             if last { &mut gone } else { &mut live }.push(i.id.clone());
             let mut skip = 0.;
             if !blocks.is_empty() && !last {
@@ -722,7 +737,10 @@ impl Tdx {
         let sel = self.cur.item.as_deref().filter(|_| self.cur.ctype == ctype && self.cur.cid == cid);
         // After the open ones come the drop line, the new task's field, the empty paper and the fold.
         let field = rows.len() + (line == Some(None)) as usize;
-        let at = if adding { Some(field) } else { sel.and_then(|s| live.iter().position(|i| i == s).or_else(|| gone.iter().position(|i| i == s).map(|i| field + 2 + i))) };
+        // What is written now will be the newest, so it is written where that goes.
+        let above = adding && ctype == TRAY && self.lay.inbox_sort == "new" && self.lay.inbox_group.is_empty();
+        let pen = |d: Stateful<Div>| d.child(div().flex_none().px_2().py(px(6.)).bg(k.sheet).border_2().border_color(k.go).child(Input::new(&self.input).appearance(false).bordered(false).h(px(20.))));
+        let at = if above { Some(0) } else if adding { Some(field) } else { sel.and_then(|s| live.iter().position(|i| i == s).or_else(|| gone.iter().position(|i| i == s).map(|i| field + 2 + i))) };
         if unsure {
             // Heights are known once drawn, so draw once more.
             cx.spawn(async move |t, cx| t.update(cx, |_, cx| cx.notify()).ok()).detach();
@@ -739,9 +757,10 @@ impl Tdx {
             .gap(px(4.))
             .p(px(5.))
             .when(here, |d| d.border_1().border_color(k.go))
+            .when(above, pen)
             .children(rows)
             .when(line == Some(None), |d| d.child(div().flex_none().h(px(4.)).w_full().bg(k.go)))
-            .when(adding, |d| d.child(div().flex_none().px_2().py(px(6.)).bg(k.sheet).border_2().border_color(k.go).child(Input::new(&self.input).appearance(false).bordered(false).h(px(20.)))))
+            .when(adding && !above, pen)
             .child(
                 // Empty paper: click to write on it, right-click for more.
                 div()

@@ -14,6 +14,7 @@ mod month;
 mod motion;
 mod mood;
 mod notes;
+mod order;
 mod overlay;
 mod panes;
 mod pi;
