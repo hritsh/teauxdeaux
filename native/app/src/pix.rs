@@ -3,6 +3,7 @@
 
 use crate::theme::Ink;
 use gpui_kit::*;
+use crate::zoom::{px, real};
 use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex}};
 
 const ART: &str = include_str!("../../art/icons.txt");
@@ -96,7 +97,7 @@ pub fn tile_at(name: &str, colour: Option<&str>, size: f32, k: Ink) -> Div {
             move |b, _, window, _| {
                 let Some(grid) = grid else { return };
                 let c = f32::from(b.size.width) * 0.8 / 16.;
-                let o = b.origin + point(px(c * 2.), px(c * 2.));
+                let o = b.origin + point(real(c * 2.), real(c * 2.));
                 for (y, row) in grid.iter().enumerate() {
                     let row = row.as_bytes();
                     let mut x = 0;
@@ -105,7 +106,7 @@ pub fn tile_at(name: &str, colour: Option<&str>, size: f32, k: Ink) -> Div {
                         let [b, g, r, a] = self::colour(row[x]);
                         if a > 0 {
                             // A hair over, so no seams show between cells.
-                            let at = Bounds::new(o + point(px(x as f32 * c), px(y as f32 * c)), gpui_kit::size(px(n as f32 * c + 0.3), px(c + 0.3)));
+                            let at = Bounds::new(o + point(real(x as f32 * c), real(y as f32 * c)), gpui_kit::size(real(n as f32 * c + 0.3), real(c + 0.3)));
                             window.paint_quad(fill(at, rgb((r as u32) << 16 | (g as u32) << 8 | b as u32)));
                         }
                         x += n;

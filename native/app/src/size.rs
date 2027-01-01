@@ -3,6 +3,7 @@
 
 use crate::{app::{*, View}, board::{Fit, PART_HEAD}, motion::Tap, pix, theme::*};
 use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
+use crate::zoom::{px, real};
 use serde_json::{Value, json};
 use std::time::Instant;
 use tdx_core::model::*;
@@ -105,7 +106,7 @@ impl Tdx {
     fn wide(&self, text: &str, cx: &App) -> f32 {
         let t = cx.text_system();
         let id = t.resolve_font(&Font { weight: FontWeight::BOLD, ..font(".SystemUIFont") });
-        text.chars().map(|c| t.advance(id, px(1.), c).map_or(0.9, |a| f32::from(a.width))).sum()
+        text.chars().map(|c| t.advance(id, real(1.), c).map_or(0.9, |a| f32::from(a.width))).sum()
     }
 
     pub fn goods(&self, i: &Item, meta: &[String], cx: &App) -> Goods {
@@ -132,7 +133,7 @@ impl Tdx {
     }
 
     fn plain_of(&self, i: &Item, ctype: &str, cid: &str) -> f32 {
-        self.seen_at(i, ctype, cid).map_or(34., |b| if i.size.is_some() { 34. } else { f32::from(b.size.height) })
+        self.seen_at(i, ctype, cid).map_or(34., |b| if i.size.is_some() { 34. } else { f32::from(b.size.height) / self.zoom_at(ctype) })
     }
 
     fn seen_at(&self, i: &Item, ctype: &str, cid: &str) -> Option<Bounds<Pixels>> {
@@ -141,7 +142,7 @@ impl Tdx {
 
     /// The width of a card in a list. The board knows; elsewhere it is what it last was.
     pub fn width_of(&self, i: &Item, ctype: &str, cid: &str) -> Option<f32> {
-        if ctype == DAY && self.view == View::Board { Some(self.lay.day_w - 11.) } else { self.seen_at(i, ctype, cid).map(|b| f32::from(b.size.width)) }
+        if ctype == DAY && self.view == View::Board { Some(self.lay.day_w - 11.) } else { self.seen_at(i, ctype, cid).map(|b| f32::from(b.size.width) / self.zoom_at(ctype)) }
     }
 
     /// The corner to pull. It shows when the card is under the pointer or selected.
@@ -179,13 +180,15 @@ impl Tdx {
             return self.resize(id, None, cx);
         }
         let meta = self.meta_text(&i, ctype, cid, cx);
-        let plain = plain(&self.goods(&i, &meta, cx), f32::from(b.size.width));
-        self.pull = Some(Pull::Size { item: id.into(), at: (ctype.into(), cid.into()), from: at, was: b, now: b.size.height.into(), plain, long });
+        let z = self.zoom_at(ctype);
+        let plain = plain(&self.goods(&i, &meta, cx), f32::from(b.size.width) / z);
+        self.pull = Some(Pull::Size { item: id.into(), at: (ctype.into(), cid.into()), from: at, was: b, now: f32::from(b.size.height) / z, plain, long });
         cx.notify();
     }
 
     /// The hand moved. True if a corner is what it holds.
     pub fn pull_corner(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        let z = match &self.pull { Some(Pull::Size { at, .. }) => self.zoom_at(&at.0), _ => 1. };
         let Some(Pull::Size { item, at, from, was, now, plain, long }) = &mut self.pull else { return false };
         let d = e.position - *from;
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
@@ -208,7 +211,7 @@ impl Tdx {
             return true;
         }
         let was_plain = *now <= *plain + PLAIN;
-        *now = (f32::from(was.size.height) + dy).clamp(*plain, 1600.);
+        *now = ((f32::from(was.size.height) + dy) / z).clamp(*plain, 1600.);
         if (*now <= *plain + PLAIN) != was_plain {
             self.tap(Tap::Snap);
         }
@@ -244,7 +247,7 @@ impl Tdx {
             });
         } else {
             let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
-            let was = self.seen_at(&i, &ctype, &cid).map_or(34., |b| f32::from(b.size.height));
+            let was = self.seen_at(&i, &ctype, &cid).map_or(34., |b| f32::from(b.size.height) / self.zoom_at(&ctype));
             let next = to.map_or_else(|| plain(&self.goods(&i, &self.meta_text(&i, &ctype, &cid, cx), cx), self.width_of(&i, &ctype, &cid).unwrap_or(230.)), |t| t as f32);
             self.settle = Some((id.into(), Instant::now(), 0., was - next));
             self.act(cx, |s| s.edit(id, "resize", &[("size", json!(to))]));

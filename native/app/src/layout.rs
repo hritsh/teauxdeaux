@@ -112,6 +112,8 @@ pub struct Layout {
     /// Days on the board have an afternoon, an evening and a night, and where each begins.
     pub parts: bool,
     pub parts_at: [f32; 3],
+    /// How big each panel is drawn, by name; what is not here is at 1.
+    pub zooms: std::collections::BTreeMap<String, f32>,
 }
 
 pub type TabCol = (f32, Vec<(f32, usize, Vec<String>)>);
@@ -162,6 +164,7 @@ impl Default for Layout {
             pen: ("red".into(), 4., false),
             parts: true,
             parts_at: [0.46, 0.64, 0.82],
+            zooms: Default::default(),
         }
     }
 }
@@ -208,6 +211,8 @@ impl Layout {
         if self.space_side == "inbox" {
             self.space_side.clear();
         }
+        self.zooms.retain(|_, z| z.is_finite());
+        self.zooms.values_mut().for_each(|z| *z = z.clamp(0.7, 2.));
         fix(&mut self.space[0], -1e6, 1e6);
         fix(&mut self.space[1], -1e6, 1e6);
         fix(&mut self.space[2], 0.15, 3.);

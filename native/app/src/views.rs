@@ -3,6 +3,7 @@
 
 use crate::{app::{*, View}, docview, keys::run, motion::Tap, pix::pix, theme::*};
 use gpui_kit::{component::{input::Input, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::px;
 use serde_json::{Value, json};
 use tdx_core::{model::short_date, vault::{self, File, Saved, Vault, hash}, views::{Rec, Spec, fill, is_view, set_front}};
 

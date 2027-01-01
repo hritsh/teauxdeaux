@@ -4,6 +4,7 @@
 use crate::{app::{*, View}, keys::run, pix::pix, theme::*};
 use chrono::{Datelike, Duration, NaiveDate};
 use gpui_kit::{component::native_menu::NativeMenu, prelude::FluentBuilder, *};
+use crate::zoom::{px, real, scale};
 use std::time::Instant;
 use tdx_core::{helper::Event, model::*, parse::format_time};
 
@@ -118,8 +119,8 @@ impl Tdx {
         let (from, weeks) = grid(self.month);
         let size = self.month_box.get().size;
         let cell = f32::from(size.height).max(200.) / weeks as f32;
-        let narrow = f32::from(size.width) / 7. < 135.;
-        let room = ((cell - 28.) / 21.).floor().max(1.) as usize;
+        let narrow = f32::from(size.width) / 7. < 135. * scale();
+        let room = ((cell / scale() - 28.) / 21.).floor().max(1.) as usize;
         let measure = self.month_box.clone();
 
         let rows = (0..weeks).map(|w| {
@@ -327,7 +328,7 @@ impl Tdx {
         let date: NaiveDate = d.parse().ok()?;
         let n = (date - from).num_days();
         let b = self.month_box.get().size;
-        let (w, h) = (300., 380f32.min(f32::from(b.height)));
+        let (w, h) = (300. * scale(), (380. * scale()).min(f32::from(b.height)));
         let x = ((n % 7) as f32 * f32::from(b.width) / 7.).min(f32::from(b.width) - w - 6.);
         let y = ((n / 7) as f32 * cell).min(f32::from(b.height) - h);
         let ev: Vec<Event> = self.events_on(&d).into_iter().cloned().collect();
@@ -336,10 +337,10 @@ impl Tdx {
                 .id("day")
                 .occlude()
                 .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(w))
-                .h(px(h))
+                .left(real(x))
+                .top(real(y))
+                .w(real(w))
+                .h(real(h))
                 .bg(k.paper)
                 .border_2()
                 .border_color(k.go)

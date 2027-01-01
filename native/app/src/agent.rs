@@ -4,6 +4,7 @@
 
 use crate::{app::{*, View}, docview, pi::Who, pix::pix, theme::*};
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder, *};
+use crate::zoom::{px, real, scaled, zoomed};
 use std::collections::HashSet;
 use serde_json::{Value, json};
 use tdx_core::{hub::Hub, model::*, models::{Choice, Mind, Used, money, short}, vault};
@@ -322,6 +323,8 @@ impl Tdx {
     }
 
     pub fn render_agent(&mut self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let z = self.zoom_of("agent");
+        let _s = scaled(z);
         let hermes = self.lay.hermes;
         let (log, busy) = if hermes { (&self.agent.log, self.agent.busy) } else { (&self.pi.log, self.pi.busy) };
         let last = log.len().saturating_sub(1);
@@ -395,16 +398,16 @@ impl Tdx {
         });
         let may_log = self.mind(hermes).free();
         div()
-            .w(px(self.lay.agent_w))
+            .w(real(self.lay.agent_w))
             .h_full()
             .flex_none()
             .flex()
-            .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+            .child(div().id("grip").w(real(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
                 t.pull = Some(Pull::AgentW(f32::from(e.position.x), t.lay.agent_w));
                 cx.notify()
             })))
             .child(
-                div()
+                zoomed("agent", z, div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -429,7 +432,7 @@ impl Tdx {
                     .child(div().px_1().py_1().flex().items_end().child(div().flex_1().min_w_0().child(Textarea::new(&self.pi_input).appearance(false).bordered(false))).when(busy && !hermes, |d| d.child(div().id("stop").m_1().px_2().py_1().border_1().border_color(k.ink).cursor_pointer().child(chicago("Stop")).on_click(cx.listener(|t, _, _, cx| {
                         t.pi.stop();
                         cx.notify()
-                    }))))),
+                    })))))),
             )
             .into_any_element()
     }

@@ -4,6 +4,7 @@
 
 use crate::theme::Ink;
 use gpui_kit::{prelude::FluentBuilder, component::text::{markdown_ast as mdast, MarkdownExtensions, MarkdownNode, TextView, TextViewStyle}, *};
+use crate::zoom::px;
 use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock, Mutex}};
 use tdx_core::reader::{blob_dir, valid_blob};

@@ -3,6 +3,7 @@
 
 use crate::{app::{*, View}, keys::run, layout::*, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::Input, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::px;
 use std::time::{Duration, Instant};
 use tdx_core::model::*;
 

@@ -2,6 +2,7 @@
 
 use crate::{app::{*, View}, keys::run, layout::*, motion::{LENGTH, ms, Tap, slide}, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::Input, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::{px, scaled, zoomed};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use tdx_core::{helper::Event, model::*, parse::format_time, reader::blob_dir};
 
@@ -101,6 +102,9 @@ impl Render for Tdx {
         // On the Space only the page under the cards moves, with the cards on it.
         let still = std::mem::take(&mut self.sp.still);
         self.lay.space_split.hash(&mut h);
+        for (n, z) in &self.lay.zooms {
+            (n, (z * 100.) as i32).hash(&mut h);
+        }
         (self.lay.parts, self.lay.parts_at.map(|x| (x * 2000.) as i32)).hash(&mut h);
         for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
             (x as i32).hash(&mut h);
@@ -131,11 +135,27 @@ impl Render for Tdx {
         let main = match self.view {
             View::Space => self.render_space(k, window, cx),
             View::Board => self.render_board(k, window, cx),
-            View::Kanban => self.render_kanban(k, window, cx),
-            View::Month => self.render_month(k, window, cx),
+            View::Kanban => {
+                let z = self.zoom_of("kanban");
+                let _s = scaled(z);
+                zoomed("kanban", z, self.render_kanban(k, window, cx)).into_any_element()
+            },
+            View::Month => {
+                let z = self.zoom_of("month");
+                let _s = scaled(z);
+                zoomed("month", z, self.render_month(k, window, cx)).into_any_element()
+            },
             View::Notes => self.render_notes(k, window, cx),
-            View::Matrix => self.render_matrix(k, window, cx),
-            View::Shelf => self.render_shelf(k, window, cx),
+            View::Matrix => {
+                let z = self.zoom_of("matrix");
+                let _s = scaled(z);
+                zoomed("matrix", z, self.render_matrix(k, window, cx)).into_any_element()
+            },
+            View::Shelf => {
+                let z = self.zoom_of("shelf");
+                let _s = scaled(z);
+                zoomed("shelf", z, self.render_shelf(k, window, cx)).into_any_element()
+            },
             View::Vault => self.render_vault(k, window, cx),
         };
         let rise = self.moving(self.toast.as_ref().map(|t| (t.1, 40.)), window, cx);
@@ -1231,7 +1251,7 @@ impl Tdx {
                 });
                 self.tap(Tap::Land);
             }
-            Some(Pull::Size { item, was, now, plain, .. }) => self.corner_end(&item, was.size.height.into(), now, plain, cx),
+            Some(Pull::Size { item, at, was, now, plain, .. }) => self.corner_end(&item, f32::from(was.size.height) / self.zoom_at(&at.0), now, plain, cx),
             Some(Pull::Pane(..)) => self.keep_tabs(),
             Some(Pull::Space { item, was, now, .. }) if was != now => self.pull_space_end(&item, now, cx),
             Some(Pull::Part(_) | Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),

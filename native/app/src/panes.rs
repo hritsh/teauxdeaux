@@ -2,6 +2,7 @@
 
 use crate::{app::*, docview, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
+use crate::zoom::px;
 use tdx_core::{model::*, reader};
 
 impl Tdx {

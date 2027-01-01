@@ -3,6 +3,7 @@
 //! Every pair of text and background here passes WCAG AA.
 
 use gpui_kit::{component::{Theme, ThemeMode}, *};
+use crate::zoom::px;
 
 #[derive(Clone, Copy)]
 pub struct Ink {

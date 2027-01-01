@@ -6,6 +6,7 @@
 
 use crate::{app::{*, View}, canvas::mini, keys::run, motion::{Tap, slide}, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::{Input, InputEvent, Textarea, TextareaState}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::{px, real, scaled, zoomed};
 use serde_json::json;
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc};
 use tdx_core::{model::*, parse::{self, Parsed}, reader::{self, blob_dir}, store::Store};
@@ -1072,6 +1073,8 @@ impl Tdx {
 
     /// What is due, or one category, to drag from. The inbox is a panel, as everywhere.
     fn render_side(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let z = self.zoom_of("space-side");
+        let _s = scaled(z);
         let now = self.lay.space_side.clone();
         let mut all: Vec<(&'static str, &'static str, Option<&'static str>, &'static str, usize)> = vec![(SOON, "Due soon", None, "clock", self.space_side(SOON).len())];
         for c in &CATS {
@@ -1110,8 +1113,8 @@ impl Tdx {
             })
             .collect();
         let bare = self.list(CAT, &now).is_empty() && self.edit.is_none();
-        div()
-            .w(px(SIDE))
+        zoomed("space-side", z, div()
+            .w(real(SIDE))
             .h_full()
             .flex_none()
             .flex()
@@ -1121,7 +1124,7 @@ impl Tdx {
             .border_color(k.edge)
             .child(div().flex_none().p(px(6.)).flex().flex_wrap().gap(px(4.)).border_b_1().border_color(k.rule).children(chips))
             .when(bare, |d| d.child(div().px_3().pt_3().text_color(k.soft).child("Nothing here. Drag cards back to put them here.")))
-            .child(self.column(CAT, &now, 0., k, cx))
+            .child(self.column(CAT, &now, 0., k, cx)))
     }
 
     /// What is due but not on the page leans in from the right edge.

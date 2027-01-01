@@ -3,6 +3,7 @@
 
 use crate::{app::{*, View}, notes::SEALED, pix::pix, tabs::{FileDrag, FileGhost}, theme::*};
 use gpui_kit::{prelude::FluentBuilder, *};
+use crate::zoom::px;
 use tdx_core::vault;
 
 /// One line of the tree, as drawn.

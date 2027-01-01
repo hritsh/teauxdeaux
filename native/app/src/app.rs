@@ -1190,6 +1190,9 @@ impl Tdx {
         if cmd == "space-write" {
             return self.space_write(window, cx);
         }
+        if cmd.starts_with("zoom-") && self.zoom_panel(cmd, window, cx) {
+            return;
+        }
         if self.run_space(cmd, window, cx) {
             return;
         }

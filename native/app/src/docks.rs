@@ -3,6 +3,7 @@
 
 use crate::{app::{*, View}, keys::run, layout::*, lists::ListDrag, pix::{pix, tile}, theme::*};
 use gpui_kit::{component::{input::Textarea, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::{panel_key, px, real, scaled, zoomed};
 use std::collections::BTreeMap;
 use tdx_core::model::*;
 
@@ -41,12 +42,16 @@ impl Tdx {
                 );
             }
             let share = if n == 2 && !across { if i == 0 { self.lay.split } else { 1. - self.lay.split } } else { 1. };
+            let (key, z) = (panel_key(*p), self.zoom_of(panel_key(*p)));
+            let bigger = scaled(z);
             let body = match p {
                 Panel::Inbox => self.inbox(k, cx).into_any_element(),
                 Panel::Pad => div().flex_1().min_h_0().px_2().py_1().relative().child(Textarea::new(&self.pad).appearance(false).bordered(false).h(relative(1.))).children(self.pen_caret(&self.pad, k.go)).into_any_element(),
                 Panel::Lists => self.lists(across, k, cx).into_any_element(),
             };
             let (p, p2) = (*p, *p);
+            let inside = zoomed(key, z, div().size_full().flex().flex_col().child(self.panel_head(p, k, cx)).child(body));
+            drop(bigger);
             kids.push(
                 div()
                     .id(p.name())
@@ -59,8 +64,7 @@ impl Tdx {
                     .bg(k.panel)
                     .border_1()
                     .border_color(k.edge)
-                    .child(self.panel_head(p, k, cx))
-                    .child(body)
+                    .child(inside)
                     .drag_over::<PanelDrag>(move |d, _, _, _| d.border_t_4().border_color(k.go))
                     .on_drop(cx.listener(move |t, d: &PanelDrag, _, cx| {
                         cx.stop_propagation();
@@ -110,14 +114,15 @@ impl Tdx {
             .bg(k.head)
             .cursor_grab()
             .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().bg(k.solid(p.colour()).0).child(self.cap(match p { Panel::Inbox => "new-inbox", Panel::Pad => "pad", Panel::Lists => "" }, p.icon(), k)))
-            .child(chicago(p.name()).text_size(px(13.)))
-            .when(n > 0, |d| d.child(div().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
+            .child(chicago(p.name()).text_size(px(13.)).min_w_0().truncate())
+            .when(n > 0, |d| d.child(div().flex_none().px(px(5.)).bg(k.ink).text_color(k.paper).child(chicago(n.to_string()).text_size(px(11.)))))
             .child(div().flex_1())
             .when(p == Panel::Inbox, |d| {
                 let now = crate::order::SORTS.iter().find(|s| s.0 == self.lay.inbox_sort).unwrap_or(&crate::order::SORTS[0]);
                 d.child(
                     div()
                         .id("order")
+                        .flex_none()
                         .h(px(20.))
                         .px(px(6.))
                         .flex()
@@ -130,11 +135,11 @@ impl Tdx {
                         .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Sort and group").build(w, cx))
                         .on_click(cx.listener(|t, e: &ClickEvent, window, cx| t.order_menu().show(e.position(), window, cx))),
                 )
-                .child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
+                .child(div().id("add").flex_none().size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
                     if matches!(t.view, View::Notes | View::Space) { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
                 })))
             })
-            .when(p == Panel::Pad, |d| d.child(div().text_size(px(11.)).text_color(k.soft).child(format!("{} here, ⌘↵ sends", self.key("pad")))))
+            .when(p == Panel::Pad, |d| d.child(div().min_w_0().truncate().text_size(px(11.)).text_color(k.soft).child(format!("{} here, ⌘↵ sends", self.key("pad")))))
             .on_drag(PanelDrag(p), move |d, _, _, cx| {
                 moving.set(true);
                 let p = d.0;
@@ -316,6 +321,8 @@ impl Tdx {
     }
 
     pub fn render_sidebar(&self, k: Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let z = self.zoom_of("side");
+        let _s = scaled(z);
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for i in self.b.items.values().filter(|i| i.open() && i.is_task() && i.parent_id.is_none()) {
             *counts.entry(self.b.cat(i).map_or("none", |c| c.0)).or_default() += 1;
@@ -405,12 +412,12 @@ impl Tdx {
         let at = naming.map(|i| i + if notes { tree.len() } else { 0 }).or(at.filter(|_| notes));
         let rows: Vec<AnyElement> = if notes { tree.into_iter().chain(tasks).collect() } else { tasks.into_iter().chain(tree).collect() };
         div()
-            .w(px(self.lay.side_w))
+            .w(real(self.lay.side_w))
             .h_full()
             .flex_none()
             .flex()
             .child(
-                div()
+                zoomed("side", z, div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -420,9 +427,9 @@ impl Tdx {
                     .border_1()
                     .border_color(k.edge)
                     .when(notes, |d| d.child(self.tree_top(k, cx)))
-                    .child(div().id("sidebar").flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&self.track(if notes { "side-notes" } else { "side" }, at)).pb_4().children(rows)),
+                    .child(div().id("sidebar").flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&self.track(if notes { "side-notes" } else { "side" }, at)).pb_4().children(rows))),
             )
-            .child(div().id("grip").w(px(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+            .child(div().id("grip").w(real(GAP)).h_full().cursor_ew_resize().hover(|d| d.bg(k.go)).on_mouse_down(MouseButton::Left, cx.listener(|t, e: &MouseDownEvent, _, cx| {
                 t.pull = Some(Pull::SideW(f32::from(e.position.x), t.lay.side_w));
                 cx.notify()
             })))

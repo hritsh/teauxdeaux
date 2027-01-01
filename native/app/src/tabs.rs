@@ -625,7 +625,12 @@ impl Tdx {
                     self.swap_leaf(id, t);
                     (self.edit.take(), self.n.pop.take())
                 });
-                let body = self.render_file(k, window, cx);
+                // A canvas has a zoom of its own.
+                let z = if self.n.canvas.is_some() { 1. } else { self.zoom_of("notes") };
+                let body = {
+                    let _s = crate::zoom::scaled(z);
+                    crate::zoom::zoomed("notes", z, self.render_file(k, window, cx))
+                };
                 if let Some(h) = held {
                     (self.edit, self.n.pop) = h;
                     self.swap_leaf(id, t);

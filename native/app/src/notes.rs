@@ -4,6 +4,7 @@
 
 use crate::{app::{*, View}, brain::Job, canvas::Canvas, docview, pen, tabs::Grid, keys::run, pix::{pix, tile}, theme::*, vim::{Mode, Vim}};
 use gpui_kit::{component::{input::{Editor, EditorState, Input, InputEvent, Redo, TextDecoration, TextDecorationCollection, Undo}, native_menu::NativeMenu}, prelude::FluentBuilder, *};
+use crate::zoom::px;
 use regex::Regex;
 use std::{collections::HashSet, ops::Range, sync::LazyLock, time::{Duration, Instant}};
 use tdx_core::{helper::Helper, vault::{self, Place, Saved, hash}};

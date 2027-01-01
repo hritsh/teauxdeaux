@@ -31,6 +31,7 @@ mod theme;
 mod views;
 mod pen;
 mod vim;
+mod zoom;
 
 use gpui_kit::*;
 use tdx_core::APP;
