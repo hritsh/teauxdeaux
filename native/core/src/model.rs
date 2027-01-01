@@ -3,7 +3,7 @@
 
 use crate::{frac, parse::{self, Parsed}, split, store::{Store, new_id, now_ms}};
 use anyhow::{Result, bail};
-use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
 use rusqlite::Row;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -14,6 +14,12 @@ pub const LIST: &str = "list";
 pub const IMPORTANT: &str = "important";
 pub const TRAY: &str = "tray";
 pub const INBOX: &str = "inbox";
+/// The Space: a page where cards lie anywhere. Their `x` and `y` are points on that page, `w`
+/// the width and `h` how many times bigger than ordinary everything in the card is drawn.
+pub const SPACE: &str = "space";
+/// The same cards while the Space is split in three: `x` is the section, 0 to 2, plus how far
+/// across it, so a card keeps its spot in any window. What is being done decides the section.
+pub const SPLIT: &str = "split";
 pub const COLORS: [&str; 7] = ["amber", "sky", "mint", "violet", "pink", "orange", "lime"];
 
 /// What a thing is about. Fixed and short on purpose: the on-device model picks from this
@@ -101,6 +107,70 @@ impl Item {
             (false, true) => "★",
             _ => "",
         }
+    }
+}
+
+/// The parts a day is drawn in. The first is the morning and whatever has no time.
+pub const PARTS: [&str; 4] = ["", "afternoon", "evening", "night"];
+
+pub fn part_of(time: Option<&str>, part: Option<&str>) -> usize {
+    match minute(time, part) {
+        720..1020 => 1,
+        1020..1260 => 2,
+        1260..1440 => 3,
+        _ => 0,
+    }
+}
+
+/// How close something is, most pressing first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Heat {
+    Late,
+    Soon,
+    Today,
+    Tomorrow,
+    Week,
+    Far,
+    None,
+}
+
+/// How pressing an item is at this minute, and how to say so.
+pub fn heat(i: &Item, now: NaiveDateTime) -> (Heat, String) {
+    let day = |d: &Option<String>| d.as_ref().and_then(|d| d.parse::<NaiveDate>().ok());
+    let (due, last) = (day(&i.due_date), day(&i.deadline));
+    let today = now.date();
+    if !i.open() {
+        return (Heat::None, String::new());
+    }
+    if let Some(s) = day(&i.overdue_since).filter(|s| *s < today) {
+        return (Heat::Late, format!("{}d late", (today - s).num_days()));
+    }
+    // Whichever comes first; a deadline has no hour.
+    let by_deadline = last.is_some_and(|l| due.is_none_or(|d| l < d));
+    let Some(d) = (if by_deadline { last } else { due }) else { return (Heat::None, String::new()) };
+    let (time, part) = if by_deadline { (None, None) } else { (i.due_time.as_deref(), i.daypart.as_deref()) };
+    let at = time.map(|t| parse::format_time(t)).or(part.map(String::from));
+    let with = |s: String| match &at { Some(a) => format!("{s} {a}"), None => s };
+    match (d - today).num_days() {
+        n if n < 0 => (Heat::Late, format!("{}d late", -n)),
+        0 => {
+            let m = now.hour() as i64 * 60 + now.minute() as i64;
+            let long = |m: i64| if m < 60 { format!("{m} min") } else if m % 60 < 10 || m >= 180 { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) };
+            if time.is_some() {
+                return match minute(time, None) as i64 - m {
+                    n if n < 0 => (Heat::Late, format!("{} late", long(-n))),
+                    0 => (Heat::Soon, "now".into()),
+                    n if n <= 180 => (Heat::Soon, format!("in {}", long(n))),
+                    _ => (Heat::Today, with("today".into())),
+                };
+            }
+            let hours = match part { Some("morning") => (0, 720), Some("afternoon") => (720, 1020), Some("evening") => (1020, 1260), Some("night") => (1260, 1440), _ => return (Heat::Today, if by_deadline { "due today".into() } else { "today".into() }) };
+            let said = match part { Some("night") => "tonight".to_string(), p => format!("this {}", p.unwrap_or("")) };
+            (if m >= hours.1 { Heat::Late } else if m >= hours.0 { Heat::Soon } else { Heat::Today }, if m >= hours.1 { format!("was {said}") } else { said })
+        }
+        1 => (Heat::Tomorrow, with("tomorrow".into())),
+        n if n < 7 => (Heat::Week, with(d.format("%A").to_string())),
+        _ => (Heat::Far, short_date(&d.to_string(), &today.to_string())),
     }
 }
 
@@ -643,6 +713,55 @@ impl Store {
             s.set_span(item, &day, span)?;
             Ok(day.clone())
         })
+    }
+
+    /// Move something to another part of its day. A time that is already in that part stays.
+    pub fn set_part(&mut self, item: &str, part: usize) -> Result<()> {
+        let (t, p) = (self.str("item", item, "due_time")?, self.str("item", item, "daypart")?);
+        if part_of(t.as_deref(), p.as_deref()) == part {
+            return Ok(());
+        }
+        let name = PARTS.get(part).filter(|p| !p.is_empty());
+        self.batch("move", |s| s.touch(item, &[("due_time", Value::Null), ("daypart", json!(name))]))
+    }
+
+    // ---- the Space ------------------------------------------------------------------------
+
+    /// Lay a card on the Space, or move and resize it there: (x, y, width, how big).
+    /// Putting something there is dealing with it, so it leaves the inbox.
+    pub fn space_put(&mut self, item: &str, split: bool, at: (f64, f64, f64, f64)) -> Result<()> {
+        if !self.exists("item", item)? {
+            bail!("no item {item}");
+        }
+        let t = if split { SPLIT } else { SPACE };
+        self.batch("move", |s| {
+            s.write("placement", &place_id(item, t, ""), &[
+                ("item_id", json!(item)), ("ctype", json!(t)), ("cid", json!("")), ("ord", json!("")), ("free", json!(1)), ("created_at", json!(now_ms())), ("deleted_at", Value::Null),
+                ("fx", json!(at.0)), ("y", json!(at.1)), ("fw", json!(at.2.clamp(40., 4000.))), ("h", json!(at.3.clamp(0.3, 12.))),
+            ])?;
+            for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == TRAY) {
+                s.lift(&p.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Take a card off the Space. If it is nowhere else it goes back to the inbox.
+    pub fn space_out(&mut self, item: &str) -> Result<()> {
+        self.batch("take off the Space", |s| {
+            for p in s.of_item(item)?.into_iter().filter(|p| p.ctype == SPACE || p.ctype == SPLIT) {
+                s.lift(&p.id)?;
+            }
+            if s.str("item", item, "status")?.as_deref() == Some("open") { s.never_homeless(item) } else { Ok(()) }
+        })
+    }
+
+    /// Take everything finished off the Space.
+    pub fn space_clear(&mut self) -> Result<usize> {
+        let b = Board::load(self)?;
+        let ids: Vec<String> = b.places.iter().filter(|p| p.ctype == SPACE && !b.items[&p.item_id].open()).map(|p| p.item_id.clone()).collect();
+        self.batch("clear finished", |s| ids.iter().try_for_each(|i| s.space_out(i)))?;
+        Ok(ids.len())
     }
 
     // ---- what a thing is about ----------------------------------------------------------
@@ -1194,6 +1313,73 @@ mod tests {
         assert_eq!(s.get("item", &a, "due_date").unwrap(), json!("2030-01-12"));
         assert_eq!(s.rollover("2030-01-13").unwrap(), 0, "not late until its last day is over");
         assert_eq!(s.rollover("2030-01-14").unwrap(), 1);
+    }
+
+    #[test]
+    fn the_space_holds_cards_anywhere_and_loses_none() {
+        let mut s = s();
+        let a = add(&mut s, "call the vet");
+        let home = |s: &Store| Board::load(s).unwrap().places.iter().filter(|p| p.item_id == a).map(|p| p.ctype.clone()).collect::<Vec<_>>();
+        s.space_put(&a, false, (-300., 40., 230., 2.)).unwrap();
+        s.space_put(&a, true, (1.25, 40., 230., 1.)).unwrap();
+        let mut h = home(&s);
+        h.sort();
+        assert_eq!(h, [SPACE, SPLIT], "out of the inbox");
+        let b = Board::load(&s).unwrap();
+        let p = b.placed(&a, SPACE).unwrap();
+        assert_eq!((p.x, p.y, p.w, p.h), (-300., 40., 230., 2.));
+        assert!(b.cards(SPACE, "").is_empty(), "never in a list");
+        s.space_out(&a).unwrap();
+        assert_eq!(home(&s), [TRAY]);
+        s.undo().unwrap();
+        assert_eq!(home(&s).len(), 2);
+        s.schedule(&a, Some("2030-01-02"), None, None).unwrap();
+        s.space_out(&a).unwrap();
+        assert_eq!(home(&s), [DAY], "on a day already, so not in the inbox too");
+        s.space_put(&a, false, (0., 0., 230., 1.)).unwrap();
+        assert_eq!(s.space_clear().unwrap(), 0);
+        s.set_status(&a, "done").unwrap();
+        assert_eq!((s.space_clear().unwrap(), home(&s)), (1, vec![DAY.to_string()]));
+    }
+
+    #[test]
+    fn colours_follow_the_clock() {
+        let now: NaiveDateTime = "2030-01-02T15:30:00".parse().unwrap();
+        let of = |d: &str, t: Option<&str>, p: Option<&str>| heat(&Item { status: "open".into(), due_date: Some(d.into()), due_time: t.map(Into::into), daypart: p.map(Into::into), ..Default::default() }, now);
+        let is = |h: Heat, s: &str| (h, s.to_string());
+        assert_eq!(of("2030-01-01", None, None), is(Heat::Late, "1d late"));
+        assert_eq!(of("2030-01-02", Some("15:00"), None), is(Heat::Late, "30 min late"));
+        assert_eq!(of("2030-01-02", Some("16:10"), None), is(Heat::Soon, "in 40 min"));
+        assert_eq!(of("2030-01-02", Some("20:00"), None).0, Heat::Today);
+        assert_eq!(of("2030-01-02", None, Some("morning")), is(Heat::Late, "was this morning"));
+        assert_eq!(of("2030-01-02", None, Some("afternoon")), is(Heat::Soon, "this afternoon"));
+        assert_eq!(of("2030-01-02", None, Some("night")), is(Heat::Today, "tonight"));
+        assert_eq!(of("2030-01-02", None, None), is(Heat::Today, "today"));
+        assert_eq!(of("2030-01-03", None, None).0, Heat::Tomorrow);
+        assert_eq!(of("2030-01-05", None, None), is(Heat::Week, "Saturday"));
+        assert_eq!(of("2030-02-05", None, None).0, Heat::Far);
+        // A deadline before the day it is planned for is what counts; a task carried over stays late.
+        let i = Item { status: "open".into(), due_date: Some("2030-01-09".into()), deadline: Some("2030-01-03".into()), ..Default::default() };
+        assert_eq!(heat(&i, now), is(Heat::Tomorrow, "tomorrow"));
+        assert_eq!(heat(&Item { overdue_since: Some("2029-12-30".into()), ..i.clone() }, now), is(Heat::Late, "3d late"));
+        assert_eq!(heat(&Item { status: "done".into(), ..i }, now).0, Heat::None);
+    }
+
+    #[test]
+    fn a_part_of_the_day_keeps_a_time_that_fits() {
+        let mut s = s();
+        let a = add(&mut s, "call the vet");
+        let now = |s: &Store| { let i = Board::load(s).unwrap().items[&a].clone(); (i.due_time, i.daypart) };
+        s.schedule(&a, Some("2030-01-02"), Some("14:30"), None).unwrap();
+        s.set_part(&a, 1).unwrap();
+        assert_eq!(now(&s), (Some("14:30".into()), None));
+        s.set_part(&a, 2).unwrap();
+        assert_eq!(now(&s), (None, Some("evening".into())));
+        s.set_part(&a, 0).unwrap();
+        assert_eq!(now(&s), (None, None));
+        for (n, p) in PARTS.iter().enumerate() {
+            assert_eq!(part_of(None, Some(p).filter(|p| !p.is_empty()).copied()), n);
+        }
     }
 
     #[test]
