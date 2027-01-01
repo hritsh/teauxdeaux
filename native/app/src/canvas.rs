@@ -52,6 +52,12 @@ fn colour(c: &Option<String>) -> Option<&'static str> {
     COLOURS.get(c.as_ref()?.parse::<usize>().ok()?.checked_sub(1)?).copied()
 }
 
+/// A card that is nothing but one named link, as the moodboard's captions are: its name and address.
+fn named_link(t: &str) -> Option<(&str, &str)> {
+    let (name, url) = t.trim().strip_prefix('[')?.strip_suffix(')')?.split_once("](")?;
+    (url.starts_with("https://") && !url.contains([' ', ')', '\n']) && !name.contains(['[', ']', '\n'])).then_some((name, url))
+}
+
 /// Enough Markdown for a card, in sizes that follow the zoom.
 fn mini(text: &str, z: f32, k: Ink) -> Div {
     let text = match vault::front(text) {
@@ -429,6 +435,7 @@ impl Tdx {
             "open" => match picked {
                 Some(n) if n.kind == "file" => self.open_file(&n.text, window, cx),
                 Some(n) if n.kind == "link" => cx.open_url(&n.text),
+                Some(n) if n.kind == "text" && named_link(&n.text).is_some() => cx.open_url(named_link(&n.text).unwrap().1),
                 Some(n) => self.begin_text(&n.id, window, cx),
                 None => {}
             },
@@ -533,6 +540,8 @@ impl Tdx {
                     self.open_file(&n.text, window, cx);
                 } else if n.kind == "link" {
                     cx.open_url(&n.text);
+                } else if let Some((_, url)) = named_link(&n.text).filter(|_| n.kind == "text") {
+                    cx.open_url(url);
                 } else {
                     self.begin_text(&n.id, window, cx);
                 }
@@ -949,6 +958,7 @@ impl Tdx {
                         .child(div().flex_1().min_h_0().overflow_hidden().p(px(10. * z)).when(z > 0.25, |d| d.child(if t == "\u{1}" { div().text_color(k.soft).child("Private. Open it to unlock.") } else { mini(&t, z, k) })))
                         .into_any_element()
                 }
+                "text" if let Some((name, _)) = named_link(&n.text) => div().size_full().overflow_hidden().p(px(10. * z)).text_size(px(14. * z)).line_height(px(20. * z)).text_color(k.go).child(name.to_string()).into_any_element(),
                 _ => div().size_full().overflow_hidden().p(px(10. * z)).child(mini(&n.text, z, k)).into_any_element(),
             }
         };
