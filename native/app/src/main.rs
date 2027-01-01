@@ -20,6 +20,7 @@ mod pi;
 mod pix;
 mod settings;
 mod size;
+mod space;
 mod sweep;
 mod tabs;
 mod tree;

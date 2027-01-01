@@ -1,7 +1,7 @@
 //! Cards pulled to any size. Whatever the corner is dragged to, what is in the card grows
 //! until it fills it: the checkbox, the icon and the words together.
 
-use crate::{app::{*, View}, board::Fit, motion::Tap, pix, theme::*};
+use crate::{app::{*, View}, board::{Fit, PART_HEAD}, motion::Tap, pix, theme::*};
 use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -197,7 +197,8 @@ impl Tdx {
             let r = [f32::from(was.origin.x - o.x) + self.scroll_x, f32::from(was.origin.y - o.y), was.size.width.into(), was.size.height.into()];
             let today = self.today.clone();
             self.motion.borrow_mut().forget(&format!("free|{item}"));
-            self.act(cx, |s| s.float(&item, None, &today, ((r[0] / dw) as f64, r[1] as f64, (r[2] / dw) as f64, r[3] as f64)));
+            let y = self.rest_at(self.b.item(&item).map_or(0, |i| self.day_part(i)), r[1]);
+            self.act(cx, |s| s.float(&item, None, &today, ((r[0] / dw) as f64, y as f64, (r[2] / dw) as f64, r[3] as f64)));
             self.pull = Some(Pull::Free { item, edge: Edge::Corner, from, was: r, now: [r[0], r[1], r[2] + dx, (r[3] + dy).max(34.)] });
             self.tap(Tap::Snap);
             cx.notify();
@@ -232,7 +233,7 @@ impl Tdx {
         if let Some(p) = self.b.placed(id, DAY).filter(|p| p.free || p.span > 1).cloned() {
             let dw = self.lay.day_w as f64;
             let meta = self.meta_text(&i, DAY, &p.cid, cx);
-            let (x, y, w) = if p.free { (p.x, p.y, p.w) } else { (0.03, self.clear_y(&p.cid) as f64, p.span as f64 - 0.06) };
+            let (x, y, w) = if p.free { (p.x, p.y, p.w) } else { (0.03, if self.day_part(&i) > 0 { PART_HEAD as f64 + 4. } else { self.clear_y(&p.cid) as f64 }, p.span as f64 - 0.06) };
             let h = to.unwrap_or(plain(&self.goods(&i, &meta, cx), (w * dw) as f32) as f64 + 2.);
             self.settle = Some((id.into(), Instant::now(), 0., (if p.free { p.h } else { 34. } - h) as f32));
             self.act(cx, |s| {

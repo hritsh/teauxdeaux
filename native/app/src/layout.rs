@@ -93,6 +93,17 @@ pub struct Layout {
     pub aligned: std::collections::BTreeMap<String, u8>,
     /// The tabs at the top, in order, by name.
     pub bar: Vec<String>,
+    /// The Space: the page point in its corner and the zoom, whether it is split in three,
+    /// what the list at its side shows (nothing is shut), and whether what is due peeks in.
+    pub space: [f32; 3],
+    pub space_split: bool,
+    pub space_side: String,
+    pub space_peek: bool,
+    /// What one writes there is a note, not a task.
+    pub space_note: bool,
+    /// Days on the board have an afternoon, an evening and a night, and where each begins.
+    pub parts: bool,
+    pub parts_at: [f32; 3],
 }
 
 pub type TabCol = (f32, Vec<(f32, usize, Vec<String>)>);
@@ -131,6 +142,13 @@ impl Default for Layout {
             outline: false,
             aligned: Default::default(),
             bar: vec![],
+            space: [-40., -40., 1.],
+            space_split: false,
+            space_side: "inbox".into(),
+            space_peek: true,
+            space_note: false,
+            parts: true,
+            parts_at: [0.46, 0.64, 0.82],
         }
     }
 }
@@ -173,6 +191,13 @@ impl Layout {
         fix(&mut self.bottom_h, 90., 700.);
         fix(&mut self.split, 0.15, 0.85);
         fix(&mut self.day_w, 130., 560.);
+        fix(&mut self.space[0], -1e6, 1e6);
+        fix(&mut self.space[1], -1e6, 1e6);
+        fix(&mut self.space[2], 0.15, 3.);
+        for n in 0..3 {
+            let low = if n == 0 { 0.15 } else { self.parts_at[n - 1] + 0.08 };
+            fix(&mut self.parts_at[n], low, 0.76 + n as f32 * 0.08);
+        }
     }
 
     pub fn dock(&mut self, s: Side) -> &mut Vec<Panel> {

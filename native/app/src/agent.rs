@@ -46,7 +46,7 @@ impl Tdx {
     /// includes anything private.
     pub fn seen(&self, cx: &App) -> Vec<Seen> {
         let mut v = vec![];
-        let id = self.detail.as_ref().map(|d| d.id.clone()).or_else(|| matches!(self.view, View::Board | View::Kanban | View::Month | View::Matrix | View::Shelf).then(|| self.cur.item.clone()).flatten());
+        let id = self.detail.as_ref().map(|d| d.id.clone()).or_else(|| matches!(self.view, View::Space | View::Board | View::Kanban | View::Month | View::Matrix | View::Shelf).then(|| self.cur.item.clone()).flatten());
         if let Some(i) = id.and_then(|i| self.b.item(&i)).filter(|i| !self.b.is_private(i)) {
             let mut t = format!("Selected {} (id {}): {}\nstatus {}", i.kind, i.id, i.title, i.status);
             for (n, x) in [("scheduled", &i.due_date), ("time", &i.due_time), ("deadline", &i.deadline), ("stage", &i.stage)] {

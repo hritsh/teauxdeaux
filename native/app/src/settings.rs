@@ -290,6 +290,7 @@ impl Tdx {
                     .into_any_element(),
             );
         }
+        v.push(row("Parts of the day", "On the Board every day has an afternoon, an evening and a night. Drag the lines to give one more room.", flag("parts", self.lay.parts, cx, |l| l.parts = !l.parts)).into_any_element());
         v.push(row("Finished tasks", "At the bottom of each list, folded away until you click “Done”. Off hides them everywhere but Kanban's Done.", flag("done", self.lay.done, cx, |l| l.done = !l.done)).into_any_element());
         v.push(row("Trackpad taps", "A small tap when a card lines up or lands", flag("haptics", self.lay.haptics, cx, |l| l.haptics = !l.haptics)).into_any_element());
         v.push(row("Vim keys in notes", "Off is an ordinary editor. It starts the way Obsidian is set.", flag("vim", self.lay.vim, cx, |l| l.vim = !l.vim)).into_any_element());

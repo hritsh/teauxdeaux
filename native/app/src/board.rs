@@ -6,6 +6,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use tdx_core::{helper::Event, model::*, parse::format_time, reader::blob_dir};
 
 pub const HEAD: f32 = 36.;
+/// The strip at a day's foot with what is finished, and the name over each part of a day.
+const FOOT: f32 = 24.;
+pub const PART_HEAD: f32 = 20.;
+pub const PART_NAMES: [&str; 4] = ["", "Afternoon", "Evening", "Night"];
 const LANE: f32 = 32.;
 /// How close an edge must be to line up, and how far it must be pulled to let go.
 const NEAR: f32 = 10.;
@@ -94,17 +98,22 @@ impl Render for Tdx {
         let v = window.viewport_size();
         (f32::from(v.width) as i32, f32::from(v.height) as i32, self.view as u8, self.side(), self.lay.agent).hash(&mut h);
         format!("{:?}{:?}{:?}", self.lay.left, self.lay.right, self.lay.bottom).hash(&mut h);
+        // On the Space only the page under the cards moves, with the cards on it.
+        (std::mem::take(&mut self.sp.still), self.lay.space_split).hash(&mut h);
+        (self.lay.parts, self.lay.parts_at.map(|x| (x * 2000.) as i32)).hash(&mut h);
         for x in [self.lay.left_w, self.lay.right_w, self.lay.bottom_h, self.lay.split, self.lay.side_w, self.lay.agent_w, self.lay.day_w] {
             (x as i32).hash(&mut h);
         }
         // The Vault has the window to itself: no panels, no agent.
         let alone = self.view == View::Vault;
         let l = &self.lay;
-        let bottom = !l.bottom.is_empty() && self.view != View::Notes;
+        // The Space has its own list at the side, and the rest of the window.
+        let space = self.view == View::Space;
+        let bottom = !l.bottom.is_empty() && self.view != View::Notes && !space;
         let full = [l.side_w, l.left_w, l.right_w, l.agent_w, l.bottom_h];
         // Beside the agent there may be no room for the inbox too; it comes back when the agent goes.
         let room = f32::from(v.width) - if self.side() { l.side_w } else { 0. } - l.agent_w - l.right_w;
-        let open = [self.side(), !l.left.is_empty(), !l.right.is_empty() && !(l.agent && room < 520.), l.agent, bottom];
+        let open = [self.side() && !space, !l.left.is_empty() && !space, !l.right.is_empty() && !space && !(l.agent && room < 520.), l.agent, bottom];
         let wide: [f32; 5] = std::array::from_fn(|i| self.door(i, if open[i] && !alone { full[i] } else { 0. }, window, cx));
         self.doors_at = Some(self.view);
         wide.map(|w| w as i32).hash(&mut h);
@@ -119,6 +128,7 @@ impl Render for Tdx {
 
         let shift = self.moving(self.slide, window, cx);
         let main = match self.view {
+            View::Space => self.render_space(k, window, cx),
             View::Board => self.render_board(k, window, cx),
             View::Kanban => self.render_kanban(k, window, cx),
             View::Month => self.render_month(k, window, cx),
@@ -224,8 +234,8 @@ impl Render for Tdx {
                         .size_full()
                         .occlude()
                         .map(|d| match &self.pull {
-                            Some(Pull::Dock(Side::Bottom, ..) | Pull::Split(..) | Pull::Pane(_, Some(_), ..) | Pull::Free { edge: Edge::Bottom, .. }) => d.cursor_ns_resize(),
-                            Some(Pull::Free { edge: Edge::Corner, .. }) => d.cursor_nwse_resize(),
+                            Some(Pull::Dock(Side::Bottom, ..) | Pull::Split(..) | Pull::Pane(_, Some(_), ..) | Pull::Free { edge: Edge::Bottom, .. } | Pull::Part(_)) => d.cursor_ns_resize(),
+                            Some(Pull::Free { edge: Edge::Corner, .. } | Pull::Space { edge: false, .. }) => d.cursor_nwse_resize(),
                             _ => d.cursor_ew_resize(),
                         })
                         .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, window, cx| if e.pressed_button.is_some() { t.pull_move(e, window, cx) } else { t.pull_end(cx) }))
@@ -578,6 +588,7 @@ impl Tdx {
             let free = self.b.placed(&i.id, DAY).is_some_and(|p| p.free);
             m = m.separator().menu(if free { "Back into the day" } else { "Float freely" }, run("float")).menu("One day longer", run("stretch")).menu("One day shorter", run("shrink"));
         }
+        m = m.separator().menu(if self.b.placed(&i.id, SPACE).is_some() { "Take off the Space" } else { "Put on the Space" }, run("space-in"));
         m = m.separator().menu("Add subtask", run("sub")).menu("Ask the agent about this", run("ask")).menu("Turn into a note", run("make-note")).menu_with_check("Private", i.private, run("private"));
         m = m.menu("Copy", run("copy")).menu("Won't do", run("wont")).menu("Delete", run("delete"));
         m.show(at, window, cx);
@@ -648,23 +659,32 @@ impl Tdx {
     /// A column of cards. Outside the board it takes drops itself: on a card means before
     /// it, below means last.
     pub fn column(&self, ctype: &'static str, cid: &str, sx: f32, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
-        let ids = self.list(ctype, cid);
-        let adding = matches!(&self.edit, Some(Edit::Add { ctype: t, cid: c }) if t == ctype && c == cid);
-        let here = self.cur.ctype == ctype && self.cur.cid == cid && self.cur.item.is_none();
+        self.column_in(ctype, cid, None, sx, k, cx)
+    }
+
+    /// The same, or only what is left to do in one part of a day.
+    fn column_in(&self, ctype: &'static str, cid: &str, part: Option<usize>, sx: f32, k: Ink, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut ids = self.list(ctype, cid);
+        if let Some(p) = part {
+            ids.retain(|i| self.b.item(i).is_some_and(|i| i.open() && self.day_part(i) == p));
+        }
+        let mine = part.is_none_or(|p| p == self.add_part);
+        let adding = mine && matches!(&self.edit, Some(Edit::Add { ctype: t, cid: c }) if t == ctype && c == cid);
+        let here = mine && self.cur.ctype == ctype && self.cur.cid == cid && self.cur.item.is_none();
         let (c0, c1, c2) = (cid.to_string(), cid.to_string(), cid.to_string());
         let line = match self.drag.as_ref().and_then(|d| d.land.as_ref()) {
-            Some(Land::Dock { day, before, .. }) if ctype == DAY && day == cid => Some(before.clone()),
+            Some(Land::Dock { day, before, part: p, .. }) if ctype == DAY && day == cid && part.is_none_or(|x| x == *p) => Some(before.clone()),
             _ => None,
         };
         let bar = |d: Div| d.child(div().absolute().left_0().right_0().top(px(-4.)).h(px(4.)).bg(k.go));
         let (mut rows, mut done): (Vec<AnyElement>, Vec<AnyElement>) = (vec![], vec![]);
         let (mut live, mut gone): (Vec<String>, Vec<String>) = (vec![], vec![]);
-        let finished = self.done_in(ctype, cid);
+        let finished = if part.is_some() { 0 } else { self.done_in(ctype, cid) };
         let fold = format!("{ctype}:{cid}");
-        let fold_key = fold.clone();
+        let fold_key = part.map_or(fold.clone(), |p| format!("{fold}#{p}"));
         let open = self.lay.done_open.contains(&fold);
         // What was placed by hand over this day. The list flows past it, so it covers nothing.
-        let (mut y, mut unsure) = (HEAD + self.above(cid) + 5. + f32::from(self.track(&fold, None).offset().y), false);
+        let (mut y, mut unsure) = (self.band_top(cid, part.unwrap_or(0)) + 5. + f32::from(self.track(&fold_key, None).offset().y), false);
         let blocks = if ctype == DAY && self.view == View::Board { self.blocks(cid) } else { vec![] };
         for i in ids.into_iter().filter_map(|id| self.b.item(&id).cloned()) {
             if ctype == DAY && self.b.placed(&i.id, DAY).is_some_and(|p| p.span > 1) {
@@ -708,7 +728,7 @@ impl Tdx {
             cx.spawn(async move |t, cx| t.update(cx, |_, cx| cx.notify()).ok()).detach();
         }
         div()
-            .id(SharedString::from(format!("{ctype}:{cid}")))
+            .id(SharedString::from(fold_key.clone()))
             .flex_1()
             .min_h_0()
             .w_full()
@@ -727,11 +747,12 @@ impl Tdx {
                 div()
                     .id("rest")
                     .w_full()
-                    .min_h(px(if finished > 0 { 14. } else { 44. }))
+                    .min_h(px(if finished > 0 || part.is_some() { 14. } else { 44. }))
                     .flex_grow(1.)
                     .flex_shrink_0()
                     .cursor_text()
                     .on_click(cx.listener(move |t, _, window, cx| {
+                        t.add_part = part.unwrap_or(0);
                         t.select(ctype, &c0, None, cx);
                         if t.edit.is_none() && c0 != "done" {
                             t.begin(Edit::Add { ctype: ctype.into(), cid: c0.clone() }, "", window, cx)
@@ -739,9 +760,10 @@ impl Tdx {
                     }))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        t.add_part = part.unwrap_or(0);
                         let mut m = NativeMenu::new().menu("New task here", run(format!("add:{ctype}|{c1}"))).menu("Paste", run("paste")).separator();
                         if t.view == View::Board {
-                            m = m.menu("Wider days", run("zoom-in")).menu("Narrower days", run("zoom-out")).menu("Go to today", run("today")).separator();
+                            m = m.menu("Wider days", run("zoom-in")).menu("Narrower days", run("zoom-out")).menu("Go to today", run("today")).menu(if t.lay.parts { "Whole days" } else { "Afternoon, evening and night" }, run("toggle-parts")).separator();
                         }
                         m.menu(if t.lay.done { "Hide finished tasks" } else { "Show finished tasks" }, run("toggle-done")).menu("Settings…", run("settings")).show(e.position, window, cx);
                     })),
@@ -782,6 +804,127 @@ impl Tdx {
         self.lit(id) && (self.lay.done || self.b.item(id).is_none_or(|i| i.open()))
     }
 
+    // ---- the parts of a day ------------------------------------------------------------------
+
+    /// Which part of the day an item is in: 0 is the morning, or any time.
+    pub fn day_part(&self, i: &Item) -> usize {
+        if self.lay.parts { part_of(i.due_time.as_deref(), i.daypart.as_deref()) } else { 0 }
+    }
+
+    /// Where the afternoon, evening and night begin, and where the night ends, down the board.
+    fn cuts(&self) -> [f32; 4] {
+        let h = f32::from(self.body.get().size.height).max(300.);
+        let mut low = HEAD + self.lane_h + 70.;
+        let mut c = [0.; 4];
+        for (n, at) in self.lay.parts_at.iter().enumerate() {
+            c[n] = (h * at).max(low);
+            low = c[n] + PART_HEAD + 30.;
+        }
+        c[3] = h - FOOT;
+        c
+    }
+
+    /// The part of the day at this height on the board.
+    pub fn part_at(&self, y: f32) -> usize {
+        if self.lay.parts { self.cuts()[..3].iter().filter(|c| y >= **c).count() } else { 0 }
+    }
+
+    /// Where a day's tasks start in one of its parts.
+    fn band_top(&self, day: &str, part: usize) -> f32 {
+        if part == 0 { HEAD + self.above(day) } else { self.cuts()[part - 1] + PART_HEAD }
+    }
+
+    /// What a card let go at this height remembers: how far into its part of the day, so it
+    /// keeps its place there when the lines move.
+    pub fn rest_at(&self, part: usize, y: f32) -> f32 {
+        if part == 0 { y } else { (y - self.cuts()[part - 1]).max(PART_HEAD) }
+    }
+
+    /// Where a card placed by hand is drawn. It never leaves the part it belongs to.
+    fn top_at(&self, p: &Placement) -> f32 {
+        match self.b.item(&p.item_id).map_or(0, |i| self.day_part(i)) {
+            0 => (p.y as f32).max(HEAD + 2.),
+            n => { let c = self.cuts(); (c[n - 1] + p.y as f32).clamp(c[n - 1] + PART_HEAD, (c[n] - 26.).max(c[n - 1] + PART_HEAD)) }
+        }
+    }
+
+    /// A day in its four parts, and what is finished at its foot.
+    fn day_parts(&self, day: &str, today: bool, sx: f32, k: Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let c = self.cuts();
+        let now = part_of(Some(&now_local().format("%H:%M").to_string()), None);
+        let near = match self.drag.as_ref().and_then(|d| d.land.as_ref()) {
+            Some(Land::Dock { day: d, part, .. }) if d == day => Some(*part),
+            Some(Land::Free { x, y, w, .. }) if self.day_at(cover(*x as f64, *w as f64).0) == day => Some(self.part_at(*y + 14.)),
+            _ => None,
+        };
+        let mut v: Vec<AnyElement> = (0..4)
+            .map(|n| {
+                let (top, end) = (if n == 0 { HEAD + self.above(day) } else { c[n - 1] }, if n == 3 { c[3] } else { c[n] });
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(top))
+                    .h(px((end - top).max(20.)))
+                    .flex()
+                    .flex_col()
+                    .when(near == Some(n), |d| d.bg(k.go.opacity(0.16)))
+                    .when(n > 0, |d| {
+                        let is = today && now == n;
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("part-{day}-{n}")))
+                                .h(px(PART_HEAD))
+                                .flex_none()
+                                .w_full()
+                                .px(px(7.))
+                                .flex()
+                                .items_center()
+                                .border_t_1()
+                                .border_color(if near == Some(n) { k.go } else { k.faint })
+                                .text_color(k.soft)
+                                .when(is, |d| d.bg(k.today).text_color(black()))
+                                .cursor_ns_resize()
+                                .child(chicago(PART_NAMES[n]).text_size(px(11.)))
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, _, cx| {
+                                    cx.stop_propagation();
+                                    t.pull = Some(Pull::Part(n));
+                                    cx.notify()
+                                })),
+                        )
+                    })
+                    .child(self.column_in(DAY, day, Some(n), sx, k, cx))
+                    .into_any_element()
+            })
+            .collect();
+        let finished = self.done_in(DAY, day);
+        if finished > 0 {
+            let fold = format!("{DAY}:{day}");
+            let open = self.lay.done_open.contains(&fold);
+            let gone: Vec<AnyElement> = if open { self.list(DAY, day).iter().filter_map(|i| self.b.item(i)).filter(|i| !i.open()).cloned().collect::<Vec<_>>().iter().map(|i| self.card(i, DAY, day, k, cx).flex_none().into_any_element()).collect() } else { vec![] };
+            v.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .occlude()
+                    .bg(k.paper)
+                    .border_t_1()
+                    .border_color(if open { k.edge } else { k.rule })
+                    .child(
+                        div().id("fold").h(px(FOOT - 1.)).px(px(7.)).flex().items_center().gap(px(6.)).text_color(k.faint).cursor_pointer().hover(|d| d.text_color(k.ink).bg(k.hover)).child(div().w(px(10.)).text_size(px(15.)).child(if open { "▾" } else { "▸" })).child(chicago(format!("Done {finished}")).text_size(px(11.))).on_click(cx.listener(move |t, _, _, cx| {
+                            t.lay.flip_done(&fold);
+                            cx.notify()
+                        })),
+                    )
+                    .when(open, |d| d.child(div().id("gone").max_h(px(260.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).p(px(5.)).children(gone)))
+                    .into_any_element(),
+            );
+        }
+        v
+    }
+
     /// Top and bottom of the cards placed by hand that reach into a day, highest first.
     fn blocks(&self, day: &str) -> Vec<(f32, f32)> {
         let (w, at) = (self.lay.day_w, self.day_index(day) as f32);
@@ -794,7 +937,7 @@ impl Tdx {
             .filter_map(|p| {
                 let l = (self.day_index(&p.cid) as f32 + p.x as f32 - at) * w;
                 // A sliver over the edge of the day is not in the way.
-                (l.max(5.) + 14. < (l + p.w as f32 * w).min(w - 5.)).then_some((p.y as f32, (p.y + self.height(p)) as f32))
+                (l.max(5.) + 14. < (l + p.w as f32 * w).min(w - 5.)).then(|| { let y = self.top_at(p); (y, y + self.height(p) as f32) })
             })
             .collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -827,18 +970,20 @@ impl Tdx {
             let py = f32::from(at.y);
             // The day's own rows, as they are on screen.
             let m = self.motion.borrow();
+            let part = self.part_at(py - f32::from(b.origin.y));
             let rows: Vec<(String, Bounds<Pixels>)> = self
                 .list(DAY, &day)
                 .into_iter()
+                .filter(|i| !self.lay.parts || self.b.item(i).is_some_and(|i| i.open() && self.day_part(i) == part))
                 .filter(|i| *i != c.item && self.b.placed(i, DAY).is_none_or(|p| p.span < 2 && !p.free))
                 .filter_map(|i| m.seen.get(slot(DAY, "", &i).as_str()).map(|r| (i, *r)))
                 .collect();
-            let top = f32::from(b.origin.y) + HEAD + self.above(&day);
+            let top = f32::from(b.origin.y) + self.band_top(&day, part);
             let end = rows.iter().map(|r| f32::from(r.1.bottom())).fold(top, f32::max);
             // Among a day's tasks it joins them; below them it stays wherever it is let go.
             if !exact && py < end + 26. {
                 let before = rows.iter().find(|r| py < f32::from(r.1.center().y)).map(|r| r.0.clone());
-                return Land::Dock { day, before, y: end };
+                return Land::Dock { day, part, before, y: end };
             }
             let g = self.grab.get();
             let (cw, ch) = (c.w * w, c.h);
@@ -858,7 +1003,8 @@ impl Tdx {
                     let r = l + p.w as f32 * w;
                     if r > x - w && l < x + cw + w {
                         xs.extend([(l, 0.), (r, -cw), (r, 6.), (l, -cw - 6.)]);
-                        ys.extend([(p.y as f32, 0.), ((p.y + p.h) as f32, 6.), ((p.y + p.h) as f32, -ch)]);
+                        let (t, e) = (self.top_at(p), self.top_at(p) + p.h as f32);
+                        ys.extend([(t, 0.), (e, 6.), (e, -ch)]);
                     }
                 }
                 // The nearest line wins; one already held keeps hold a little longer.
@@ -872,11 +1018,14 @@ impl Tdx {
                     (y, lines.1) = (to, Some(l));
                 }
             }
-            Land::Free { x: x / w, y: y.clamp(HEAD + 2., (f32::from(b.size.height) - 30.).max(HEAD + 2.)), w: c.w, h: ch, lines }
+            let y = y.clamp(HEAD + 2., (f32::from(b.size.height) - 30.).max(HEAD + 2.));
+            // It belongs to the part of the day its top is in, and starts under that name.
+            let y = match self.part_at(y + 14.) { 0 => y, n => y.max(self.cuts()[n - 1] + PART_HEAD) };
+            Land::Free { x: x / w, y, w: c.w, h: ch, lines }
         });
         let new = match (&was, &land) {
             (Some(Land::Free { lines: a, .. }), Some(Land::Free { lines: b, .. })) => (b.0.is_some() && a.0 != b.0) || (b.1.is_some() && a.1 != b.1),
-            (Some(Land::Dock { day: a, before: x, .. }), Some(Land::Dock { day: b, before: y, .. })) => a != b || x != y,
+            (Some(Land::Dock { day: a, before: x, part: p, .. }), Some(Land::Dock { day: b, before: y, part: q, .. })) => a != b || x != y || p != q,
             (_, None) => false,
             _ => true,
         };
@@ -899,9 +1048,22 @@ impl Tdx {
         self.tap(Tap::Land);
         let from = [DAY, LIST, IMPORTANT, TRAY].contains(&c.ctype.as_str()).then_some((c.ctype.clone(), c.cid.clone()));
         match l {
-            Land::Dock { day, before, .. } => {
+            Land::Dock { day, before, part, .. } => {
                 self.motion.borrow_mut().put(&slot(DAY, "", &c.item), window.mouse_position() - self.grab.get() + point(px(self.scroll_x), px(0.)));
-                self.drop_card(c, DAY, &day, before.as_deref(), cx);
+                let from = (c.ctype == DAY).then_some((DAY, c.cid.as_str()));
+                if self.lay.parts && (c.ctype == DAY || c.ctype == CAT) {
+                    self.act(cx, |s| {
+                        s.batch("move", |s| {
+                            s.drop_on(&c.item, from, (DAY, &day), before.as_deref())?;
+                            s.set_part(&c.item, part)
+                        })
+                    });
+                } else {
+                    self.drop_card(c, DAY, &day, before.as_deref(), cx);
+                    if self.lay.parts {
+                        self.act(cx, |s| s.set_part(&c.item, part));
+                    }
+                }
                 self.select(DAY, &day, Some(c.item.clone()), cx);
             }
             Land::Free { x, y, w, h, .. } => {
@@ -909,7 +1071,15 @@ impl Tdx {
                 let at = self.body.get().origin + point(px(x * self.lay.day_w), px(y - 7.));
                 self.motion.borrow_mut().put(&format!("free|{}", c.item), at);
                 let today = self.today.clone();
-                let day = self.act(cx, |s| s.float(&c.item, from.as_ref().map(|f| (f.0.as_str(), f.1.as_str())), &today, (x as f64, y as f64, w as f64, h as f64)));
+                let part = self.lay.parts.then(|| self.part_at(y + 14.));
+                let y = self.rest_at(part.unwrap_or(0), y);
+                let day = self.act(cx, |s| {
+                    s.batch("move", |s| {
+                        let day = s.float(&c.item, from.as_ref().map(|f| (f.0.as_str(), f.1.as_str())), &today, (x as f64, y as f64, w as f64, h as f64))?;
+                        part.map_or(Ok(()), |p| s.set_part(&c.item, p))?;
+                        Ok(day)
+                    })
+                });
                 if let Some(d) = day {
                     self.select(DAY, &d, Some(c.item.clone()), cx);
                 }
@@ -933,8 +1103,16 @@ impl Tdx {
     }
 
     fn pull_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pull_corner(e, cx) {
+        if self.pull_corner(e, cx) || self.pull_space(e, cx) {
             return;
+        }
+        if let Some(Pull::Part(n)) = self.pull {
+            let b = self.body.get();
+            let at = (f32::from(e.position.y - b.origin.y) - 8.) / f32::from(b.size.height).max(1.);
+            let low = if n == 1 { 0.15 } else { self.lay.parts_at[n - 2] + 0.08 };
+            let high = if n == 3 { 0.92 } else { self.lay.parts_at[n] - 0.08 };
+            self.lay.parts_at[n - 1] = at.clamp(low, high.max(low));
+            return cx.notify();
         }
         let (left, sx, dw) = (self.body.get().origin.x, self.scroll_x, self.lay.day_w);
         let at = f32::from(e.position.x - left) + sx;
@@ -991,7 +1169,7 @@ impl Tdx {
                 let (c, r, from, was) = (*c, *r, *from, *was);
                 self.pull_pane(c, r, from, was, e.position);
             }
-            Some(Pull::Size { .. }) | None => return,
+            Some(Pull::Size { .. } | Pull::Space { .. } | Pull::Part(_)) | None => return,
         }
         if hit {
             self.tap(Tap::Snap);
@@ -1008,7 +1186,8 @@ impl Tdx {
                 self.tap(Tap::Land);
             }
             Some(Pull::Free { item, was, now, .. }) if was != now => {
-                let r = ((now[0] / dw) as f64, now[1] as f64, (now[2] / dw) as f64, now[3] as f64);
+                let y = self.rest_at(self.b.item(&item).map_or(0, |i| self.day_part(i)), now[1]);
+                let r = ((now[0] / dw) as f64, y as f64, (now[2] / dw) as f64, now[3] as f64);
                 // The edge lets go of the last few points on its own.
                 let bump = |a: f32, b: f32| ((b - a) * 0.2).clamp(-36., 36.);
                 self.settle = Some((item.clone(), std::time::Instant::now(), bump(was[2], now[2]), bump(was[3], now[3])));
@@ -1024,7 +1203,8 @@ impl Tdx {
             }
             Some(Pull::Size { item, was, now, plain, .. }) => self.corner_end(&item, was.size.height.into(), now, plain, cx),
             Some(Pull::Pane(..)) => self.keep_tabs(),
-            Some(Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),
+            Some(Pull::Space { item, was, now, .. }) if was != now => self.pull_space_end(&item, now, cx),
+            Some(Pull::Part(_) | Pull::Dock(..) | Pull::Split(..) | Pull::SideW(..) | Pull::AgentW(..)) => self.lay.save(),
             _ => {}
         }
         cx.notify();
@@ -1118,7 +1298,7 @@ impl Tdx {
         let bars = self.lanes(first, last);
         let rows = bars.iter().map(|b| b.0 + 1).max().unwrap_or(0);
         self.lane_h = if rows > 0 { rows as f32 * LANE + 4. } else { 0. };
-        let body = self.body.clone();
+        let (body, me) = (self.body.clone(), cx.entity());
         let now = now_local().format("%H:%M").to_string();
 
         let days: Vec<_> = (first..=last)
@@ -1171,7 +1351,7 @@ impl Tdx {
                     .child(div().h(px(self.lane_h)).flex_none())
                     .children(real.iter().take(4 - (more > 0) as usize).map(|e| self.event_row(e, is && !e.until.is_empty() && e.until < now, k, cx)))
                     .when(more > 0, |x| x.child(div().h(px(24.)).px_2().flex_none().text_size(px(11.5)).text_color(k.soft).child(format!("+{} more", more + 1))))
-                    .child(self.column(DAY, &d, sx, k, cx))
+                    .map(|x| if self.lay.parts { x.children(self.day_parts(&d, is, sx, k, cx)) } else { x.child(self.column(DAY, &d, sx, k, cx)) })
             })
             .collect();
 
@@ -1197,7 +1377,7 @@ impl Tdx {
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(canvas(move |b, _, _| body.set(b), |_, _, _, _| {}).absolute().size_full())
+            .child(canvas(move |b, _, cx| if body.replace(b).size != b.size { me.update(cx, |_, cx| cx.notify()) }, |_, _, _, _| {}).absolute().size_full())
             .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(18.));
                 // Shift+wheel arrives as horizontal already; plain vertical belongs to the column.
@@ -1222,7 +1402,7 @@ impl Tdx {
                 let (at, b) = (window.mouse_position(), t.body.get());
                 let x = (f32::from(at.x - b.origin.x) + t.scroll_x) / t.lay.day_w;
                 let day = t.day_at(x.floor() as i64);
-                t.add_files(f.paths().to_vec(), &day, x - x.floor(), f32::from(at.y - b.origin.y), cx)
+                t.add_files(f.paths().to_vec(), &day, x - x.floor(), f32::from(at.y - b.origin.y), true, cx)
             }))
             .children(days)
             .children(bars)
@@ -1274,7 +1454,7 @@ impl Tdx {
                 .into_any_element(),
         );
         // Say which days it now means, right where the eye is.
-        v.push(div().absolute().left(px(x * dw - sx)).top(px((y - 22.).max(0.))).px_2().py(px(2.)).bg(k.go).text_color(k.on_go).child(chicago(if n > 1 { format!("{} – {}", day(a), day(a + n - 1)) } else { day(a) })).into_any_element());
+        v.push(div().absolute().left(px(x * dw - sx)).top(px((y - 22.).max(0.))).px_2().py(px(2.)).bg(k.go).text_color(k.on_go).child(chicago(if n > 1 { format!("{} – {}", day(a), day(a + n - 1)) } else if self.part_at(y + 14.) > 0 { format!("{} · {}", day(a), PART_NAMES[self.part_at(y + 14.)]) } else { day(a) })).into_any_element());
         v
     }
 
@@ -1370,7 +1550,7 @@ impl Tdx {
         let i = self.b.item(&p.item_id)?.clone();
         let dw = self.lay.day_w;
         let (sw, sh) = self.settling(&i.id);
-        let mut r = [(self.day_index(&p.cid) as f32 + p.x as f32) * dw, p.y as f32, p.w as f32 * dw + sw, self.height(p) as f32 + sh];
+        let mut r = [(self.day_index(&p.cid) as f32 + p.x as f32) * dw, self.top_at(p), p.w as f32 * dw + sw, self.height(p) as f32 + sh];
         let mut held = false;
         if let Some(Pull::Free { item, now, .. }) = &self.pull && *item == p.item_id {
             (r, held) = (*now, true);

@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn tabs_keep_their_order_and_none_goes_missing() {
-        assert_eq!(bar(&[]), [0, 1, 2, 3, 4, 5]);
-        assert_eq!(bar(&["Notes".into(), "Gone".into(), "Notes".into(), "Board".into()]), [3, 0, 1, 2, 4, 5]);
+        assert_eq!(bar(&[]), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(bar(&["Notes".into(), "Gone".into(), "Notes".into(), "Board".into()]), [4, 1, 0, 2, 3, 5, 6]);
     }
 }

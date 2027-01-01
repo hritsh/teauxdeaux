@@ -59,7 +59,7 @@ fn named_link(t: &str) -> Option<(&str, &str)> {
 }
 
 /// Enough Markdown for a card, in sizes that follow the zoom.
-fn mini(text: &str, z: f32, k: Ink) -> Div {
+pub fn mini(text: &str, z: f32, k: Ink) -> Div {
     let text = match vault::front(text) {
         Some(f) => text[(f.len() + 8).min(text.len())..].trim_start(),
         None => text,

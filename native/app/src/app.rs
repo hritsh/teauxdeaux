@@ -17,6 +17,7 @@ pub const STAGES: [(&str, &str); 5] = [("later", "Later"), ("next", "Up next"), 
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
+    Space,
     Board,
     Kanban,
     Month,
@@ -38,8 +39,9 @@ const fn tab(view: View, name: &'static str, icon: &'static str, go: (u32, u32, 
     Tab { view, name, icon, go }
 }
 /// How many of them are in the bar.
-pub const BAR: usize = 6;
-pub const VIEWS: [Tab; 7] = [
+pub const BAR: usize = 7;
+pub const VIEWS: [Tab; 8] = [
+    tab(View::Space, "Space", "space", (0x00708a, 0x3cc7e8, 0xffffff)),
     tab(View::Board, "Board", "board", (0x0066cc, 0x4da3ff, 0xffffff)),
     tab(View::Kanban, "Kanban", "kanban", (0xc92a1d, 0xff6b57, 0xffffff)),
     tab(View::Month, "Month", "calendar", (0xb84a00, 0xff9f45, 0xffffff)),
@@ -121,7 +123,7 @@ pub struct Card {
 /// Where a card being dragged over the board would land.
 #[derive(Clone, PartialEq)]
 pub enum Land {
-    Dock { day: String, before: Option<String>, y: f32 },
+    Dock { day: String, part: usize, before: Option<String>, y: f32 },
     /// Left edge and width in days from today; `lines` are what it has lined up with.
     Free { x: f32, y: f32, w: f32, h: f32, lines: (Option<f32>, Option<f32>) },
 }
@@ -143,6 +145,10 @@ pub enum Pull {
     /// Pulling a card in a list bigger by its corner: the list it is in, where the hand began,
     /// the card then, its height now and its ordinary one, and whether it is a bar over days.
     Size { item: String, at: (String, String), from: Point<Pixels>, was: Bounds<Pixels>, now: f32, plain: f32, long: bool },
+    /// A card on the Space: by its right edge only, where the hand began, then width and size.
+    Space { item: String, edge: bool, from: Point<Pixels>, was: (f32, f32), now: (f32, f32) },
+    /// The line where the afternoon, evening or night begins on the board.
+    Part(usize),
     /// A divider, and what it measured when the pull began.
     Dock(Side, Point<Pixels>, f32),
     Split(f32, f32),
@@ -213,6 +219,9 @@ pub struct Tdx {
     pub go: std::sync::mpsc::Sender<Job>,
     pub find: (u64, String, Vec<Hit>),
     pub tray: String,
+    pub sp: crate::space::Space,
+    /// The part of the day a new task is being written in.
+    pub add_part: usize,
     pub month: NaiveDate,
     pub month_box: Rc<Cell<Bounds<Pixels>>>,
     pub month_open: Option<String>,
@@ -441,15 +450,21 @@ impl Tdx {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut t = Self {
-            cur: Cur { ctype: DAY.into(), cid: today.clone(), item: None },
-            store, b, today, view: View::Board, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
+            cur: Cur { ctype: SPACE.into(), cid: String::new(), item: None },
+            store, b, today, view: View::Space, focus, scroll_x: -8., glide: None, pi: Pi::new(lay.minds[0].clone()), lay,
             scrolls: Default::default(), follow: Cell::new(3), motion: Rc::new(std::cell::RefCell::new(Motion::default())), frame: 0, drag: None, grab: Rc::default(), over: Rc::default(), settle: None, bump: Default::default(), own,
-            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
+            events: vec![], all_events: vec![], cals: vec![], events_note: None, files: vec![], vault: Vault::open(), go, find: Default::default(), tray: INBOX.into(), sp: Default::default(), add_part: 0, month: now_local().date().with_day(1).unwrap_or_default(), month_box: Rc::default(), month_open: None, recent: vec![], switch: None, spill: Cell::new(None), swipe: (0., None), open_dirs: HashSet::new(), tree: None, tree_seen: String::new(), pages: vec![], panel_drag: Rc::default(), lane_h: 0., asked: HashSet::new(), n: Default::default(), agent: Default::default(), pad, pad_dirty: false, input, edit: None, pal: None, detail: None, settings: None, sweep: None,
             slide: None, doors: Default::default(), doors_at: None, hints: false, hold: 0, born: HashSet::new(), toast: first.map(|m| (m, Instant::now())), pull: None,
             body: Rc::new(Cell::new(Bounds::default())), doc: None, seg: String::new(), leaf: None, v: crate::locker::Locker::new(window, cx), stickies: vec![], pen: Default::default(), shredded: Default::default(), doc_raw: None, pi_input, pi_out, pi_scroll: ScrollHandle::new(), tx, sync_now,
             sync_note: None, dark: None,
         };
-        t.cur.item = t.list(DAY, &t.today).first().cloned();
+        // It opens on whichever tab is first.
+        t.view = VIEWS[t.order()[0]].view;
+        if t.view != View::Space {
+            let v = std::mem::replace(&mut t.view, View::Space);
+            t.set_view(v, cx);
+            t.slide = None;
+        }
         if let Some(v) = &t.vault {
             t.n.grid = crate::tabs::Grid::from(&t.lay.tabs, t.lay.tab_at, |p| v.at(p).is_ok_and(|p| p.exists()));
         }
@@ -499,7 +514,8 @@ impl Tdx {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60 - now_local().and_utc().timestamp() as u64 % 60)).await;
                 let r = t.update(cx, |t, cx| {
-                    if t.b.running.is_some() {
+                    // On the Space colours follow the clock.
+                    if t.b.running.is_some() || t.view == View::Space {
                         cx.notify();
                     }
                 });
@@ -513,7 +529,7 @@ impl Tdx {
 
     fn first_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let bare = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
-        self.catch_key(k, cx) || self.pal.is_none() && self.settings.is_none() && (self.pen_key(k, window, cx) || bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
+        self.catch_key(k, cx) || self.draft_key(k, window, cx) || self.pal.is_none() && self.settings.is_none() && (self.pen_key(k, window, cx) || bare && self.sweep_key(&k.key, cx) || !self.tree_on(window) && (self.canvas_key(k, window, cx) || self.page_key(k, window, cx)) || self.note_key(k, window, cx))
     }
 
     /// Ask the search for what is typed in the palette.
@@ -872,7 +888,8 @@ impl Tdx {
         v.retain(|i| self.lit(i) && !(folds && self.b.item(i).is_some_and(|i| !i.open())));
         if self::folds(ctype, cid) {
             // Drawn under the rest, so walked after the rest.
-            v.sort_by_key(|i| self.b.item(i).is_some_and(|i| !i.open()));
+            let parts = ctype == DAY && self.view == View::Board;
+            v.sort_by_key(|i| self.b.item(i).map(|i| (!i.open(), if parts { self.day_part(i) } else { 0 })));
         }
         v
     }
@@ -887,6 +904,8 @@ impl Tdx {
             STAGE => self.b.column(cid, &self.today).iter().map(|i| i.id.clone()).collect(),
             QUAD => self.b.quadrant(cid.parse().unwrap_or(0)).iter().map(|i| i.id.clone()).collect(),
             SHELF => self.shelf(cid).iter().map(|i| i.id.clone()).chain(self.shelf_files(cid).iter().map(|f| format!("file:{}", f.path))).collect(),
+            SPACE => self.space_ids(),
+            CAT => self.space_side(cid),
             DAY => self.b.cards(ctype, cid).iter().map(|p| p.item_id.clone()).collect(),
             // A day is a record, so it keeps what was finished. Lists are for what is left.
             _ => {
@@ -977,8 +996,11 @@ impl Tdx {
 
     fn reveal_day(&mut self, cx: &mut Context<Self>) {
         let x = self.day_index(&self.cur.cid) as f32 * self.lay.day_w;
-        let w = f32::from(self.body.get().size.width).max(self.lay.day_w);
-        if x < self.scroll_x {
+        let w = f32::from(self.body.get().size.width);
+        if w < 1. {
+            // Never drawn yet: nothing to scroll in.
+            self.scroll_x = x - 8.;
+        } else if x < self.scroll_x {
             self.scroll_to(x - 8., cx);
         } else if x + self.lay.day_w > self.scroll_x + w {
             self.scroll_to(x + self.lay.day_w - w + 8., cx);
@@ -1000,7 +1022,11 @@ impl Tdx {
 
     /// Whether the sidebar is open here. Notes keeps its own answer.
     pub fn side(&self) -> bool {
-        if self.view == View::Notes { self.lay.side_notes } else { self.lay.sidebar }
+        match self.view {
+            View::Notes => self.lay.side_notes,
+            View::Space => !self.lay.space_side.is_empty(),
+            _ => self.lay.sidebar,
+        }
     }
 
     /// The handle of one scrolling list. `at` is which of its children is selected, if any.
@@ -1063,15 +1089,20 @@ impl Tdx {
 
     fn region(&mut self, cx: &mut Context<Self>) {
         let mut areas: Vec<(&str, String)> = vec![match self.view {
+            View::Space => (SPACE, String::new()),
             View::Board | View::Month | View::Notes | View::Vault => (DAY, self.today.clone()),
             View::Kanban => (STAGE, "next".into()),
             View::Matrix => (QUAD, "0".into()),
             View::Shelf => (SHELF, self.seg.clone()),
         }];
-        if self.lay.shown(Panel::Lists) {
+        let space = self.view == View::Space;
+        if space && self.lay.space_side != INBOX && !self.lay.space_side.is_empty() {
+            areas.push((CAT, self.lay.space_side.clone()));
+        }
+        if !space && self.lay.shown(Panel::Lists) {
             areas.push((IMPORTANT, String::new()));
         }
-        if self.lay.shown(Panel::Inbox) {
+        if if space { self.lay.space_side == INBOX } else { self.lay.shown(Panel::Inbox) } {
             areas.push((TRAY, self.tray.clone()));
         }
         let kind = if self.cur.ctype == LIST { IMPORTANT } else { &self.cur.ctype };
@@ -1100,6 +1131,7 @@ impl Tdx {
         self.leave_note(cx);
         let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
         let (t, c) = match v {
+            View::Space => (SPACE, String::new()),
             View::Board | View::Month => (DAY, day),
             View::Notes | View::Vault => {
                 self.enter_files(v);
@@ -1151,6 +1183,12 @@ impl Tdx {
         if self.view == View::Vault && self.run_vault(cmd, window, cx) {
             return;
         }
+        if cmd == "space-write" {
+            return self.space_write(window, cx);
+        }
+        if self.run_space(cmd, window, cx) {
+            return;
+        }
         if self.run_tree(cmd, window, cx) || self.run_list(cmd, window, cx) || self.run_file(cmd, window, cx) || self.run_menu(cmd, window, cx) {
             return;
         }
@@ -1176,6 +1214,7 @@ impl Tdx {
             }
             "new" => {
                 let (ctype, cid) = (self.cur.ctype.clone(), self.cur.cid.clone());
+                self.add_part = item.as_ref().and_then(|i| self.b.item(i)).filter(|_| ctype == DAY && self.view == View::Board).map_or(0, |i| self.day_part(i));
                 return self.begin(Edit::Add { ctype, cid }, "", window, cx);
             }
             "new-inbox" if self.view == View::Notes => return self.run("new-note", window, cx),
@@ -1204,6 +1243,11 @@ impl Tdx {
             "week-back" | "week-on" => {
                 let d = if cmd == "week-on" { 7. } else { -7. };
                 return self.scroll_to(self.scroll_x + d * self.lay.day_w, cx);
+            }
+            "toggle-parts" => {
+                self.lay.parts = !self.lay.parts;
+                self.lay.save();
+                return cx.notify();
             }
             "toggle-done" => {
                 self.lay.done = !self.lay.done;
@@ -1397,7 +1441,7 @@ impl Tdx {
             }
             "float" => {
                 if let Some(p) = self.b.placed(&id, DAY).cloned() {
-                    let y = self.clear_y(&p.cid) as f64;
+                    let y = if self.day_part(&it) > 0 { crate::board::PART_HEAD as f64 + 4. } else { self.clear_y(&p.cid) as f64 };
                     let r = if p.free { None } else { Some((0.03, y, if p.w > 0.2 { p.w } else { 0.86 }, it.size.unwrap_or(70.))) };
                     self.act(cx, |s| s.set_free(&id, &p.cid, r));
                 }
@@ -1431,6 +1475,18 @@ impl Tdx {
             "move-up" | "move-down" => {
                 let l = self.list(&ct, &cc);
                 let Some(i) = l.iter().position(|x| *x == id) else { return };
+                // At the edge of a part of the day it goes on into the next one.
+                if ct == DAY && self.view == View::Board && self.lay.parts {
+                    let (p, down) = (self.day_part(&it), cmd == "move-down");
+                    let next = if down { l.get(i + 1) } else { i.checked_sub(1).and_then(|i| l.get(i)) }.and_then(|n| self.b.item(n)).filter(|n| n.open()).map(|n| self.day_part(n));
+                    if next != Some(p) {
+                        if if down { p < 3 } else { p > 0 } {
+                            let to = if down { p + 1 } else { p - 1 };
+                            self.act(cx, |s| s.set_part(&id, to));
+                        }
+                        return;
+                    }
+                }
                 let before = if cmd == "move-up" { if i == 0 { return } else { l.get(i - 1) } } else { if i + 1 >= l.len() { return } else { l.get(i + 2) } }.cloned();
                 self.drop_card(&Card { item: id, ctype: ct.clone(), cid: cc.clone(), title: String::new(), w: 0.9, h: 40. }, &ct, &cc, before.as_deref(), cx);
             }
@@ -1470,8 +1526,26 @@ impl Tdx {
             STAGE => {
                 self.act(cx, |s| s.set_stage(&c.item, cid, before));
             }
+            CAT if cid == crate::space::SOON => {
+                let d = self.today.clone();
+                self.act(cx, |s| s.batch("move", |s| {
+                    s.space_out(&c.item)?;
+                    s.schedule(&c.item, Some(&d), None, None)
+                }));
+            }
             CAT => {
-                self.act(cx, |s| s.set_category(&c.item, Some(cid)));
+                self.act(cx, |s| s.batch("category", |s| {
+                    if c.ctype == SPACE {
+                        s.space_out(&c.item)?;
+                    }
+                    s.set_category(&c.item, Some(cid).filter(|c| *c != "none"))
+                }));
+            }
+            TRAY if c.ctype == SPACE => {
+                self.act(cx, |s| s.batch("move", |s| {
+                    s.space_out(&c.item)?;
+                    s.place(&c.item, TRAY, cid, before)
+                }));
             }
             QUAD => {
                 let q: usize = cid.parse().unwrap_or(3);
@@ -1513,8 +1587,8 @@ impl Tdx {
                 self.open(&id, window, cx);
                 self.begin(Edit::Sub(id), &text, window, cx);
             }
-            Some(Edit::Add { ctype, .. }) if ctype != TRAY => {
-                self.lay.show(Panel::Inbox);
+            Some(Edit::Add { ctype, .. }) if ctype != TRAY || self.view == View::Space => {
+                if self.view == View::Space { self.lay.space_side = INBOX.into() } else { self.lay.show(Panel::Inbox) }
                 self.begin(Edit::Add { ctype: TRAY.into(), cid: INBOX.into() }, &text, window, cx);
             }
             _ => {}
@@ -1553,6 +1627,8 @@ impl Tdx {
             Edit::Add { ctype, cid } => {
                 let p = parse::parse(&v, now_local());
                 let (ctype, cid) = (ctype.clone(), cid.clone());
+                let today = self.today.clone();
+                let part = PARTS.get(self.add_part).copied().filter(|n| !n.is_empty() && p.time.is_none());
                 let id = self.act(cx, |s| {
                     s.batch("add", |s| {
                         if p.title.is_empty() {
@@ -1562,7 +1638,9 @@ impl Tdx {
                         let id = s.add(if kind.is_empty() { "note" } else { kind }, &p, "app")?;
                         match ctype.as_str() {
                             // A date typed into the text beats the column it was typed in.
-                            DAY if p.date.is_none() => s.schedule(&id, Some(&cid), p.time.as_deref(), p.daypart.as_deref())?,
+                            DAY if p.date.is_none() => s.schedule(&id, Some(&cid), p.time.as_deref(), p.daypart.as_deref().or(part))?,
+                            CAT if cid == crate::space::SOON => if p.date.is_none() { s.schedule(&id, Some(&today), p.time.as_deref(), p.daypart.as_deref())? },
+                            CAT => s.set_category(&id, Some(cid.as_str()).filter(|c| *c != "none"))?,
                             LIST | TRAY if p.date.is_none() || ctype == LIST => s.drop_on(&id, Some((TRAY, INBOX)), (&ctype, &cid), None)?,
                             IMPORTANT => s.set_flags(&id, p.urgent, true)?,
                             STAGE if cid != "done" => s.set_stage(&id, &cid, None)?,
@@ -1722,9 +1800,17 @@ impl Tdx {
     }
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = cx.read_from_clipboard() else { return };
+        // A test run pastes a picture from a file, and leaves the real clipboard alone.
+        #[cfg(feature = "driver")]
+        let clip = std::env::var("BEDROQ_CLIP").ok().and_then(|p| std::fs::read(p).ok()).map(|b| ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, b)));
+        #[cfg(not(feature = "driver"))]
+        let clip: Option<ClipboardItem> = None;
+        let Some(c) = clip.or_else(|| cx.read_from_clipboard()) else { return };
         if self.on_canvas() && self.paste_canvas(&c, cx) {
             return;
+        }
+        if self.view == View::Space && self.detail.is_none() {
+            return self.paste_space(&c, cx);
         }
         for e in c.entries() {
             match e {
@@ -1732,12 +1818,12 @@ impl Tdx {
                     let day = if self.cur.ctype == DAY { self.cur.cid.clone() } else { self.today.clone() };
                     let bytes = i.bytes().to_vec();
                     let y = self.clear_y(&day);
-                    return self.add_image(&bytes, "Pasted image", &day, 0.04, y, cx);
+                    return self.add_image(&bytes, "Pasted image", &day, 0.04, y, false, cx);
                 }
                 ClipboardEntry::ExternalPaths(p) => {
                     let (paths, day) = (p.paths().to_vec(), self.today.clone());
                     let y = self.clear_y(&day);
-                    return self.add_files(paths, &day, 0.04, y, cx);
+                    return self.add_files(paths, &day, 0.04, y, false, cx);
                 }
                 _ => {}
             }
@@ -1773,7 +1859,7 @@ impl Tdx {
             if let Ok(Ok(Some(paths))) = rx.await {
                 t.update(cx, |t, cx| {
                     let day = t.today.clone();
-                    t.add_files(paths, &day, 0.04, 60., cx)
+                    t.add_files(paths, &day, 0.04, 60., false, cx)
                 })
                 .ok();
             }
@@ -1781,7 +1867,7 @@ impl Tdx {
         .detach();
     }
 
-    pub fn add_files(&mut self, paths: Vec<PathBuf>, day: &str, x: f32, y: f32, cx: &mut Context<Self>) {
+    pub fn add_files(&mut self, paths: Vec<PathBuf>, day: &str, x: f32, y: f32, by_hand: bool, cx: &mut Context<Self>) {
         for (n, p) in paths.into_iter().enumerate() {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             if ["md", "markdown", "txt", "html", "htm"].contains(&ext.as_str()) {
@@ -1796,7 +1882,7 @@ impl Tdx {
                 match std::fs::read(&p) {
                     Ok(b) => {
                         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        self.add_image(&b, &name, day, x + n as f32 * 0.1, y + n as f32 * 24., cx)
+                        self.add_image(&b, &name, day, x + n as f32 * 0.1, y + n as f32 * 24., by_hand, cx)
                     }
                     Err(e) => self.say(e.to_string(), cx),
                 }
@@ -1804,17 +1890,20 @@ impl Tdx {
         }
     }
 
-    fn add_image(&mut self, bytes: &[u8], title: &str, day: &str, x: f32, y: f32, cx: &mut Context<Self>) {
+    fn add_image(&mut self, bytes: &[u8], title: &str, day: &str, x: f32, y: f32, by_hand: bool, cx: &mut Context<Self>) {
         let ratio = imagesize::blob_size(bytes).map_or(0.75, |s| s.height as f64 / s.width.max(1) as f64);
         let w = 0.86f64;
         let h = w * self.lay.day_w as f64 * ratio;
         let title = title.to_string();
+        // Let go over the evening, it is for the evening.
+        let part = if by_hand { self.part_at(y) } else { 0 };
+        let y = self.rest_at(part, y);
         let id = self.act(cx, |s| {
             let name = reader::save_blob(bytes)?;
             s.batch("add image", |s| {
                 let id = s.add("image", &parse::Parsed { title, ..Default::default() }, "app")?;
                 s.edit(&id, "", &[("image", json!(name))])?;
-                s.schedule(&id, Some(day), None, None)?;
+                s.schedule(&id, Some(day), None, PARTS.get(part).copied().filter(|p| !p.is_empty()))?;
                 s.set_free(&id, day, Some((x as f64, y as f64, w, h)))?;
                 Ok(id)
             })
