@@ -102,3 +102,4 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 68 | Reels sent to goysleoop land in the inbox, a moodboard or notes, with words alongside to steer it | done | 27 real ones sent through Beeper, each in a sensible place; the moodboard and a note looked at. Shared from the phone's own share button: same message format, not tried |
 | 69 | Talk back to it, and get a confirmation in the chat | done | "rename it, set it for next Saturday, and drop the other one" was done and answered |
 | 70 | Put a reel in goysleoop's posting queue, stretched | partly | one is in the drafts as a stretched video. Queueing and a real post were not tried, they are public |
+| 71 | Hauls: the links to the sellers, and the pictures too | done | two real haul reels are in the inbox with their sellers and on the Moodboard; one was sent again and went to both by itself |
