@@ -107,13 +107,13 @@ impl Render for Tdx {
         // The Vault has the window to itself: no panels, no agent.
         let alone = self.view == View::Vault;
         let l = &self.lay;
-        // The Space has its own list at the side, and the rest of the window.
         let space = self.view == View::Space;
-        let bottom = !l.bottom.is_empty() && self.view != View::Notes && !space;
+        let dock = |s| !self.docked(s).is_empty();
+        let bottom = dock(Side::Bottom) && self.view != View::Notes;
         let full = [l.side_w, l.left_w, l.right_w, l.agent_w, l.bottom_h];
         // Beside the agent there may be no room for the inbox too; it comes back when the agent goes.
         let room = f32::from(v.width) - if self.side() { l.side_w } else { 0. } - l.agent_w - l.right_w;
-        let open = [self.side() && !space, !l.left.is_empty() && !space, !l.right.is_empty() && !space && !(l.agent && room < 520.), l.agent, bottom];
+        let open = [self.side() && !space, dock(Side::Left), dock(Side::Right) && !(l.agent && room < 520.), l.agent, bottom];
         let wide: [f32; 5] = std::array::from_fn(|i| self.door(i, if open[i] && !alone { full[i] } else { 0. }, window, cx));
         self.doors_at = Some(self.view);
         wide.map(|w| w as i32).hash(&mut h);

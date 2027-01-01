@@ -263,6 +263,16 @@ impl Tdx {
         cx.notify();
     }
 
+    /// What the list at the side shows; nothing shuts it. The cards stay where they are on screen.
+    fn show_side(&mut self, s: &str, cx: &mut Context<Self>) {
+        let by = (!s.is_empty()) as i32 - (!self.lay.space_side.is_empty()) as i32;
+        self.lay.space[0] += by as f32 * SIDE / self.lay.space[2];
+        self.lay.space_side = s.into();
+        self.lay.save();
+        self.sp.still = true;
+        cx.notify();
+    }
+
     fn space_fit(&mut self, cx: &mut Context<Self>) {
         self.sp.scroll = 0.;
         let t = self.taken();
@@ -327,9 +337,7 @@ impl Tdx {
             };
         }
         if let Some(s) = cmd.strip_prefix("space-side:") {
-            self.lay.space_side = if self.lay.space_side == s { String::new() } else { s.into() };
-            self.lay.save();
-            cx.notify();
+            self.show_side(if self.lay.space_side == s { "" } else { s }, cx);
             return true;
         }
         let on = self.cur.ctype == SPACE;
@@ -355,12 +363,12 @@ impl Tdx {
                 }
             }
             "sidebar" => {
-                let s = if self.lay.space_side.is_empty() { INBOX } else { self.lay.space_side.as_str() }.to_string();
+                let s = if self.lay.space_side.is_empty() { SOON } else { self.lay.space_side.as_str() }.to_string();
                 return self.run_space(&format!("space-side:{s}"), window, cx);
             }
-            "toggle-inbox" => return self.run_space(&format!("space-side:{INBOX}"), window, cx),
-            "toggle-lists" | "toggle-pad" | "reset-layout" | "week-back" | "week-on" | "float" | "stretch" | "shrink" => {}
-            "new-inbox" | "pad" => self.space_draft(self.page_middle(), window, cx),
+            "toggle-lists" => return self.run_space("sidebar", window, cx),
+            "week-back" | "week-on" | "float" | "stretch" | "shrink" => {}
+            "new-inbox" => self.space_draft(self.page_middle(), window, cx),
             "new" if on => self.space_draft(self.page_middle(), window, cx),
             "zoom-in" | "zoom-out" => self.space_zoom(if cmd == "zoom-in" { 1.25 } else { 0.8 }, None, cx),
             "zoom-fit" => self.space_fit(cx),
@@ -843,7 +851,7 @@ impl Tdx {
             .bg(k.head)
             .border_b_1()
             .border_color(k.edge)
-            .child(b("sidebar", Some("inbox"), "Inbox and categories".into(), !self.lay.space_side.is_empty(), "Show or hide the list at the side", cx))
+            .child(b("sidebar", Some("sidebar"), "Categories".into(), !self.lay.space_side.is_empty(), "Show or hide the list at the side", cx))
             .child(b("new-inbox", Some("plus"), "New".into(), false, "Write a task or a note. Or double-click anywhere", cx))
             .child(b("space-split", Some("kanban"), "To do, Doing, Done".into(), split, "Split the page in three. Cards keep both places", cx))
             .child(b("space-peek", Some("clock"), "Due soon".into(), self.lay.space_peek, "Let what is due peek in from the right", cx))
@@ -852,21 +860,19 @@ impl Tdx {
             .when(!split, |d| d.child(b("zoom-fit", None, format!("{:.0}%", z * 100.), false, "See everything", cx)))
     }
 
-    /// The inbox, what is due, or one category, to drag from.
+    /// What is due, or one category, to drag from. The inbox is a panel, as everywhere.
     fn render_side(&self, k: Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = self.lay.space_side.clone();
-        let inbox = self.list(TRAY, INBOX).iter().filter(|i| self.b.items[*i].open()).count();
-        let mut all: Vec<(&'static str, &'static str, Option<&'static str>, &'static str, usize)> = vec![(INBOX, "Inbox", None, "inbox", inbox), (SOON, "Due soon", None, "clock", self.space_side(SOON).len())];
+        let mut all: Vec<(&'static str, &'static str, Option<&'static str>, &'static str, usize)> = vec![(SOON, "Due soon", None, "clock", self.space_side(SOON).len())];
         for c in &CATS {
             all.push((c.0, c.1, Some(c.2), c.3, self.space_side(c.0).len()));
         }
         all.push(("none", "Unsorted", None, "box", self.space_side("none").len()));
         let chips: Vec<_> = all
             .into_iter()
-            .filter(|c| c.4 > 0 || c.0 == INBOX || c.0 == now)
+            .filter(|c| c.4 > 0 || c.0 == SOON || c.0 == now)
             .map(|(id, name, colour, icon, n)| {
                 let on = now == id;
-                let to = if id == INBOX { (TRAY, INBOX) } else { (CAT, id) };
                 div()
                     .id(SharedString::from(format!("side-{id}")))
                     .h(px(24.))
@@ -887,14 +893,13 @@ impl Tdx {
                     .on_click(cx.listener(move |t, _, _, cx| {
                         t.lay.space_side = id.into();
                         t.lay.save();
-                        t.select(to.0, to.1, None, cx)
+                        t.select(CAT, id, None, cx)
                     }))
                     .drag_over::<Card>(move |d, _, _, _| d.bg(k.go).text_color(k.on_go))
-                    .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, to.0, to.1, None, window, cx)))
+                    .on_drop(cx.listener(move |t, c: &Card, window, cx| t.dropped(c, CAT, id, None, window, cx)))
             })
             .collect();
-        let (t, c): (&'static str, &str) = if now == INBOX { (TRAY, INBOX) } else { (CAT, &now) };
-        let bare = self.list(t, c).is_empty() && self.edit.is_none();
+        let bare = self.list(CAT, &now).is_empty() && self.edit.is_none();
         div()
             .w(px(SIDE))
             .h_full()
@@ -906,7 +911,7 @@ impl Tdx {
             .border_color(k.edge)
             .child(div().flex_none().p(px(6.)).flex().flex_wrap().gap(px(4.)).border_b_1().border_color(k.rule).children(chips))
             .when(bare, |d| d.child(div().px_3().pt_3().text_color(k.soft).child("Nothing here. Drag cards back to put them here.")))
-            .child(self.column(t, c, 0., k, cx))
+            .child(self.column(CAT, &now, 0., k, cx))
     }
 
     /// What is due but not on the page leans in from the right edge.
@@ -966,9 +971,7 @@ impl Tdx {
             .collect();
         if ids.len() > n {
             v.push(div().id("peek-more").absolute().right_0().top(px(14. + n as f32 * (high + 6.))).w(px(seen)).h(px(28.)).occlude().px(px(8.)).flex().items_center().bg(k.bar).text_color(white()).cursor_pointer().child(chicago(format!("{} more due", ids.len() - n))).on_click(cx.listener(|t, _, _, cx| {
-                t.lay.space_side = SOON.into();
-                t.lay.save();
-                cx.notify()
+                t.show_side(SOON, cx)
             })).into_any_element());
         }
         v

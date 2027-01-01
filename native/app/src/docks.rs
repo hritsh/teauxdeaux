@@ -14,12 +14,19 @@ impl Render for PanelGhost {
 }
 
 impl Tdx {
-    pub fn render_dock(&self, side: Side, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let panels = match side {
+    /// The panels on a side. The Space has the categories at its own side, so the lists would
+    /// only take height from it.
+    pub fn docked(&self, side: Side) -> Vec<Panel> {
+        let v = match side {
             Side::Left => &self.lay.left,
             Side::Right => &self.lay.right,
             Side::Bottom => &self.lay.bottom,
         };
+        v.iter().copied().filter(|p| self.view != View::Space || *p != Panel::Lists).collect()
+    }
+
+    pub fn render_dock(&self, side: Side, k: Ink, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let panels = self.docked(side);
         let n = panels.len();
         let across = side == Side::Bottom;
         let mut kids: Vec<AnyElement> = vec![];
@@ -108,7 +115,7 @@ impl Tdx {
             .child(div().flex_1())
             .when(p == Panel::Inbox, |d| {
                 d.child(div().id("add").size(px(20.)).flex().items_center().justify_center().border_1().border_color(k.faint).cursor_pointer().hover(|d| d.bg(k.go).text_color(k.on_go)).child(div().text_size(px(16.)).child("+")).tooltip(self.tip("new-inbox")).on_click(cx.listener(|t, _, w, cx| {
-                    if t.view == View::Notes { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
+                    if matches!(t.view, View::Notes | View::Space) { t.run(&format!("add:{TRAY}|{INBOX}"), w, cx) } else { t.run("new-inbox", w, cx) }
                 })))
             })
             .when(p == Panel::Pad, |d| d.child(div().text_size(px(11.)).text_color(k.soft).child(format!("{} here, ⌘↵ sends", self.key("pad")))))

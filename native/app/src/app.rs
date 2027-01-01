@@ -1096,13 +1096,13 @@ impl Tdx {
             View::Shelf => (SHELF, self.seg.clone()),
         }];
         let space = self.view == View::Space;
-        if space && self.lay.space_side != INBOX && !self.lay.space_side.is_empty() {
+        if space && !self.lay.space_side.is_empty() {
             areas.push((CAT, self.lay.space_side.clone()));
         }
         if !space && self.lay.shown(Panel::Lists) {
             areas.push((IMPORTANT, String::new()));
         }
-        if if space { self.lay.space_side == INBOX } else { self.lay.shown(Panel::Inbox) } {
+        if self.lay.shown(Panel::Inbox) {
             areas.push((TRAY, self.tray.clone()));
         }
         let kind = if self.cur.ctype == LIST { IMPORTANT } else { &self.cur.ctype };
@@ -1587,8 +1587,8 @@ impl Tdx {
                 self.open(&id, window, cx);
                 self.begin(Edit::Sub(id), &text, window, cx);
             }
-            Some(Edit::Add { ctype, .. }) if ctype != TRAY || self.view == View::Space => {
-                if self.view == View::Space { self.lay.space_side = INBOX.into() } else { self.lay.show(Panel::Inbox) }
+            Some(Edit::Add { ctype, .. }) if ctype != TRAY => {
+                self.lay.show(Panel::Inbox);
                 self.begin(Edit::Add { ctype: TRAY.into(), cid: INBOX.into() }, &text, window, cx);
             }
             _ => {}

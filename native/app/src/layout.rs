@@ -144,7 +144,7 @@ impl Default for Layout {
             bar: vec![],
             space: [-40., -40., 1.],
             space_split: false,
-            space_side: "inbox".into(),
+            space_side: String::new(),
             space_peek: true,
             space_note: false,
             parts: true,
@@ -191,6 +191,10 @@ impl Layout {
         fix(&mut self.bottom_h, 90., 700.);
         fix(&mut self.split, 0.15, 0.85);
         fix(&mut self.day_w, 130., 560.);
+        // 3.7 kept the inbox there; it is a panel again.
+        if self.space_side == "inbox" {
+            self.space_side.clear();
+        }
         fix(&mut self.space[0], -1e6, 1e6);
         fix(&mut self.space[1], -1e6, 1e6);
         fix(&mut self.space[2], 0.15, 3.);
