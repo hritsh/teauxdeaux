@@ -1,5 +1,11 @@
 # What changed
 
+## 3.7.2, 1 January 2027
+
+- **The inbox shows the newest first**, and a new task is written at the top.
+- **Sort and group it** with the button at its top: newest, oldest, due soonest, priority, A to Z, or your own order. Group by category, due date, when it was added, or kind.
+- To arrange it by dragging, pick “My order”. The order you had before is still there.
+
 ## 3.7.1, 1 January 2027
 
 - **The inbox and the scratchpad are at the right of the Space too**, where they are on the board. Drag between them and the page.
