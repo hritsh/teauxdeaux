@@ -434,7 +434,7 @@ impl Tdx {
             "zoom-fit" => c.fitted = false,
             "open" => match picked {
                 Some(n) if n.kind == "file" => self.open_file(&n.text, window, cx),
-                Some(n) if n.kind == "link" => cx.open_url(&n.text),
+                Some(n) if n.kind == "link" => crate::docview::open_web(&n.text, cx),
                 Some(n) if n.kind == "text" && named_link(&n.text).is_some() => cx.open_url(named_link(&n.text).unwrap().1),
                 Some(n) => self.begin_text(&n.id, window, cx),
                 None => {}
@@ -539,7 +539,7 @@ impl Tdx {
                 if n.kind == "file" {
                     self.open_file(&n.text, window, cx);
                 } else if n.kind == "link" {
-                    cx.open_url(&n.text);
+                    crate::docview::open_web(&n.text, cx);
                 } else if let Some((_, url)) = named_link(&n.text).filter(|_| n.kind == "text") {
                     cx.open_url(url);
                 } else {

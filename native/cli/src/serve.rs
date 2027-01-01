@@ -67,17 +67,21 @@ fn ticktick_loop(sh: &Shared) {
     loop {
         let token = std::fs::read_to_string(data_dir().join("ticktick.token")).unwrap_or_default();
         if !token.trim().is_empty() {
-            let mut st = sh.store.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = st.seq().unwrap_or(0);
-            let r = tick(&mut st, &token);
-            ticktick::last_error(&st, &r);
-            if let Err(e) = &r {
-                eprintln!("ticktick: {e}");
-            }
-            let moved = st.seq().unwrap_or(0) != before;
-            drop(st);
-            if moved {
-                sh.bump();
+            // Its own connection: TickTick can take half a minute to answer, and the Macs and
+            // the watch must not wait for it.
+            match Store::open_default() {
+                Ok(mut st) => {
+                    let before = st.seq().unwrap_or(0);
+                    let r = tick(&mut st, &token);
+                    ticktick::last_error(&st, &r);
+                    if let Err(e) = &r {
+                        eprintln!("ticktick: {e}");
+                    }
+                    if st.seq().unwrap_or(0) != before {
+                        sh.bump();
+                    }
+                }
+                Err(e) => eprintln!("ticktick: {e}"),
             }
             seen = *sh.gen_.lock().unwrap_or_else(PoisonError::into_inner);
         }

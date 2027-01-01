@@ -231,6 +231,8 @@ pub struct Named {
 /// so the app re-reads after each change instead of patching a second copy of the truth.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
+    /// Where each item is in `places`, so a card does not read through all of them.
+    held: HashMap<String, Vec<usize>>,
     pub items: HashMap<String, Item>,
     pub places: Vec<Placement>,
     pub lists: Vec<List>,
@@ -331,6 +333,7 @@ impl Board {
             .query_map([], place_row)?
             .collect::<Result<_, _>>()?;
         b.places.retain(|p| items.contains_key(&p.item_id));
+        b.index();
         b.lists = c
             .prepare_cached("SELECT * FROM list WHERE deleted_at IS NULL ORDER BY ord, id")?
             .query_map([], |r| {
@@ -364,6 +367,13 @@ impl Board {
         Ok(b)
     }
 
+    fn index(&mut self) {
+        self.held.clear();
+        for (n, p) in self.places.iter().enumerate() {
+            self.held.entry(p.item_id.clone()).or_default().push(n);
+        }
+    }
+
     pub fn item(&self, id: &str) -> Option<&Item> {
         self.items.get(id)
     }
@@ -385,7 +395,8 @@ impl Board {
     }
 
     pub fn tags(&self, item: &str) -> Vec<&List> {
-        self.lists.iter().filter(|l| self.places.iter().any(|p| p.ctype == LIST && p.cid == l.id && p.item_id == item)).collect()
+        let Some(at) = self.held.get(item) else { return vec![] };
+        self.lists.iter().filter(|l| at.iter().any(|n| self.places[*n].ctype == LIST && self.places[*n].cid == l.id)).collect()
     }
 
     pub fn is_private(&self, item: &Item) -> bool {
@@ -407,6 +418,7 @@ impl Board {
         if self.running.as_ref().is_some_and(|r| !items.contains_key(&r.0)) {
             self.running = None;
         }
+        self.index();
     }
 
     /// The card's own colour, else the first list that colours whole cards.
@@ -433,7 +445,7 @@ impl Board {
     }
 
     pub fn placed(&self, item: &str, ctype: &str) -> Option<&Placement> {
-        self.places.iter().find(|p| p.item_id == item && p.ctype == ctype)
+        self.held.get(item)?.iter().map(|n| &self.places[*n]).find(|p| p.ctype == ctype)
     }
 
     pub fn focus_ms(&self, item: &str) -> i64 {
@@ -466,9 +478,9 @@ impl Board {
             .filter(|i| stage != "done" || i.closed_at.is_some_and(|t| t > week))
             .collect();
         if stage == "done" {
-            v.sort_by_key(|i| (std::cmp::Reverse(i.closed_at), i.id.clone()));
+            v.sort_by_cached_key(|i| (std::cmp::Reverse(i.closed_at), i.id.clone()));
         } else {
-            v.sort_by_key(|i| {
+            v.sort_by_cached_key(|i| {
                 // Hand-ordered first, then late/dated, then flagged, newest last.
                 (i.stage_ord.is_none(), i.stage_ord.clone(), i.due_date.clone().unwrap_or("9".into()), i.minute(), !i.urgent, !i.important, i.created_at, i.id.clone())
             });
@@ -484,7 +496,7 @@ impl Board {
             .values()
             .filter(|x| x.is_task() && x.open() && x.parent_id.is_none() && x.urgent == u && x.important == i)
             .collect();
-        v.sort_by_key(|x| (x.due_date.clone().unwrap_or("9".into()), x.minute(), x.created_at, x.id.clone()));
+        v.sort_by_cached_key(|x| (x.due_date.clone().unwrap_or("9".into()), x.minute(), x.created_at, x.id.clone()));
         v
     }
 

@@ -1354,7 +1354,7 @@ impl Tdx {
                 t.select(SPACE, "", Some(id1.clone()), cx);
                 if e.click_count() > 1 {
                     let url = t.b.item(&id1).filter(|i| i.kind == "link").and_then(|i| i.source_url.clone());
-                    match url { Some(u) => cx.open_url(&u), None => t.open(&id1, window, cx) }
+                    match url { Some(u) => crate::docview::open_web(&u, cx), None => t.open(&id1, window, cx) }
                 }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, window, cx| {

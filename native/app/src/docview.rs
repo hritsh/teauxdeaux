@@ -127,6 +127,14 @@ pub fn view(id: impl Into<ElementId>, md: &str, k: Ink) -> TextView {
         })
 }
 
+/// Open a link from a note, a canvas or a card. Only the web, mail and Obsidian: whatever else an
+/// imported file points at (a program, a disk, a server) does not run from here.
+pub fn open_web(url: &str, cx: &App) {
+    if ["https://", "http://", "mailto:", "obsidian://"].iter().any(|p| url.starts_with(p)) {
+        cx.open_url(url);
+    }
+}
+
 /// Pictures from the Vault while it is open. They have no file to point at.
 static SEALED: LazyLock<Mutex<HashMap<String, Arc<Image>>>> = LazyLock::new(Default::default);
 

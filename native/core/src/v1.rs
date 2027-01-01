@@ -21,7 +21,7 @@ pub fn default_path() -> PathBuf {
 
 fn rows(c: &Connection, sql: &str) -> Result<Vec<serde_json::Map<String, Value>>> {
     let mut st = c.prepare(sql)?;
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = st.column_names().into_iter().map(|s| s.to_string()).collect();
     let out = st
         .query_map([], |r| {
             names

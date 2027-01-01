@@ -115,6 +115,14 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+            // Everything in there is personal; nobody else on the machine needs to see it.
+            #[cfg(unix)]
+            if path.file_name().is_some_and(|n| n == "tdx.db") {
+                use std::os::unix::fs::PermissionsExt;
+                if std::fs::metadata(dir).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).ok();
+                }
+            }
         }
         Self::init(Connection::open(path).with_context(|| format!("opening {}", path.display()))?, path)
     }
