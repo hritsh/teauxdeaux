@@ -109,3 +109,4 @@ States: `todo` · `built` (not checked) · `done` (checked) · `partly` (says wh
 | 75 | Paste pictures, resize cards in proportion, double-click for a task or note | done | a picture pasted from a test file, not from the real clipboard; dropping a file was not tried |
 | 76 | What is due peeks in from the side; inbox and categories at the side | done | hovered, dragged in, and a card dragged back to the inbox |
 | 77 | Afternoon, evening and night for each day on the board; free cards attach to them | done | cards placed freely, in the list and by keys; lines dragged; also with the parts off |
+| 78 | The inbox and scratchpad at the right of the Space, like the board | done | a task dragged in from the inbox and back to it, a line typed in the scratchpad |

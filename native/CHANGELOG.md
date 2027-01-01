@@ -1,5 +1,10 @@
 # What changed
 
+## 3.7.1, 1 January 2027
+
+- **The inbox and the scratchpad are at the right of the Space too**, where they are on the board. Drag between them and the page.
+- The list at the left of the Space is now only what is due and the categories, and starts closed. ⌘S or the Categories button opens it, and the cards stay put.
+
 ## 3.7, 1 January 2027
 
 ### The Space: put things anywhere
@@ -10,7 +15,7 @@
 - **Double-click to write.** ⇥ switches between a task and a note, ↵ saves. "Ring the plumber tomorrow 3pm" still understands the date.
 - **Paste** a picture, a link or text, or drop files on it. One line of text becomes a task, several become a note.
 - **Pull a corner** and the whole card grows, words and all. The right edge only makes it wider.
-- **What is due peeks in from the right.** Point at one to read it, drag it in to work on it. The inbox, what is due and every category are at the left, to drag from and back to.
+- **What is due peeks in from the right.** Point at one to read it, drag it in to work on it. What is due and every category are at the left, to drag from and back to.
 - **“To do, Doing, Done” (`V`) splits the page in three.** Cards lie anywhere inside each part, and moving one across really starts or finishes it. They keep their places on the free page.
 - Scroll or drag the paper to move, ⌘scroll or pinch to zoom, ⌘0 to see everything. `v` puts a task on the Space from any tab and takes it off again.
 - They are the same tasks as everywhere else: tick one here and it is ticked on the board.

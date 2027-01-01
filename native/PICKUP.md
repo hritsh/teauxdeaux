@@ -1,5 +1,5 @@
 # Where this stopped
-1 Jan 2027. Version 3.7 is built, tested and in use. Branch `native`, not pushed.
+1 Jan 2027. Version 3.7.1 is built, tested and in use. Branch `native`, not pushed.
 **Next:** rows marked `partly` or `built` in `REQUESTS.md`. Most need a hand on the Mac: ⌥E, the fingerprint, the real ChatGPT export (then the mood graph on real words), pasting a picture on a canvas, the ⌃⌥N window over a full-screen app.
 
 - The mood model is asked for words, never numbers: asked for 1 to 9 it gave the darkest passages a 9. Change `asks` in `helper/main.swift` only with a fresh test on made-up passages.
