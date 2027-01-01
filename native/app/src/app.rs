@@ -1860,7 +1860,16 @@ fn sync_threads(tx: async_channel::Sender<Msg>) -> Option<std::sync::mpsc::Sende
         let (hub, turn) = (hub.clone(), turn.clone());
         move || {
             let _t = turn.lock();
-            Store::open(&data_dir().join("tdx.db")).and_then(|mut s| hub.sync(&mut s))
+            Store::open(&data_dir().join("tdx.db")).and_then(|mut s| {
+                let r = hub.sync(&mut s)?;
+                // Reels that arrived become notes here; a failure only waits for the next sync.
+                if let Some(v) = tdx_core::vault::Vault::open()
+                    && let Err(e) = tdx_core::reels::file(&s, &v)
+                {
+                    eprintln!("reels: {e:#}");
+                }
+                Ok(r)
+            })
         }
     };
     let (o, t) = (once.clone(), tx.clone());

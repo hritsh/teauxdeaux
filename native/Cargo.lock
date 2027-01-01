@@ -8262,6 +8262,7 @@ dependencies = [
  "chrono-tz",
  "htmd",
  "image",
+ "imagesize 0.14.0",
  "regex",
  "rusqlite",
  "serde",

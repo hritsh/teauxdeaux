@@ -11,6 +11,8 @@ const HELP: &str = "tdx (or bedroq): your tasks and notes from the terminal
 
   add <text>                 one task: \"call mum tm 4pm #personal !imp\"
   capture [text|-]           split a ramble into tasks, notes and ideas
+  keep <reel-id>             save or move a reel: JSON on stdin with to (inbox, moodboard,
+                             note, gone), title, body, url, when, picture (a file)
   resplit <capture> --pieces J   replace an untouched capture's pieces
       --source <name> --id <retry-id> --pieces <json>
   now                        what to do now (and the running timer)
@@ -278,6 +280,17 @@ fn act(s: &mut Store, a: &Args, cmd: &str) -> Result<Value> {
             let b = load(s)?;
             let v: Vec<&Item> = ids.iter().filter_map(|i| b.item(i)).collect();
             if a.json { json!({"id": id, "hard": a.opt("pieces").is_none() && split::wants_model(text.trim(), &split::split(text.trim(), now_local())), "items": v.iter().map(|i| row(&b, i)).collect::<Vec<_>>()}) } else { json!(v.iter().map(|i| line(&b, i)).collect::<Vec<_>>().join("\n")) }
+        }
+        "keep" => {
+            let id = a.pos.get(1).context("which reel?")?;
+            let mut v: Value = serde_json::from_str(&stdin()?).context("keep wants JSON on stdin")?;
+            if let Some(p) = v["picture"].as_str() {
+                let bytes = std::fs::read(p).with_context(|| format!("reading {p}"))?;
+                v["image"] = json!(reader::save_blob(&reader::shrink(&bytes))?);
+            }
+            let when = parse::parse(v["when"].as_str().unwrap_or(""), now_local());
+            tdx_core::reels::keep(s, id, &v, a.opt("source").unwrap_or("instagram"), when)?;
+            if v["to"] == "gone" { json!("gone") } else { show(s, id)? }
         }
         "running" => {
             let b = load(s)?;

@@ -10,6 +10,7 @@ pub mod mood;
 pub mod parse;
 pub mod poke;
 pub mod reader;
+pub mod reels;
 pub mod safe;
 pub mod split;
 pub mod store;
